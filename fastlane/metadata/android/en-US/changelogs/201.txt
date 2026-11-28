@@ -1,0 +1,12 @@
+## What's Changed
+* Fix video/audio playback on iOS/Safari by @TrueJacobG in #182 #183
+* Allow Camera AE in On demand and release idle camera in #184
+* Allow on demand auto night mode in #185
+* Default overheat protection to 45 C in #186
+* Fix night profile on legacy HALs and camera eviction in #187
+* Use day-referenced metering for Camera AE night mode & default Camera AE night threshold to 90% in #188
+
+## New Contributors
+* @TrueJacobG made their first contribution in #182
+
+...
