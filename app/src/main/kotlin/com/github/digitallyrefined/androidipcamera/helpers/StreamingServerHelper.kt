@@ -1703,6 +1703,8 @@ class StreamingServerHelper(
                     put("autoScheduleStart", AutoNightMode.formatScheduleTime(AutoNightMode.scheduleStartMinutes(context)))
                     put("autoScheduleEnd", AutoNightMode.formatScheduleTime(AutoNightMode.scheduleEndMinutes(context)))
                     put("autoCameraAeThreshold", AutoNightMode.cameraAeThreshold(context))
+                    put("autoCameraAeSource", CameraLightMeter.currentSource())
+                    put("autoCameraAeLatched", CameraLightMeter.isLatched())
                     val ae = CameraLightMeter.sample()
                     put("autoCameraAeIso", ae?.iso ?: JSONObject.NULL)
                     put("autoCameraAeIsoMax", ae?.isoMax ?: JSONObject.NULL)

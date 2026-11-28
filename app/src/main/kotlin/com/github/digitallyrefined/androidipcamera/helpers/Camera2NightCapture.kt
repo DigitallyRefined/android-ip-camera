@@ -54,6 +54,8 @@ class Camera2NightCapture(
     @Volatile private var isoMax: Int? = null
     @Volatile private var torchOn = false
 
+    override val hasDayMetering: Boolean = true
+
     override fun start(onReady: (Boolean) -> Unit) {
         handler.post {
             if (released) return@post notifyReady(onReady, false)
@@ -93,6 +95,7 @@ class Camera2NightCapture(
                 isoMax,
                 result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
                 result.get(CaptureResult.SENSOR_FRAME_DURATION),
+                source = CameraLightMeter.Source.NIGHT_PREVIEW,
             )
         }
     }
@@ -170,10 +173,26 @@ class Camera2NightCapture(
         val preview = ImageReader.newInstance(previewSize.width, previewSize.height, ImageFormat.YUV_420_888, 2)
         jpeg.setOnImageAvailableListener({ reader -> onJpegAvailable(reader) }, handler)
         preview.setOnImageAvailableListener({ reader ->
-            // The preview is only here to keep 3A running. Its auto-exposure luma must not replace
-            // the still JPEG's luma: the still uses the much longer night exposure and is what the
-            // viewer actually sees. CameraLightMeter gets that luma from the night still loop.
-            try { reader.acquireLatestImage()?.close() } catch (_: Exception) {}
+            // This preview is the day-referenced meter for Camera AE. It uses the same
+            // auto-exposure repeating request as 3A, unlike the manually exposed night JPEG.
+            val image = try { reader.acquireLatestImage() } catch (_: Exception) { null }
+            if (image != null) {
+                try {
+                    val plane = image.planes[0]
+                    CameraLightMeter.reportYuvLuma(
+                        plane.buffer,
+                        plane.rowStride,
+                        plane.pixelStride,
+                        image.width,
+                        image.height,
+                        source = CameraLightMeter.Source.NIGHT_PREVIEW,
+                    )
+                } catch (_: Exception) {
+                    // A closing reader can invalidate the buffer; the next preview frame will do.
+                } finally {
+                    try { image.close() } catch (_: Exception) {}
+                }
+            }
         }, handler)
         jpegReader = jpeg
         previewReader = preview

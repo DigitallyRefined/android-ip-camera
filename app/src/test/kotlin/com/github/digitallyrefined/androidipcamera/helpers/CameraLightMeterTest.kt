@@ -166,6 +166,48 @@ class CameraLightMeterTest {
     }
 
     @Test
+    fun `session settle holds the settled night decision`() {
+        val start = 10_000_000L
+        dark(start)
+        CameraLightMeter.decide(90, start)
+        dark(start + 15_000)
+        assertTrue(CameraLightMeter.decide(90, start + 15_000) == true)
+
+        CameraLightMeter.holdDecision(start + 15_000, durationMs = 5_000)
+        // Bright AE arrives while the new preview/analysis session settles. It must not exit.
+        CameraLightMeter.reportAe(1_000, 6400, 10_000_000, 33_333_333, start + 16_000)
+        assertTrue(CameraLightMeter.decide(90, start + 16_000) == true)
+        assertTrue(CameraLightMeter.decide(90, start + 19_999) == true)
+
+        // After the hold the normal 60 s exit dwell applies.
+        assertTrue(CameraLightMeter.decide(90, start + 20_000) == true)
+        CameraLightMeter.reportAe(1_000, 6400, 10_000_000, 33_333_333, start + 79_000)
+        assertTrue(CameraLightMeter.decide(90, start + 79_000) == true)
+        CameraLightMeter.reportAe(1_000, 6400, 10_000_000, 33_333_333, start + 80_000)
+        assertFalse(CameraLightMeter.decide(90, start + 80_000) == true)
+    }
+
+    @Test
+    fun `latched decision ignores bright night stills until the session ends`() {
+        val start = 11_000_000L
+        dark(start)
+        CameraLightMeter.decide(90, start)
+        dark(start + 15_000)
+        assertTrue(CameraLightMeter.decide(90, start + 15_000) == true)
+
+        CameraLightMeter.latchDecision()
+        CameraLightMeter.reportLuma(255f, start + 16_000, clearAe = true)
+        assertTrue(CameraLightMeter.decide(90, start + 16_000) == true)
+        assertTrue(CameraLightMeter.decide(90, start + 200_000) == true)
+
+        CameraLightMeter.unlatchDecision(start + 200_000)
+        CameraLightMeter.reportLuma(90f, start + 200_000, clearAe = true)
+        assertTrue(CameraLightMeter.decide(90, start + 200_000) == true)
+        CameraLightMeter.reportLuma(90f, start + 260_000, clearAe = true)
+        assertFalse(CameraLightMeter.decide(90, start + 260_000) == true)
+    }
+
+    @Test
     fun `stale telemetry produces no decision`() {
         val start = 4_000_000L
         dark(start)

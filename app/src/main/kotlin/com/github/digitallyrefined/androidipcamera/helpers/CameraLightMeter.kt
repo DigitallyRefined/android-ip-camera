@@ -1,6 +1,7 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
 import androidx.camera.core.ImageProxy
+import java.nio.ByteBuffer
 import kotlin.math.max
 
 /**
@@ -8,8 +9,11 @@ import kotlin.math.max
  *
  * Two sources feed it:
  *  - Camera2 `CaptureResult` values (ISO / exposure / frame duration) on CameraX/manual sessions.
- *  - Average luma from live preview frames or night stills when capture results are unavailable
+ *  - Average luma from live preview/analysis frames when capture results are unavailable
  *    (notably the legacy Camera1 stream).
+ *
+ * Processed night stills are never a source: they are deliberately brightened, so using their luma
+ * makes night mode turn itself off and immediately back on.
  *
  * The decision uses hysteresis and dwell times so a passing light or a single dark frame cannot
  * flap night mode:
@@ -20,12 +24,20 @@ import kotlin.math.max
  *  - Luma-only fallback: enter below 40, exit above 60 (0..255 scale). The 20-point gap is wide
  *    enough not to flap on a dim room but still exits on legacy sensors whose fully lit frames
  *    only reach the 60–70 range.
- *  - A nearly pure-white frame (luma >= 240) exits night mode even when AE telemetry still looks
- *    dark, because overexposed night stills otherwise stay on indefinitely.
+ *  - A nearly pure-white day-referenced frame (luma >= 240) exits night mode even when AE
+ *    telemetry still looks dark, because an overexposed scene otherwise stays on indefinitely.
  *  - 15 seconds of continuous darkness to enter, 60 seconds of continuous brightness to leave,
  *    10 seconds for an almost-white frame.
  */
 object CameraLightMeter {
+    /** Which pipeline supplied the latest metering sample. */
+    enum class Source(val label: String) {
+        NONE("none"),
+        VIDEO("video"),
+        NIGHT_PREVIEW("night-preview"),
+        NIGHT_ANALYSIS("night-analysis"),
+    }
+
     data class Sample(
         val iso: Int?,
         val isoMax: Int?,
@@ -42,6 +54,7 @@ object CameraLightMeter {
     private const val SAMPLE_STALE_MS = 15_000L
     private const val LUMA_STALE_MS = 10_000L
     private const val LUMA_SAMPLE_INTERVAL_MS = 1_000L
+    private const val DECISION_SETTLE_MS = 5_000L
     private const val ENTER_DWELL_MS = 15_000L
     private const val EXIT_DWELL_MS = 60_000L
     private const val WHITE_EXIT_DWELL_MS = 10_000L
@@ -63,23 +76,39 @@ object CameraLightMeter {
     private var lumaAtMs = 0L
     private var sampleAtMs = 0L
     private var lastLumaSampleAtMs = 0L
+    private var source = Source.NONE
+    private var holdUntilMs = 0L
+    private var latched = false
 
     /** Last settled decision. Starts as day so entering a dark scene waits for the entry dwell. */
     private var decidedNight = false
     private var pendingNight = false
     private var pendingSinceMs = 0L
 
-    fun reportAe(iso: Int?, isoMax: Int?, exposureNs: Long?, frameDurationNs: Long?, nowMs: Long = System.currentTimeMillis()) {
+    fun reportAe(
+        iso: Int?,
+        isoMax: Int?,
+        exposureNs: Long?,
+        frameDurationNs: Long?,
+        nowMs: Long = System.currentTimeMillis(),
+        source: Source = Source.VIDEO,
+    ) {
         synchronized(lock) {
             this.iso = iso?.takeIf { it > 0 }
             this.isoMax = isoMax?.takeIf { it > 0 }
             this.exposureNs = exposureNs?.takeIf { it > 0 }
             this.frameDurationNs = frameDurationNs?.takeIf { it > 0 }
+            this.source = source
             sampleAtMs = nowMs
         }
     }
 
-    fun reportLuma(luma: Float?, nowMs: Long = System.currentTimeMillis(), clearAe: Boolean = false) {
+    fun reportLuma(
+        luma: Float?,
+        nowMs: Long = System.currentTimeMillis(),
+        clearAe: Boolean = false,
+        source: Source = Source.VIDEO,
+    ) {
         synchronized(lock) {
             if (luma != null && luma.isFinite() && luma >= 0f) {
                 this.luma = luma
@@ -91,6 +120,7 @@ object CameraLightMeter {
                 exposureNs = null
                 frameDurationNs = null
             }
+            this.source = source
             sampleAtMs = nowMs
         }
     }
@@ -121,44 +151,84 @@ object CameraLightMeter {
     }
 
     /** Sparse luma from a CameraX YUV analysis frame. Throttled to once a second. */
-    fun reportYuvLuma(image: ImageProxy, nowMs: Long = System.currentTimeMillis()) {
+    fun reportYuvLuma(
+        image: ImageProxy,
+        nowMs: Long = System.currentTimeMillis(),
+        source: Source = Source.VIDEO,
+    ) {
         synchronized(lock) {
             if (nowMs - lastLumaSampleAtMs < LUMA_SAMPLE_INTERVAL_MS) return
             lastLumaSampleAtMs = nowMs
         }
         try {
             val plane = image.planes[0]
-            val buffer = plane.buffer
             val crop = image.cropRect
-            val rowStride = plane.rowStride
-            val pixelStride = plane.pixelStride
-            val stepX = max(1, crop.width() / LUMA_GRID_X)
-            val stepY = max(1, crop.height() / LUMA_GRID_Y)
-            var sum = 0L
-            var count = 0
-            var y = 0
-            while (y < crop.height()) {
-                val row = (crop.top + y) * rowStride + crop.left * pixelStride
-                var x = 0
-                while (x < crop.width()) {
-                    val index = row + x * pixelStride
-                    if (index < buffer.limit()) {
-                        sum += buffer.get(index).toInt() and 0xFF
-                        count++
-                    }
-                    x += stepX
-                }
-                y += stepY
-            }
-            if (count > 0) reportLuma(sum.toFloat() / count, nowMs)
+            val average = averageLuma(
+                plane.buffer,
+                plane.rowStride,
+                plane.pixelStride,
+                crop.left,
+                crop.top,
+                crop.width(),
+                crop.height(),
+            )
+            if (average != null) reportLuma(average, nowMs, source = source)
         } catch (_: Exception) {
             // A closing ImageProxy can invalidate its buffer; the next frame will supply a sample.
         }
     }
 
-    /** Report the average of an already-decoded night still's luma plane. */
-    fun reportLumaAverage(average: Float, nowMs: Long = System.currentTimeMillis(), clearAe: Boolean = false) {
-        reportLuma(average, nowMs, clearAe)
+    /** Sparse luma from a raw YUV_420_888 Y plane, such as a Camera2 night-session preview. */
+    fun reportYuvLuma(
+        buffer: ByteBuffer,
+        rowStride: Int,
+        pixelStride: Int,
+        width: Int,
+        height: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        source: Source = Source.VIDEO,
+    ) {
+        synchronized(lock) {
+            if (nowMs - lastLumaSampleAtMs < LUMA_SAMPLE_INTERVAL_MS) return
+            lastLumaSampleAtMs = nowMs
+        }
+        val average = try {
+            averageLuma(buffer, rowStride, pixelStride, 0, 0, width, height)
+        } catch (_: Exception) {
+            null
+        }
+        if (average != null) reportLuma(average, nowMs, source = source)
+    }
+
+    private fun averageLuma(
+        buffer: ByteBuffer,
+        rowStride: Int,
+        pixelStride: Int,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+    ): Float? {
+        if (width <= 0 || height <= 0) return null
+        val stepX = max(1, width / LUMA_GRID_X)
+        val stepY = max(1, height / LUMA_GRID_Y)
+        var sum = 0L
+        var count = 0
+        var y = 0
+        while (y < height) {
+            val row = (top + y) * rowStride + left * pixelStride
+            var x = 0
+            while (x < width) {
+                val index = row + x * pixelStride
+                if (index < buffer.limit()) {
+                    sum += buffer.get(index).toInt() and 0xFF
+                    count++
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count > 0) sum.toFloat() / count else null
     }
 
     fun sample(): Sample? = synchronized(lock) {
@@ -171,8 +241,56 @@ object CameraLightMeter {
         if (sampleAtMs == 0L) null else decidedNight
     }
 
+    /** Pipeline that supplied the last fresh sample, or "none" when it is stale. */
+    fun currentSource(): String = synchronized(lock) {
+        if (sampleAtMs == 0L || System.currentTimeMillis() - sampleAtMs > SAMPLE_STALE_MS) {
+            Source.NONE.label
+        } else {
+            source.label
+        }
+    }
+
+    /** True while a night session without a day-referenced meter holds its last decision. */
+    fun isLatched(): Boolean = synchronized(lock) { latched }
+
+    /** Hold the current settled decision while a newly opened session settles its AE. */
+    fun holdDecision(
+        nowMs: Long = System.currentTimeMillis(),
+        durationMs: Long = DECISION_SETTLE_MS,
+    ) {
+        synchronized(lock) {
+            pendingNight = decidedNight
+            pendingSinceMs = nowMs
+            holdUntilMs = maxOf(holdUntilMs, nowMs + durationMs)
+        }
+    }
+
+    /**
+     * Keep the settled decision until the metering session ends. Used when a night session has no
+     * day-referenced preview/analysis stream (CameraX night extensions), so the processed still
+     * cannot flip the decision back to day.
+     */
+    fun latchDecision() {
+        synchronized(lock) {
+            latched = true
+            holdUntilMs = 0L
+            pendingNight = decidedNight
+        }
+    }
+
+    fun unlatchDecision(nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            latched = false
+            holdUntilMs = 0L
+            pendingNight = decidedNight
+            pendingSinceMs = nowMs
+        }
+    }
+
     /** The settled decision, or null when the latest sample is too old to trust. */
     fun decide(thresholdPercent: Int, nowMs: Long = System.currentTimeMillis()): Boolean? = synchronized(lock) {
+        if (latched) return decidedNight
+        if (nowMs < holdUntilMs) return decidedNight
         if (sampleAtMs == 0L || nowMs - sampleAtMs > SAMPLE_STALE_MS) return null
         val threshold = thresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100.0
         val isoValue = iso
@@ -182,8 +300,8 @@ object CameraLightMeter {
 
         val aeUsable = isoValue != null && isoMaxValue != null && exposureValue != null &&
             frameValue != null && frameValue > 0
-        // Preview AE can remain fresh while the (much slower) night still luma is old. Never let a
-        // stale still brightness block a white-frame exit or drive a new night transition.
+        // Night stills are deliberately excluded from this meter: their processed brightness says
+        // nothing about the scene. Only the day-referenced video/preview luma is used here.
         val lumaValue = if (lumaAtMs > 0L && nowMs - lumaAtMs <= LUMA_STALE_MS) luma else null
         val lumaEnter = lumaValue != null && lumaValue <= LUMA_ENTER_MAX
         val lumaExit = lumaValue != null && lumaValue >= LUMA_EXIT_MIN
@@ -239,6 +357,9 @@ object CameraLightMeter {
             lumaAtMs = 0L
             sampleAtMs = 0L
             lastLumaSampleAtMs = 0L
+            source = Source.NONE
+            holdUntilMs = 0L
+            latched = false
             decidedNight = false
             pendingNight = false
             pendingSinceMs = 0L

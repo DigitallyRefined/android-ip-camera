@@ -36,6 +36,9 @@ object NightMode {
     const val DEFAULT_AUTO_FLASH_SECONDS = 10
     const val MIN_AUTO_FLASH_SECONDS = 1
     const val MAX_AUTO_FLASH_SECONDS = 99
+
+    /** Default night exposure as a percentage of the camera's usable exposure range. */
+    const val DEFAULT_EXPOSURE_PERCENT = 50
     private const val PREF_EXPOSURE_PREFIX = "night_exposure_"
     private const val PREF_ISO_PREFIX = "night_iso_"
 
@@ -53,9 +56,12 @@ object NightMode {
         val minIso: Int,
         val maxIso: Int,
     ) {
-        /** Start at the brightest exposure; the slider lets the user trade brightness for motion. */
+        /** Start halfway along the slider's range: bright enough for a dark room without maximum motion blur. */
         val defaultExposureMs: Long
-            get() = maxExposureMs.coerceAtLeast(minExposureMs)
+            get() {
+                val max = maxExposureMs.coerceAtLeast(minExposureMs)
+                return minExposureMs + (max - minExposureMs) * DEFAULT_EXPOSURE_PERCENT / 100
+            }
 
         /** High enough to expose a dark room, but not necessarily the noisiest setting. */
         val defaultIso: Int
