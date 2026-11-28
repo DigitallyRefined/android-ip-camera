@@ -96,13 +96,19 @@ def extract_full_description(readme):
     html += '<p>For more details/usage see: <a href="https://github.com/DigitallyRefined/android-ip-camera">Android IP Camera GitHub Readme</a></p>'
     return html.strip() or ""
 
-def extract_version_name_as_code(build_gradle_path):
+def extract_version_code(build_gradle_path):
     text = read_file(build_gradle_path)
-    # Match versionName "x.y.z"
-    m = re.search(r'versionName\s+"(\d+\.\d+\.\d+)"', text)
+    # Fastlane names changelogs after the Android versionCode. Match both
+    # Groovy style (`versionCode 201`) and assignment style (`versionCode = 201`,
+    # including the Kotlin DSL).
+    m = re.search(r'^\s*versionCode\s*=?\s*(\d+)\s*$', text, re.MULTILINE)
     if m:
-        version_str = m.group(1)
-        return int(version_str.replace('.', ''))
+        return int(m.group(1))
+
+    # Fallback for projects that only declare versionName. Match both styles too.
+    m = re.search(r'^\s*versionName\s*=?\s*"(\d+(?:\.\d+)*)"', text, re.MULTILINE)
+    if m:
+        return int(m.group(1).replace('.', ''))
     return None
 
 def convert_webp_to_png(src, dest):
@@ -294,8 +300,11 @@ def main():
     write_file(out_dir / "short_description.txt", md_links_to_html(short_desc[:80]))
     write_file(out_dir / "full_description.txt", md_links_to_html(full_desc[:4000]))
 
-    # Extract versionName and format as 9-digit code (0.2.2 -> 000002002)
-    version_code = extract_version_name_as_code(str(build_gradle_path)) or "000000001"
+    version_code = extract_version_code(str(build_gradle_path))
+    if version_code is None:
+        print(f"Error: could not determine versionCode from {build_gradle_path}", file=sys.stderr)
+        return 1
+
     release_notes = os.getenv("RELEASE_NOTES", "").strip()
     if not release_notes:
         release_notes = f"Release {os.getenv('RELEASE_TAG', '').strip()}"

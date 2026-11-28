@@ -25,7 +25,7 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 
 ## Features
 
-* 🌎 Built-in server that streams MJPEG and H.264 video to any web browser, video app or NVR.
+* 🌎 Built-in server that streams MJPEG and H.264 video to any web browser, video app or NVR, including [Frigate](https://github.com/blakeblackshear/frigate), with [Home Assistant](https://www.home-assistant.io/) integration.
 * 🎛️ Remote web interface for live view, camera, image, recording and zoom controls.
 * 🎙️ Live microphone audio and two-way push-to-talk from the web interface.
 * ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access outside your home network (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
