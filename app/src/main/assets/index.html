@@ -810,10 +810,10 @@
                 <div id="autoNightModeRow" style="margin-bottom:8px;">
                   <select id="autoNightModeSelect" onchange="setAutoNightMode(this.value)">
                     <option value="off">Off</option>
+                    <option value="schedule">Schedule</option>
                     <option value="gps">GPS (sunrise/sunset)</option>
                     <option value="lux">LUX (ambient light sensor)</option>
                     <option value="gps_lux">GPS or LUX</option>
-                    <option value="schedule">Schedule</option>
                     <option value="camera_ae" id="autoNightCameraAeOption">Camera AE</option>
                   </select>
                 </div>
@@ -854,7 +854,7 @@
                   <label for="autoNightCameraAeThreshold">Camera AE night threshold (%)</label>
                   <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <input id="autoNightCameraAeThreshold" type="number" min="50" max="100" step="1"
-                      inputmode="numeric" value="75" onchange="sendAutoNightCameraAeThreshold(this.value)"
+                      inputmode="numeric" value="90" onchange="sendAutoNightCameraAeThreshold(this.value)"
                       style="width:110px; margin-top:0;">
                     <span id="autoNightCameraAeLuma"
                       style="font-size:12px; color:#459eff; font-weight:600;">Luma --</span>
@@ -2348,7 +2348,7 @@
       const aeThreshold = getElById('autoNightCameraAeThreshold');
       if (aeThreshold && night.autoCameraAeThreshold != null && document.activeElement !== aeThreshold) {
         const n = parseInt(night.autoCameraAeThreshold, 10);
-        aeThreshold.value = String(Number.isFinite(n) ? Math.max(50, Math.min(100, n)) : 75);
+        aeThreshold.value = String(Number.isFinite(n) ? Math.max(50, Math.min(100, n)) : 90);
       }
       updateCameraAeHint(night);
       const seconds = getElById('autoFlashSeconds');
@@ -2532,7 +2532,7 @@
     function sendAutoNightCameraAeThreshold(value) {
       const input = getElById('autoNightCameraAeThreshold');
       let percent = parseInt(value, 10);
-      if (!Number.isFinite(percent)) percent = 75;
+      if (!Number.isFinite(percent)) percent = 90;
       percent = Math.max(50, Math.min(100, percent));
       if (input) input.value = String(percent);
       sendControl('auto_night_camera_ae_threshold', String(percent));

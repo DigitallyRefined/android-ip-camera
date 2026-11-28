@@ -209,10 +209,13 @@ class MotionMonitor(
      * Night mode streams still JPEGs instead of video frames. Decode a small copy and feed its
      * luma into the same detector, so motion-triggered recordings and flash keep working while
      * night mode owns the camera.
+     *
+     * [reportLuma] must stay false for night stills: they are post-processed and brightened, so
+     * their luma is not a valid Camera AE day/night signal.
      */
     @Synchronized
-    fun processJpegFrame(jpeg: ByteArray) {
-        val cameraAe = AutoNightMode.modeIncludesCameraAe(AutoNightMode.mode(context))
+    fun processJpegFrame(jpeg: ByteArray, reportLuma: Boolean = true) {
+        val cameraAe = reportLuma && AutoNightMode.modeIncludesCameraAe(AutoNightMode.mode(context))
         if (!motionDetection && !cameraAe) return
         try {
             val now = System.currentTimeMillis()

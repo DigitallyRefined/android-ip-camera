@@ -2284,6 +2284,17 @@ class StreamingService : LifecycleService() {
             captureRunning = true
             runningSession = null
             runningStartedAtMs = SystemClock.elapsedRealtime()
+            // A newly opened session can report a transient AE value. Hold the settled decision
+            // while the preview/analysis stream settles instead of letting it toggle night mode.
+            CameraLightMeter.holdDecision()
+            if (cameraAeSelected() && !capture.hasDayMetering) {
+                // CameraX night extensions have no day-referenced stream while they own the
+                // camera. Latch the decision rather than letting the bright still close night mode
+                // and immediately trigger it again.
+                CameraLightMeter.latchDecision()
+                Log.w(TAG, "Camera AE metering unavailable in the night extension session; latching the decision")
+                onLog?.invoke("Camera AE metering unavailable; night mode stays on until the camera restarts")
+            }
             // The still session can drive the LED itself; setTorchMode would be CAMERA_IN_USE.
             // Re-assert a torch that was lit before this still session took the camera.
             val manualTorch = PreferenceManager.getDefaultSharedPreferences(this@StreamingService)
@@ -2336,7 +2347,7 @@ class StreamingService : LifecycleService() {
                 val jpeg = still.jpeg
                 // Night stills are the only frames available in this mode; motion detection (and
                 // therefore motion-triggered flash/recording) has to run on them too.
-                motionMonitor?.processJpegFrame(jpeg)
+                motionMonitor?.processJpegFrame(jpeg, reportLuma = false)
                 val size = nightCaptureSize
                 val maxW = size?.width ?: 0
                 val maxH = size?.height ?: 0
@@ -2408,6 +2419,7 @@ class StreamingService : LifecycleService() {
         nightModeJob?.cancel()
         nightModeJob = null
         nightCaptureReady = false
+        CameraLightMeter.unlatchDecision()
         nightCapture?.stop()
         nightCapture = null
         nightCaptureCamera = null

@@ -85,13 +85,13 @@ class NightModeTest {
     }
 
     @Test
-    fun `manual night defaults are bright but inside the sensor range`() {
+    fun `manual night defaults to mid-range exposure and in-range iso`() {
         val wide = NightMode.ManualExposure(minExposureMs = 1, maxExposureMs = 1000, minIso = 50, maxIso = 6400)
-        assertEquals(1000, wide.defaultExposureMs)
+        assertEquals(500, wide.defaultExposureMs)
         assertEquals(3200, wide.defaultIso)
 
         val narrow = NightMode.ManualExposure(minExposureMs = 100, maxExposureMs = 200, minIso = 4000, maxIso = 8000)
-        assertEquals(200, narrow.defaultExposureMs)
+        assertEquals(150, narrow.defaultExposureMs)
         assertEquals(4000, narrow.defaultIso)
     }
 
