@@ -24,8 +24,8 @@ class CameraLightMeterTest {
     }
 
     @Test
-    fun `camera ae defaults to a balanced iso threshold`() {
-        assertEquals(75, CameraLightMeter.DEFAULT_THRESHOLD_PERCENT)
+    fun `camera ae defaults to the expected iso threshold`() {
+        assertEquals(90, CameraLightMeter.DEFAULT_THRESHOLD_PERCENT)
     }
 
     private fun bright(at: Long) {
