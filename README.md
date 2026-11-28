@@ -68,50 +68,83 @@ The app runs as a foreground service with a persistent notification, so it won't
 
 ## 🎛️ Web control panel
 
-Open `http://[ip_address]:4444` (or `https://` when TLS is enabled) and use the three tabs.
+Open `https://[ip_address]:4444` (or `http://` when TLS is disabled) and use the three tabs.
 
 ### Camera
 
+Choose the lens and adjust the picture, night mode and framing.
+
 * **Quick controls:** switch camera, torch, mute audio, push-to-talk, start a recording and take a snapshot.
 * **Lens:** zoom, focus, exposure and contrast.
-* **Night Vision:**
-  * **Night-sight mode** replaces live video with night-sight stills. Expect a much lower frame rate and a pause while each photo is captured.
-  * Cameras without manual night exposure can produce slow stills without getting brighter; normal video with grayscale may look better.
-  * If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
-  * **Night exposure** and **Night ISO**: higher values brighten a dark room, while very long exposures blur movement.
-  * **Grayscale Night Mode** removes colour noise from live video and night stills on both MJPEG and H.264. It does not change exposure or ISO.
-* **Automatic night mode:** choose `GPS`, `LUX`, `GPS or LUX`, `Schedule` or `Camera AE`.
-  * GPS follows civil twilight (−6° sun elevation); the offset shifts both transitions later (positive) or earlier (negative).
-  * LUX switches night on below the threshold and day at or above it.
-  * Schedule uses the phone's local time and may cross midnight.
-  * Camera AE uses the camera's ISO/exposure telemetry with a frame-luma fallback. Lower the threshold to switch earlier (default 75%).
-  * **Auto Night-sight mode** turns the selected trigger into an actual night-sight switch. It is independent of Auto grayscale and the torch: any combination can be selected. The manual Night-sight checkbox stays enabled; toggling it while automation owns the switch creates a temporary override until the next night/day transition.
-  * **Auto grayscale** follows the trigger's dark/light decision independently of Night-sight mode, so grayscale can turn on while the stream stays live video. The manual Grayscale Night Mode checkbox stays enabled; toggling it while Auto grayscale is active creates a temporary override until the next night/day transition. With no trigger selected, the manual setting applies normally.
-  * **Torch:** `On motion` lights the torch on motion after dark (needs an always-on mode with motion notifications). `On while dark` keeps the torch lit while the trigger says dark; in On demand it runs only while the camera session is active (viewer, recording, snapshot or preview) and turns off when the camera is released. Camera AE can use it in On demand because the dark decision is latched for that session (LUX is also latched while the torch is on, since its sensor can see the torch); in always-on modes Camera AE cannot be combined with it because the torch would blind the meter. **While any torch is lit, Night-sight and grayscale are paused without clearing their selections or temporary overrides, then restored when the torch turns off.**
-* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it.
-* **Snapshot settings:** choose stream/full-sensor resolution and an optional countdown before the snapshot (0 = instant).
+* **Night Vision:** night-sight stills, night exposure/ISO and grayscale.
+* **Automatic night mode:** switch night-sight, grayscale and the torch automatically from GPS, ambient light, a schedule or the camera's own exposure.
+* **Framing & orientation:** rotation, mirror, output scale and crop.
+* **Snapshot settings:** choose the snapshot resolution and an optional countdown.
 
 ### Stream
 
-* **Browser Playback:** H.264 needs HTTPS/TLS and a browser with WebCodecs; MJPEG works everywhere. The choice is per browser.
-* **Main stream:**
-  * **Target bitrate:** Auto scales about 0.2 bits per pixel per frame with resolution and frame rate. A manual value stays fixed and is clamped to what the device encoder supports.
-  * **Bitrate mode:** VBR favours quality; CBR favours steadier bandwidth. CBR falls back to VBR when unsupported. Android 12+ applies a VBR quality floor, so a low target can still produce a higher average bitrate.
-  * **Keyframe interval:** longer intervals reduce average bandwidth for 24/7 recording; new viewers request a keyframe when they connect.
-* **Image processing:** noise reduction applies only to the rear camera's GPU H.264 path.
-* **Audio:** audio gain applies to the camera microphone output, including RTSP audio.
-* **Text overlay (OSD):** burns time, date, battery, Wi-Fi, temperature and camera name into the video. Leave the camera name blank to use the selected lens.
-* **RTSP substream:** a smaller stream for slow links. Keep its bitrate around half the viewer's connection speed so dips do not stall it. Changes apply the next time an RTSP viewer connects.
-* **Device Safety:** pause streaming at a chosen battery temperature. Defaults to 45 °C when no value has been set; `0` disables the guard. Streaming resumes after the battery cools by 3°C. Continuous streaming from an always-on mode, browser or NVR can overheat some devices.
+Tune the live video, audio and device safety.
+
+* **Browser Playback:** choose H.264 or MJPEG for this browser.
+* **Main stream:** quality, bandwidth, keyframes and noise reduction.
+* **Text overlay:** burn time, date, battery, Wi-Fi, temperature and the camera name into the video.
+* **RTSP substream:** a lighter stream for slow links.
+* **Device Safety:** pause streaming when the battery gets too hot.
 
 ### Recordings
+
+Choose when the camera runs and how clips are recorded.
+
+* **On demand**, **Camera always on**, **Motion clips** or **Continuous recording**.
+* Motion notifications, sensitivity, stop delay, clip length and automatic cleanup are configured here.
+
+See **Web control panel settings** for defaults and the full technical behaviour, and **Server API Reference** for the remote-control API and every parameter.
+
+<details>
+<summary>Web control panel settings reference</summary>
+
+### Camera tab
+
+* **Night-sight mode** replaces live video with night-sight stills. Expect a much lower frame rate and a pause while each photo is captured.
+* Cameras without manual night exposure can produce slow stills without getting brighter; normal video with grayscale may look better.
+* If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
+* **Night exposure** and **Night ISO** set the still shutter time and sensor sensitivity with auto-exposure off. Higher values brighten a dark room; very long exposures blur movement.
+* **Grayscale Night Mode** removes colour noise from live video and night stills on both MJPEG and H.264. It does not change exposure or ISO.
+* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it.
+* **Snapshot settings:** choose stream/full-sensor resolution and an optional countdown before the snapshot (0 = instant).
+
+#### Automatic night mode
+
+Choose `GPS`, `LUX`, `GPS or LUX`, `Schedule` or `Camera AE`.
+
+* GPS follows civil twilight (−6° sun elevation); the offset shifts both transitions later (positive) or earlier (negative).
+* LUX switches night on below the threshold and day at or above it.
+* Schedule uses the phone's local time and may cross midnight.
+* Camera AE uses the camera's ISO/exposure telemetry with a frame-luma fallback. Lower the threshold to switch earlier (default 75%). Entry needs 15 seconds of continuous darkness; exit normally needs 60 seconds of brightness, or 10 seconds for a nearly pure-white frame.
+* **Auto Night-sight mode** turns the selected trigger into an actual night-sight switch. It is independent of Auto grayscale and the torch: any combination can be selected. The manual Night-sight checkbox stays enabled; toggling it while automation owns the switch creates a temporary override until the next night/day transition.
+* **Auto grayscale** follows the trigger's dark/light decision independently of Night-sight mode, so grayscale can turn on while the stream stays live video. The manual Grayscale Night Mode checkbox stays enabled; toggling it while Auto grayscale is active creates a temporary override until the next night/day transition. With no trigger selected, the manual setting applies normally.
+* **Torch:** `On motion` lights the torch on motion after dark (needs an always-on mode with motion notifications). `On while dark` keeps the torch lit while the trigger says dark; in On demand it runs only while the camera session is active (viewer, recording, snapshot or preview) and turns off when the camera is released. Camera AE can use it in On demand because the dark decision is latched for that session (LUX is also latched while the torch is on, since its sensor can see the torch); in always-on modes Camera AE cannot be combined with it because the torch would blind the meter. **While any torch is lit, Night-sight and grayscale are paused without clearing their selections or temporary overrides, then restored when the torch turns off.**
+
+### Stream tab
+
+* **Browser Playback:** H.264 needs HTTPS/TLS and a browser with WebCodecs; MJPEG works everywhere. The choice is per browser.
+* **Target bitrate:** Auto scales about 0.2 bits per pixel per frame with resolution and frame rate. A manual value stays fixed and is clamped to what the device encoder supports.
+* **Bitrate mode:** VBR favours quality; CBR favours steadier bandwidth. CBR falls back to VBR when unsupported. Android 12+ applies a VBR quality floor, so a low target can still produce a higher average bitrate.
+* **Keyframe interval:** longer intervals reduce average bandwidth for 24/7 recording; new viewers request a keyframe when they connect.
+* **Noise reduction** applies only to the rear camera's GPU H.264 path; the GPU load scales with the level.
+* **Audio gain** applies to the camera microphone output, including RTSP audio.
+* **Text overlay (OSD):** burns time, date, battery, Wi-Fi, temperature and camera name into the video. Leave the camera name blank to use the selected lens.
+* **RTSP substream:** a smaller stream for slow links. Keep its bitrate around half the viewer's connection speed so dips do not stall it. Changes apply the next time an RTSP viewer connects.
+* **Device Safety:** pause streaming at a chosen battery temperature. Defaults to 45 °C when no value has been set; `0` disables the guard. Streaming resumes after the battery cools by 3 °C. Continuous streaming from an always-on mode, browser or NVR can overheat some devices.
+
+### Recordings tab
 
 * **On demand** starts the camera for a viewer and releases it when the last viewer leaves. The on-phone preview also keeps it running while shown.
 * **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on motion** adds ONVIF motion events and phone notifications.
 * **No automatic recording**, **Record on motion** and **Continuous recording** choose whether clips are written. Motion clips always enable notifications; continuous recording can run without them.
-* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Event delivery, clip timing defaults and storage paths are described in **Motion events and recording** below.
+* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
 
-The full remote-control API and every parameter are documented below.
+</details>
 
 ## 🌐 Remote access with OpenTunnel
 

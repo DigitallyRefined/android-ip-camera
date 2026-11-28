@@ -120,6 +120,13 @@ const SECTION_META: Record<string, SectionMeta> = {
     title: 'HTTPS & TLS Certificates',
     category: CATEGORIES.operating,
   },
+  'Web control panel settings reference': {
+    slug: 'web-control-panel-settings',
+    title: 'Web Control Panel Settings',
+    category: CATEGORIES.reference,
+    description:
+      'Defaults and technical behaviour behind the web control panel tabs: night mode, automatic switching and the torch, stream bitrate and keyframes, and recording options.',
+  },
   'Server URL Paths & Remote Control API': {
     slug: 'server-api',
     title: 'Server API Reference',
