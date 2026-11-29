@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import java.util.ArrayDeque
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -34,6 +37,21 @@ class Camera1Capture private constructor(
 
     private var previewBuffers: Array<ByteArray>? = null
     private var onPreviewFrame: ((ByteArray) -> Unit)? = null
+    /**
+     * Camera1 delivers preview frames on the main looper. Encoding MJPEG (a full-resolution JPEG
+     * compress) synchronously there blocked the HAL callback and starved the SurfaceTexture/GL
+     * H.264 path, dropping it to a few frames per second. Hand copies to one worker and return
+     * the camera callback buffer immediately; frames are dropped when that worker is busy.
+     */
+    private val frameLock = Any()
+    private val freeFrameBuffers = ArrayDeque<ByteArray>()
+    private val frameExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "Camera1Frames-$cameraId").apply {
+            isDaemon = true
+            // Keep MJPEG/motion work below the GL H.264 feed when both are active.
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
     @Volatile private var torchEnabled = false
     @Volatile private var stopped = false
     /** This lens can only drive the flash if the HAL advertises FLASH_MODE_TORCH. */
@@ -101,18 +119,46 @@ class Camera1Capture private constructor(
         Log.i(TAG, "Camera1[$cameraId] preview ${chosenW}x$chosenH recHint focus=${p.focusMode}")
     }
 
-    /** NV21 preview frames for MJPEG and motion detection, delivered on the main looper. */
+    /** NV21 preview frames for MJPEG and motion detection, delivered to a worker thread. */
     private fun setPreviewFrameCallback(callback: (ByteArray) -> Unit) {
         onPreviewFrame = callback
         val bufferSize = chosenW * chosenH * 3 / 2
         previewBuffers = Array(3) { ByteArray(bufferSize) }
+        synchronized(frameLock) {
+            freeFrameBuffers.clear()
+            repeat(2) { freeFrameBuffers.addLast(ByteArray(bufferSize)) }
+        }
         camera.setPreviewCallbackWithBuffer { data, cam ->
             // A frame queued before stop() must not touch a camera the Camera1 thread is releasing.
-            if (stopped) return@setPreviewCallbackWithBuffer
-            onPreviewFrame?.invoke(data)
+            if (!stopped) dispatchPreviewFrame(data)
             cam.addCallbackBuffer(data)
         }
         previewBuffers?.forEach { camera.addCallbackBuffer(it) }
+    }
+
+    /**
+     * Copy one camera callback buffer to a free handoff buffer and process it off the camera
+     * thread. Returning the camera buffer above is what keeps the preview/GL path smooth.
+     */
+    private fun dispatchPreviewFrame(data: ByteArray) {
+        val callback = onPreviewFrame ?: return
+        val frame = synchronized(frameLock) { freeFrameBuffers.pollFirst() } ?: return
+        if (frame.size != data.size) {
+            synchronized(frameLock) { freeFrameBuffers.addLast(frame) }
+            return
+        }
+        System.arraycopy(data, 0, frame, 0, data.size)
+        try {
+            frameExecutor.execute {
+                try {
+                    if (!stopped) callback(frame)
+                } finally {
+                    synchronized(frameLock) { freeFrameBuffers.addLast(frame) }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            synchronized(frameLock) { freeFrameBuffers.addLast(frame) }
+        }
     }
 
     /**
@@ -247,6 +293,7 @@ class Camera1Capture private constructor(
         val startedAt = SystemClock.elapsedRealtime()
         try { camera.setPreviewCallbackWithBuffer(null) } catch (_: Exception) {}
         try { camera.stopPreview() } catch (_: Exception) {}
+        try { frameExecutor.shutdownNow() } catch (_: Exception) {}
         try { afterPreview?.invoke() } catch (_: Exception) {}
         try { camera.release() } catch (_: Exception) {}
         val endedAt = SystemClock.elapsedRealtime()

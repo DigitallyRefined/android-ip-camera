@@ -194,8 +194,13 @@ class H264StreamingEncoder(
             val grayscale = NightMode.effectiveGrayscale(context)
 
             bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return
-            var current = if (sensorRotationDegrees != 0) {
-                NightStillTransform.toSensorSpace(bitmap, sensorRotationDegrees).also { bitmap = it }
+            var current = if (sensorRotationDegrees != 0 || maxWidth > 0 || maxHeight > 0) {
+                NightStillTransform.toTargetOrientation(
+                    bitmap,
+                    sensorRotationDegrees,
+                    maxWidth,
+                    maxHeight,
+                ).also { bitmap = it }
             } else {
                 bitmap
             }
@@ -242,6 +247,25 @@ class H264StreamingEncoder(
                         current = scaled
                         bitmap = scaled
                     }
+                }
+            }
+            // Full-sensor night stills can exceed what the H.264 encoder accepts. Cap by the long
+            // side so portrait streams (rotate=90/270) keep their portrait shape instead of being
+            // shrunk against a landscape-only maxHeight.
+            val caps = H264HardwareEncoder.caps()
+            val encoderLongSide = maxOf(caps.maxW, caps.maxH)
+            val stillLongSide = maxOf(current.width, current.height)
+            if (encoderLongSide > 0 && stillLongSide > encoderLongSide) {
+                val fit = encoderLongSide.toFloat() / stillLongSide
+                val scaled = current.scale(
+                    evenAtLeastTwo((current.width * fit).toInt()),
+                    evenAtLeastTwo((current.height * fit).toInt()),
+                    true,
+                )
+                if (scaled !== current) {
+                    current.recycle()
+                    current = scaled
+                    bitmap = scaled
                 }
             }
             if (current.width % 2 != 0 || current.height % 2 != 0) {

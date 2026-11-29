@@ -4,19 +4,49 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 
 /**
- * Normalizes CameraX night-still JPEGs back to the sensor-space orientation used by the normal
- * video stream. CameraX can return a still whose pixels are already rotated for the requested
- * target rotation while the rest of this app intentionally ignores sensor orientation and applies
- * only the user's rotate= control. Applying the inverse of [ImageInfo.rotationDegrees] before the
- * usual rotate/mirror/crop transforms keeps night stills landscape on sensors mounted at 90°.
+ * Normalizes CameraX night-still JPEGs to the stream's orientation. The normal video pipeline
+ * deliberately ignores sensor orientation and applies only the user's rotate= control, so a night
+ * still must match the stream's shape rather than the display's target rotation.
+ *
+ * CameraX's [androidx.camera.core.ImageInfo.rotationDegrees] describes how to rotate the pixels for
+ * the requested target rotation. It does not mean the JPEG pixels were already rotated. Applying
+ * its inverse unconditionally rotated landscape sensor JPEGs into portrait on some devices (and
+ * could exceed the H.264 encoder's height limit). Only rotate when the still's shape disagrees with
+ * the stream's shape.
  */
 object NightStillTransform {
-    fun correctionDegrees(rotationDegrees: Int): Int =
-        ((360 - (rotationDegrees % 360)) % 360 + 360) % 360
+    fun correctionDegrees(
+        rotationDegrees: Int,
+        imageWidth: Int,
+        imageHeight: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Int {
+        if (imageWidth <= 0 || imageHeight <= 0) return 0
+        // A missing/unknown target means "leave the still in its own orientation".
+        if (targetWidth <= 0 || targetHeight <= 0) return 0
+        val imageLandscape = imageWidth >= imageHeight
+        val targetLandscape = targetWidth >= targetHeight
+        if (imageLandscape == targetLandscape) return 0
+        // Both quarter turns swap the orientation; follow CameraX's direction when it gives one.
+        val normalized = ((rotationDegrees % 360) + 360) % 360
+        return if (normalized == 90 || normalized == 270) normalized else 90
+    }
 
-    /** Rotate [bitmap] back from CameraX target orientation to sensor space, recycling it if changed. */
-    fun toSensorSpace(bitmap: Bitmap, rotationDegrees: Int): Bitmap {
-        val correction = correctionDegrees(rotationDegrees)
+    /** Rotate [bitmap] so its shape matches the stream, recycling it if changed. */
+    fun toTargetOrientation(
+        bitmap: Bitmap,
+        rotationDegrees: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Bitmap {
+        val correction = correctionDegrees(
+            rotationDegrees,
+            bitmap.width,
+            bitmap.height,
+            targetWidth,
+            targetHeight,
+        )
         if (correction == 0) return bitmap
         return try {
             val matrix = Matrix().apply { postRotate(correction.toFloat()) }
