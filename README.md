@@ -303,11 +303,17 @@ Other similar IP camera apps exist, but most are closed source. You cannot verif
 
 This app is open source so you do not have to take its privacy claims on trust. The code that controls the camera, encodes video and handles logins is in this repository. You can read it, build it and compare it with the APK you install.
 
-By default, video stays on your local network. The phone serves the stream and the recordings directly to the clients you point at it. Nothing leaves your network, unless you enable the optional OpenTunnel service. Recordings are written to the phone, not uploaded anywhere.
-
-Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three. You can check how credentials and certificates are handled in the source instead of trusting a privacy policy.
-
 The F-Droid release is built from this same source, and the [reproducible build workflow](https://github.com/DigitallyRefined/android-ip-camera/actions/workflows/reproducible-build.yml) checks a clean rebuild against it.
+
+### Privacy
+
+Privacy is not a setting in this app; it is the default behaviour.
+
+* **Local by default.** By default, video stays on your local network. The phone serves the stream and the recordings directly to the clients you point at it, and recordings are written to the phone, not uploaded anywhere.
+* **Optional remote access.** Nothing leaves your network unless you enable the optional [OpenTunnel](https://opentunnel.xyz#privacy) service for remote access. It is a blind TLS tunnel, so the relay only forwards the encrypted stream and never sees your video.
+* **No tracking.** The app contains no analytics, telemetry, crash reporting, advertising or account system.
+* **Authenticated and encrypted.** Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three.
+* **Verifiable, not just claimed.** You can check how credentials, certificates and network access are handled in the source instead of trusting a privacy policy.
 
 ## 🤖 AI generated code disclaimer
 
