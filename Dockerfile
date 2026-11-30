@@ -74,7 +74,11 @@
 # through x86_64 emulation, which Docker Desktop sets up automatically. The
 # constant platform trips BuildKit's FromPlatformFlagConstDisallowed lint, which
 # is skipped deliberately at the top of this file.
-FROM --platform=linux/amd64 eclipse-temurin:25-jdk
+#
+# The JDK major version must match toolchainVersion in
+# gradle/gradle-daemon-jvm.properties: that file is the single source of truth
+# for the build JDK, and CI fails if this tag drifts from it.
+FROM --platform=linux/amd64 eclipse-temurin:21-jdk
 
 # Everything expensive lives in the mounted /cache and is provisioned by the
 # entry point. Only the SDK command-line tools and build tools are in the image.
