@@ -1681,7 +1681,7 @@ class StreamingServerHelper(
                     put("grayscaleDesired", NightMode.desiredGrayscale(context))
                     put("grayscaleFollow", NightMode.isGrayscaleFollowEnabled(context))
                     put("grayscaleOverride", NightMode.currentGrayscaleOverride(context) ?: JSONObject.NULL)
-                    put("grayscaleEffective", NightMode.effectiveGrayscale(context))
+                    put("grayscaleEffective", NightMode.effectiveGrayscale(context) || settings.nightLiveVideo)
                     put("torchMode", NightMode.torchMode(context))
                     put("available", settings.nightModeSupported)
                     put("manual", settings.nightManualSupported)
