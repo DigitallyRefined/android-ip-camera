@@ -68,6 +68,13 @@ updates:
     open-pull-requests-limit: 10
     cooldown:
       default-days: 5
+    # Keep the builder on JDK 21. F-Droid's Trixie buildserver defaults to 21,
+    # and gradle/gradle-daemon-jvm.properties pins toolchainVersion=21. Bump
+    # those first (see the Dockerfile comment) before allowing newer JDKs.
+    ignore:
+      - dependency-name: 'eclipse-temurin'
+        versions:
+          - '>=22'
 
   - package-ecosystem: docker-compose
     directory: /opentunnel-server
