@@ -58,6 +58,28 @@ updates:
         exclude-patterns:
           - opentunnel
 
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: '01:32'
+      timezone: Europe/London
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 5
+
+  - package-ecosystem: docker-compose
+    directory: /opentunnel-server
+    schedule:
+      interval: weekly
+      day: sunday
+      time: '01:32'
+      timezone: Europe/London
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 5
+
   - package-ecosystem: npm
     directory: /website
     schedule:
@@ -77,17 +99,6 @@ updates:
           - react
           - react-dom
           - '@types/react'
-
-  - package-ecosystem: docker-compose
-    directory: /opentunnel-server
-    schedule:
-      interval: weekly
-      day: sunday
-      time: '01:32'
-      timezone: Europe/London
-    open-pull-requests-limit: 10
-    cooldown:
-      default-days: 5
 
   - package-ecosystem: github-actions
     directory: /
