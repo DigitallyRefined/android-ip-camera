@@ -1,16 +1,14 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.SystemClock
-import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import java.net.InetAddress
 
 /** Connects [RtspServer] to the app: settings, stored credentials, microphone and camera lifecycle. */
 internal class AndroidRtspHost(
     private val context: Context,
+    private val microphone: MicrophoneAudio,
     private val onLog: (String) -> Unit,
     private val clientConnected: () -> Unit,
     private val clientDisconnected: () -> Unit,
@@ -37,10 +35,10 @@ internal class AndroidRtspHost(
     override fun isStreamingEnabled(): Boolean = streamingEnabled()
 
     override fun audioFormat(): AacFormat? =
-        if (prefs.getBoolean(RtspServer.PREF_AUDIO, true) && hasMicrophonePermission()) AacAudioSource.FORMAT else null
+        if (prefs.getBoolean(RtspServer.PREF_AUDIO, true) && microphone.isAvailable()) microphone.format else null
 
     override fun createAudioSource(onAccessUnit: (ByteArray, Long) -> Unit): RtspAudioSource? =
-        if (hasMicrophonePermission()) AacAudioSource(context, onLog, onAccessUnit) else null
+        microphone.createRtspSource(onAccessUnit)
 
     override fun onClientConnected() = clientConnected()
 
@@ -53,7 +51,4 @@ internal class AndroidRtspHost(
     override fun bootClockNanos(): Long = SystemClock.elapsedRealtimeNanos()
 
     override fun bindAddress(): InetAddress = ListenInterface.resolve(context)
-
-    private fun hasMicrophonePermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 }

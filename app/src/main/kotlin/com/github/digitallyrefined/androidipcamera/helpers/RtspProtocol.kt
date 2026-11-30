@@ -296,13 +296,20 @@ internal class RtspNonces(private val clockMs: () -> Long = System::currentTimeM
     }
 }
 
-/** AAC-LC stream parameters, as announced in the SDP. */
-internal data class AacFormat(val sampleRate: Int, val channels: Int) {
+/** AAC-LC stream parameters, as announced in the SDP and stored in local recordings. */
+data class AacFormat(val sampleRate: Int, val channels: Int) {
     /** ISO/IEC 14496-3 AudioSpecificConfig (AAC-LC) as the hex string SDP `config=` expects. */
-    fun audioSpecificConfig(): String {
+    fun audioSpecificConfig(): String = String.format(Locale.US, "%04x", audioSpecificConfigValue())
+
+    /** The same AudioSpecificConfig as the two bytes MediaMuxer expects in a track's `csd-0`. */
+    fun audioSpecificConfigBytes(): ByteArray {
+        val config = audioSpecificConfigValue()
+        return byteArrayOf((config shr 8).toByte(), config.toByte())
+    }
+
+    private fun audioSpecificConfigValue(): Int {
         val frequencyIndex = SAMPLE_RATES.indexOf(sampleRate).takeIf { it >= 0 } ?: 15
-        val config = (AAC_LC shl 11) or (frequencyIndex shl 7) or (channels shl 3)
-        return String.format(Locale.US, "%04x", config)
+        return (AAC_LC shl 11) or (frequencyIndex shl 7) or (channels shl 3)
     }
 
     private companion object {

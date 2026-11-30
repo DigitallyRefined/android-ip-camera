@@ -12,9 +12,10 @@ import java.io.IOException
 import kotlin.math.abs
 
 /**
- * Shared microphone capture for the RTSP audio track: one AudioRecord feeding one AAC-LC encoder,
- * whose access units ([onAccessUnit], with presentation time in µs on System.nanoTime) go to every
- * session playing audio. Honours the same audio_gain control as the HTTP audio routes.
+ * Shared microphone capture: one AudioRecord feeding one AAC-LC encoder, whose access units
+ * ([onAccessUnit], with presentation time in µs on System.nanoTime) go to every attached
+ * listener (RTSP sessions and local recordings). Honours the same audio_gain control as the
+ * HTTP audio routes.
  */
 internal class AacAudioSource(
     private val context: Context,
@@ -109,9 +110,9 @@ internal class AacAudioSource(
                 drain(codec, info)
             }
         } catch (e: SecurityException) {
-            onLog("RTSP audio unavailable: microphone permission not granted")
+            onLog("Microphone audio unavailable: microphone permission not granted")
         } catch (e: Exception) {
-            if (running) onLog("RTSP audio stopped: ${e.message}")
+            if (running) onLog("Microphone audio stopped: ${e.message}")
         } finally {
             try { record?.stop() } catch (_: Exception) {}
             try { record?.release() } catch (_: Exception) {}

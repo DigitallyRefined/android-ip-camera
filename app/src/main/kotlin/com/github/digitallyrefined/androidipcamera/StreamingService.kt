@@ -143,6 +143,13 @@ class StreamingService : LifecycleService() {
      *  session-bound torch, a setTorchMode torch survives process death. */
     @Volatile private var deviceTorchOn = false
     @Volatile private var localRecorder: LocalRecorder? = null
+    /** One microphone capture shared by the RTSP audio track and local recordings. */
+    private val microphoneAudio by lazy {
+        MicrophoneAudio(this) { message ->
+            Log.i(TAG, "Audio: $message")
+            onLog?.invoke(message)
+        }
+    }
     /** Shared OSD renderer, so MJPEG, the GL H.264 pipe and the CPU H.264 path agree. */
     private val osdRenderer by lazy {
         CameraOverlayRenderer(applicationContext) { currentOsdCameraName() }
@@ -887,6 +894,7 @@ class StreamingService : LifecycleService() {
             rtspServer = RtspServer(
                 AndroidRtspHost(
                     this,
+                    microphoneAudio,
                     onLog = { Log.i(TAG, "RTSP: $it"); onLog?.invoke(it) },
                     clientConnected = { handleClientConnected() },
                     clientDisconnected = { handleClientDisconnected() },
@@ -3817,7 +3825,13 @@ class StreamingService : LifecycleService() {
             }
 
             return try {
-                val recorder = LocalRecorder(this, enc.width, enc.height, trigger)
+                val recorder = LocalRecorder(
+                    this,
+                    enc.width,
+                    enc.height,
+                    trigger,
+                    microphoneAudio.takeIf { it.isAvailable() }
+                )
                 recorder.start()
                 enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }
                 enc.requestKeyFrame()
