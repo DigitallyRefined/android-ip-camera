@@ -761,9 +761,9 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "opentunnel"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fe519d5eff593d1ea11a86ab58c395f507de2eecdce9e6fc412f23281c04949"
+checksum = "ec8848d2418789f1a879b5c94d7e601c1bdd23e7a8a9ce366edb81cec58e5f73"
 dependencies = [
  "futures-util",
  "humantime",
