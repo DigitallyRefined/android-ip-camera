@@ -218,6 +218,14 @@ class StreamingService : LifecycleService() {
      * different camera, so a broken still HAL is not retried on every night transition.
      */
     @Volatile private var nightVideoFallbackCamera: String? = null
+    /**
+     * Camera whose night profile deliberately runs on the live video stream because its CameraX
+     * still path is unreliable with the Camera1 day backend. This is the normal state for
+     * manual:false scene/low-light cameras on legacy hardware: the stills can be 180° off and
+     * arrive at ~0.1 fps, which also starves motion detection. Cleared when the API or night
+     * selection changes so a different path can be tried.
+     */
+    @Volatile private var nightProfileLiveVideoCamera: String? = null
     /** Polls the sun position for the auto-night-mode option; runs for the service lifetime. */
     private var autoNightModeJob: kotlinx.coroutines.Job? = null
     /** Battery-temperature safety guard; runs for the service lifetime. */
@@ -317,10 +325,13 @@ class StreamingService : LifecycleService() {
         private const val NIGHT_MODE_RETRY_DELAY_MS = 2_000L
         /**
          * If night stills are being delivered but the H.264 encoder produces nothing for this
-         * long, fall back to live video instead of leaving a connected viewer on one frozen
-         * frame. Long enough to cover a slow scene-mode still plus encoder startup.
+         * long, fall back to live video. Legacy scene-mode stills can take ~3 s each yet only
+         * produce a stream frame every 10–12 s; waiting 25 s left viewers on a near-frozen feed.
          */
-        private const val NIGHT_H264_STALL_MS = 25_000L
+        private const val NIGHT_H264_STALL_MS = 10_000L
+        /** CameraX scene/extensions stills below this output rate are not useful as video. */
+        private const val NIGHT_CAMERA_X_MIN_FPS = 1.0
+        private const val NIGHT_CAMERA_X_FPS_WINDOW_MS = 10_000L
         /** How often to re-evaluate the sun position for automatic night mode. */
         private const val AUTO_NIGHT_POLL_MS = 30_000L
         /** Camera AE needs a faster poll to honour its 15 s entry dwell. */
@@ -871,6 +882,10 @@ class StreamingService : LifecycleService() {
                 // single-HAL device that evicts the stream with Camera1 error 2. This also covers
                 // always-on sessions and RTSP viewers, which the HTTP server cannot see.
                 cameraBusy = { cameraMutex.isLocked || captureRunning },
+                nightProfileLiveVideo = {
+                    (nightModeSelected || nightModeEnabled) &&
+                        (nightProfileLiveVideoCamera == camId() || nightVideoFallbackCamera == camId())
+                },
                 // /control/stop must also drop RTSP viewers, which the HTTP server does not own.
                 onStreamingEnabledChanged = { enabled -> if (!enabled) rtspServer?.disconnectAll() }
             )
@@ -1239,6 +1254,7 @@ class StreamingService : LifecycleService() {
         // A fallback is per camera; switching away and back (or re-selecting night mode) should
         // test the still pipeline again instead of disabling night stills permanently.
         nightVideoFallbackCamera = null
+        nightProfileLiveVideoCamera = null
     }
 
     private fun camera1IndexForFacing(front: Boolean): Int {
@@ -1458,11 +1474,34 @@ class StreamingService : LifecycleService() {
      */
     private fun nightStillsNeeded(): Boolean =
         camId() != nightVideoFallbackCamera &&
+            camId() != nightProfileLiveVideoCamera &&
             (encoders.any { it.hasClients() } ||
                 localRecorder?.isRecording == true ||
                 recordingNeeded ||
                 motionDetectionEnabled() ||
                 snapshotInProgress)
+
+    /**
+     * CameraX scene/low-light/extensions stills have no shared orientation with the Camera1
+     * preview on legacy HALs. On the T8s they arrive 180° rotated and at ~0.1 fps, while the live
+     * 10 fps Camera1 stream already gives good low-light sensitivity. Keep the night profile
+     * (grayscale, Camera AE and torch) on that live stream instead of mixing the two pipelines.
+     * Manual exposure stills use Camera2NightCapture, not CameraX, and remain enabled.
+     */
+    private fun nightUsesCameraXStillsOnCamera1(): Boolean {
+        if (chooseApi() != "camera1") return false
+        val mode = try {
+            NightMode.captureMode(
+                getSystemService(Context.CAMERA_SERVICE) as CameraManager,
+                camId(),
+            )
+        } catch (_: Exception) {
+            NightMode.CaptureMode.NONE
+        }
+        return mode == NightMode.CaptureMode.SCENE ||
+            mode == NightMode.CaptureMode.LOW_LIGHT_BOOST ||
+            mode == NightMode.CaptureMode.EXTENSION
+    }
 
     /**
      * The night still loop must keep running while motion detection, recording, a snapshot or a
@@ -1472,6 +1511,7 @@ class StreamingService : LifecycleService() {
      */
     private fun nightStillLoopNeeded(): Boolean =
         camId() != nightVideoFallbackCamera &&
+            camId() != nightProfileLiveVideoCamera &&
             (nightStillsNeeded() || hasActiveClients() || currentSurfaceProvider != null)
 
     private fun streamFps(): Int =
@@ -1583,6 +1623,19 @@ class StreamingService : LifecycleService() {
                 stopCamera()
                 resetOnDemandNightAutomation()
                 return@withLock
+            }
+            if (nightUsesCameraXStillsOnCamera1()) {
+                if (nightProfileLiveVideoCamera != camId()) {
+                    nightProfileLiveVideoCamera = camId()
+                    Log.i(
+                        TAG,
+                        "Night profile stays on live video: CameraX stills are unreliable with the Camera1 backend on ${camId()}",
+                    )
+                    onLog?.invoke("Night mode uses live video with grayscale on this device")
+                }
+            } else if (nightProfileLiveVideoCamera == camId()) {
+                // The API or night mode changed; let a still-capable path be attempted again.
+                nightProfileLiveVideoCamera = null
             }
             if (nightStillsNeeded()) {
                 val wantedSize = desiredSize()
@@ -2206,7 +2259,10 @@ class StreamingService : LifecycleService() {
             NightMode.setEnabled(this, next)
         }
         // An explicit/automatic re-arm should retry stills after a previous still-loop fallback.
-        if (next) nightVideoFallbackCamera = null
+        if (next) {
+            nightVideoFallbackCamera = null
+            nightProfileLiveVideoCamera = null
+        }
         applyGrayscaleState()
         applyNightModeActive(NightMode.isActive(this))
     }
@@ -2241,6 +2297,8 @@ class StreamingService : LifecycleService() {
         nightModeEnabled = false
         NightMode.setEnabled(this, false)
         NightMode.clearNightSightOverride()
+        nightVideoFallbackCamera = null
+        nightProfileLiveVideoCamera = null
         applyGrayscaleState()
     }
 
@@ -2350,8 +2408,11 @@ class StreamingService : LifecycleService() {
         nightModeJob?.cancel()
         nightModeJob = lifecycleScope.launch(Dispatchers.IO) {
             var failures = 0
+            val cameraXStills = capture is NightModeCapture
             var h264LastOutput = h264StreamingEncoder?.h264HardwareEncoder?.lastOutputAtMs ?: 0L
             var h264OutputAt = SystemClock.elapsedRealtime()
+            var h264WindowAt = h264OutputAt
+            var h264WindowFrames = 0
 
             fun fallbackToLiveVideo(reason: String) {
                 launchMain {
@@ -2407,7 +2468,24 @@ class StreamingService : LifecycleService() {
                     if (out > h264LastOutput) {
                         h264LastOutput = out
                         h264OutputAt = now
-                    } else if (now - h264OutputAt >= NIGHT_H264_STALL_MS) {
+                        h264WindowFrames++
+                    }
+                    // CameraX scene/extensions stills at 0.1–0.5 fps are not useful as a video
+                    // feed even though individual frames do arrive. The live 10 fps stream is
+                    // better; manual long-exposure stills are exempt because they can be slow
+                    // deliberately.
+                    if (cameraXStills && now - h264WindowAt >= NIGHT_CAMERA_X_FPS_WINDOW_MS) {
+                        val fps = h264WindowFrames * 1000.0 / (now - h264WindowAt).coerceAtLeast(1L)
+                        if (fps < NIGHT_CAMERA_X_MIN_FPS) {
+                            fallbackToLiveVideo(
+                                "CameraX night stills are only producing ${String.format(Locale.US, "%.1f", fps)} fps; using live video",
+                            )
+                            break
+                        }
+                        h264WindowFrames = 0
+                        h264WindowAt = now
+                    }
+                    if (now - h264OutputAt >= NIGHT_H264_STALL_MS) {
                         // The stills are arriving but the encoder never drains. A later viewer
                         // would otherwise see only the first frame forever.
                         fallbackToLiveVideo("Night stills are not producing H.264 frames; using live video")
@@ -2416,6 +2494,8 @@ class StreamingService : LifecycleService() {
                 } else {
                     h264LastOutput = 0L
                     h264OutputAt = SystemClock.elapsedRealtime()
+                    h264WindowAt = h264OutputAt
+                    h264WindowFrames = 0
                 }
                 delay(NIGHT_MODE_FRAME_GAP_MS)
             }
