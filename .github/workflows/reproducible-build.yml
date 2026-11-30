@@ -7,9 +7,70 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The Android build only runs when something that is not website assets or
+# store listing images changed. See the `changes` job below.
 jobs:
+  changes:
+    name: Check for app changes
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The change detection diffs against the pull request base, which is
+          # older than the single commit a shallow clone would fetch.
+          fetch-depth: 0
+
+      - name: Check whether any app files changed
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base=$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA")
+            head="$PR_HEAD_SHA"
+          elif [[ "$EVENT_NAME" == "push" && "$PUSH_BEFORE_SHA" =~ ^[0-9a-f]{40}$ && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            base="$PUSH_BEFORE_SHA"
+            head="$SHA"
+          else
+            # Manual runs have no base to compare against, so always build.
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "$base" "$head")
+          echo "Changed files:"
+          echo "$changed"
+
+          # Website and store listing assets cannot affect the APK, so they
+          # skip the Android build. The jobs depending on this output still
+          # run and report their required checks as skipped.
+          printf '%s' "$changed" > "$RUNNER_TEMP/changed-files.txt"
+          if grep -qEv \
+            -e '^website/' \
+            -e '^README\.md$' \
+            -e '^screenshot\.webp$' \
+            -e '^fastlane/metadata/android/en-US/images/' \
+            "$RUNNER_TEMP/changed-files.txt"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     name: Lint, tests and build warnings
+    needs: changes
+    # Skip the Android build when the change only touches website or store
+    # listing content.
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     steps:
       - &checkout
@@ -69,6 +130,8 @@ jobs:
 
   verify-reproducible:
     name: Reproducible build
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     steps:
       - *checkout
