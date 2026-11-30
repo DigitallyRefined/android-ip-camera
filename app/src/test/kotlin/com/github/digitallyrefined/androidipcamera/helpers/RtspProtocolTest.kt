@@ -135,6 +135,8 @@ class RtspProtocolTest {
     fun `aac audio specific config`() {
         assertEquals("1208", AacFormat(44100, 1).audioSpecificConfig())
         assertEquals("1190", AacFormat(48000, 2).audioSpecificConfig())
+        assertArrayEquals(byteArrayOf(0x12, 0x08), AacFormat(44100, 1).audioSpecificConfigBytes())
+        assertArrayEquals(byteArrayOf(0x11, 0x90.toByte()), AacFormat(48000, 2).audioSpecificConfigBytes())
     }
 
     @Test

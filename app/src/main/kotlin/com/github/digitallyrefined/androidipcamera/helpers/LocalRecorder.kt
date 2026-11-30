@@ -3,6 +3,7 @@ package com.github.digitallyrefined.androidipcamera.helpers
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaScannerConnection
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
@@ -22,11 +24,12 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Records H.264 access units from the streaming encoder into a local MP4 file.
+ * Records H.264 access units from the streaming encoder, together with AAC audio from the shared
+ * microphone capture, into a local MP4 file.
  *
- * Thread safety: [feedFrame] runs on the encoder drain thread; [stop] runs on the
- * main/service thread. All muxer access is serialized via [muxerLock], and a volatile
- * [released] flag provides a fast-path exit for [feedFrame] after [stop] completes.
+ * Thread safety: [feedFrame]/[feedAudioFrame] run on the encoder and audio capture threads;
+ * [stop] runs on the main/service thread. All muxer access is serialized via [muxerLock], and a
+ * volatile [released] flag provides a fast-path exit for the feed methods after [stop] completes.
  *
  * Storage: When a custom folder is configured (settings, e.g. an SD card) recordings go
  * there through the Storage Access Framework. Otherwise: MediaStore on API 29+ (scoped
@@ -38,6 +41,8 @@ class LocalRecorder(
     val width: Int,
     val height: Int,
     val trigger: Trigger = Trigger.MANUAL,
+    /** Shared microphone capture; null when audio is unavailable (e.g. no RECORD_AUDIO permission). */
+    private val audio: RecordingAudioSource? = null,
 ) {
     enum class Trigger(val suffix: String) {
         MANUAL("manual"),
@@ -62,6 +67,7 @@ class LocalRecorder(
     @Volatile private var released = false
     private var muxer: MediaMuxer? = null
     private var trackIndex = -1
+    private var audioTrackIndex = -1
     private var muxerStarted = false
 
     // --- Output references ---
@@ -75,21 +81,34 @@ class LocalRecorder(
     @Volatile private var relativePath: String = ""
 
     // --- Timestamp tracking ---
-    /** First presentation timestamp from the encoder, used to normalize PTS to start at 0. */
-    private var firstPtsUs = Long.MIN_VALUE
-    /** Last written presentation timestamp, enforcing strict monotonicity for MediaMuxer. */
+    /** Video/audio timestamps may use different clocks; both map onto one nanoTime timeline. */
+    private val videoClock = RtpMediaClock(bootClockNanos = SystemClock::elapsedRealtimeNanos)
+    private val audioClock = RtpMediaClock(bootClockNanos = SystemClock::elapsedRealtimeNanos)
+    /** First video keyframe on the shared timeline; every track is normalized against it. */
+    private var firstClockNs = Long.MIN_VALUE
+    /** Last written video presentation timestamp, enforcing strict monotonicity for MediaMuxer. */
     private var lastPtsUs = -1L
+    /** Last written audio presentation timestamp, enforcing strict monotonicity for MediaMuxer. */
+    private var lastAudioPtsUs = -1L
+    private val audioInfo = MediaCodec.BufferInfo()
+
+    /** Receives the shared microphone capture while this clip is being written. */
+    private val audioListener = audio?.let {
+        AudioAccessUnitListener { data, ptsUs -> feedAudioFrame(data, ptsUs) }
+    }
 
     /**
-     * Create the output file and MediaMuxer. The muxer track is NOT added here — it
-     * requires the first keyframe's SPS/PPS, which arrives in [feedFrame].
+     * Create the output file and MediaMuxer. No tracks are added here — the muxer first needs
+     * the video keyframe's SPS/PPS, which arrives in [feedFrame].
      */
     fun start() {
         synchronized(muxerLock) {
             check(!isRecording) { "Already recording" }
             released = false
-            firstPtsUs = Long.MIN_VALUE
+            firstClockNs = Long.MIN_VALUE
             lastPtsUs = -1L
+            lastAudioPtsUs = -1L
+            audioTrackIndex = -1
             val now = Date()
             val folder = generateFolder(now)
             val filename = generateFilename(now)
@@ -151,6 +170,13 @@ class LocalRecorder(
 
                 isRecording = true
                 recordingStartTimeMs = System.currentTimeMillis()
+                audioListener?.let { listener ->
+                    try {
+                        audio?.attach(listener)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "attach audio: ${e.message}")
+                    }
+                }
                 Log.i(TAG, "Recording initialized: ${recordingLocation()}")
             } catch (e: Exception) {
                 cleanupOutput()
@@ -181,15 +207,33 @@ class LocalRecorder(
         }
     }
 
+    /** Feed one AAC access unit from the shared microphone capture. */
+    private fun feedAudioFrame(accessUnit: ByteArray, ptsUs: Long) {
+        if (released) return
+        synchronized(muxerLock) {
+            if (released || !muxerStarted || audioTrackIndex < 0) return
+            writeAudioFrame(accessUnit, ptsUs)
+        }
+    }
+
     /**
      * Stop recording, finalize the MP4 file, and make it visible in Gallery/Files.
      * Safe to call from any thread. Blocks until any in-flight [feedFrame] completes.
      * If stopped before any keyframe was written, cleans up the empty file.
      */
     fun stop() {
+        // Stop the audio feed first: detaching can wait for an in-flight callback on the
+        // capture thread, which must not be blocked behind the muxer lock.
+        audioListener?.let { listener ->
+            try {
+                audio?.detach(listener)
+            } catch (e: Exception) {
+                Log.e(TAG, "detach audio: ${e.message}")
+            }
+        }
         var wasMuxerStarted = false
         synchronized(muxerLock) {
-            released = true                         // blocks future feedFrame() calls
+            released = true                         // blocks future feed methods
             wasMuxerStarted = muxerStarted
             if (muxerStarted) {
                 try { muxer?.stop() } catch (e: Exception) {
@@ -202,6 +246,10 @@ class LocalRecorder(
             muxer = null
             muxerStarted = false
             trackIndex = -1
+            audioTrackIndex = -1
+            firstClockNs = Long.MIN_VALUE
+            lastPtsUs = -1L
+            lastAudioPtsUs = -1L
             isRecording = false
         }
 
@@ -263,10 +311,37 @@ class LocalRecorder(
 
         val m = muxer ?: return false
         trackIndex = m.addTrack(format)
+        addAudioTrack(m)
         m.start()
         muxerStarted = true
         Log.i(TAG, "Muxer track added: ${width}x${height}, SPS=${spsBytes.size}B, PPS=${ppsBytes.size}B")
         return true
+    }
+
+    /**
+     * Add the AAC audio track before the muxer starts. The AAC parameters are known up front, so
+     * unlike the video track this needs no first sample. A failure only costs the audio track;
+     * the video recording still proceeds.
+     * Must be called inside synchronized(muxerLock).
+     */
+    private fun addAudioTrack(m: MediaMuxer) {
+        val source = audio ?: return
+        val aac = source.format
+        try {
+            val format = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC,
+                aac.sampleRate,
+                aac.channels
+            ).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setByteBuffer("csd-0", ByteBuffer.wrap(aac.audioSpecificConfigBytes()))
+            }
+            audioTrackIndex = m.addTrack(format)
+            Log.i(TAG, "Muxer audio track added: AAC-LC ${aac.sampleRate}Hz ${aac.channels}ch")
+        } catch (e: Exception) {
+            audioTrackIndex = -1
+            Log.e(TAG, "add audio track: ${e.message}")
+        }
     }
 
     /**
@@ -278,9 +353,11 @@ class LocalRecorder(
         val m = muxer ?: return
         if (trackIndex < 0) return
 
-        // Normalize PTS so the MP4 starts at 0
-        if (firstPtsUs == Long.MIN_VALUE) firstPtsUs = ptsUs
-        var normalizedPts = maxOf(0L, ptsUs - firstPtsUs)
+        // Normalize PTS so the MP4 starts at 0 on the timeline shared with audio.
+        val clockNs = videoClock.toClockNs(ptsUs)
+        if (firstClockNs == Long.MIN_VALUE) firstClockNs = clockNs
+        var normalizedPts = (clockNs - firstClockNs) / 1000
+        if (normalizedPts < 0) return
 
         // Strict monotonicity check for MediaMuxer stability
         if (normalizedPts <= lastPtsUs) {
@@ -305,6 +382,30 @@ class LocalRecorder(
             m.writeSampleData(trackIndex, buf, info)
         } catch (e: Exception) {
             Log.e(TAG, "writeSampleData: ${e.message}")
+        }
+    }
+
+    /**
+     * Write one raw AAC access unit on the shared video/audio timeline.
+     * Audio captured before the first video keyframe is dropped.
+     * Must be called inside synchronized(muxerLock).
+     */
+    private fun writeAudioFrame(accessUnit: ByteArray, ptsUs: Long) {
+        val m = muxer ?: return
+        if (audioTrackIndex < 0 || firstClockNs == Long.MIN_VALUE) return
+
+        var normalizedPts = (audioClock.toClockNs(ptsUs) - firstClockNs) / 1000
+        if (normalizedPts < 0) return
+        if (normalizedPts <= lastAudioPtsUs) {
+            normalizedPts = lastAudioPtsUs + 1_000L
+        }
+        lastAudioPtsUs = normalizedPts
+
+        audioInfo.set(0, accessUnit.size, normalizedPts, 0)
+        try {
+            m.writeSampleData(audioTrackIndex, ByteBuffer.wrap(accessUnit), audioInfo)
+        } catch (e: Exception) {
+            Log.e(TAG, "writeSampleData(audio): ${e.message}")
         }
     }
 
