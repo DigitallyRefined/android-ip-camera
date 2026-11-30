@@ -308,6 +308,12 @@ class StreamingService : LifecycleService() {
         private const val NIGHT_MODE_MAX_FAILURES = 2
         /** Delay between failed night captures before retrying. */
         private const val NIGHT_MODE_RETRY_DELAY_MS = 2_000L
+        /**
+         * If night stills are being delivered but the H.264 encoder produces nothing for this
+         * long, fall back to live video instead of leaving a connected viewer on one frozen
+         * frame. Long enough to cover a slow scene-mode still plus encoder startup.
+         */
+        private const val NIGHT_H264_STALL_MS = 25_000L
         /** How often to re-evaluate the sun position for automatic night mode. */
         private const val AUTO_NIGHT_POLL_MS = 30_000L
         /** Camera AE needs a faster poll to honour its 15 s entry dwell. */
@@ -1222,6 +1228,9 @@ class StreamingService : LifecycleService() {
             ?.takeIf { cameraIdMatchesFacing(it, front) == true }
             ?: selectedCameraId?.takeIf { cameraIdMatchesFacing(it, front) == true }
             ?: firstCameraIdForFacing(front)
+        // A fallback is per camera; switching away and back (or re-selecting night mode) should
+        // test the still pipeline again instead of disabling night stills permanently.
+        nightVideoFallbackCamera = null
     }
 
     private fun camera1IndexForFacing(front: Boolean): Int {
@@ -1447,6 +1456,16 @@ class StreamingService : LifecycleService() {
                 motionDetectionEnabled() ||
                 snapshotInProgress)
 
+    /**
+     * The night still loop must keep running while motion detection, recording, a snapshot or a
+     * viewer needs frames. It used to check only encoders/preview, so it exited as soon as the
+     * last viewer left even with motion detection on; motion events then stopped and a later
+     * viewer got no frames because startCamera() reused the ready-but-idle still session.
+     */
+    private fun nightStillLoopNeeded(): Boolean =
+        camId() != nightVideoFallbackCamera &&
+            (nightStillsNeeded() || hasActiveClients() || currentSurfaceProvider != null)
+
     private fun streamFps(): Int =
         (PreferenceManager.getDefaultSharedPreferences(this).getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
 
@@ -1567,11 +1586,23 @@ class StreamingService : LifecycleService() {
                     nightCaptureCamera == wantedCamera && nightCaptureSize == wantedSize &&
                     nightCaptureExposureMs == wantedExposure && nightCaptureIso == wantedIso
                 ) {
+                    // The loop stops when no consumer remains. If a viewer or motion/recording
+                    // demand returns later, restart it instead of leaving the ready-but-idle
+                    // still session with no frames.
+                    val capture = nightCapture
+                    if (capture != null && nightModeJob?.isActive != true && nightStillLoopNeeded()) {
+                        startNightModeLoop(capture, nightModeGeneration)
+                    }
                     h264StreamingEncoder?.h264HardwareEncoder?.requestKeyFrame()
                     return@withLock
                 }
                 cameraHeldForTorch = false
                 stopCamera()
+                // Camera1 hands its release to another thread. Opening the CameraX still
+                // session before that finishes evicts the old client (Camera1 error 2) and
+                // leaves the still session fragile on legacy HALs.
+                h264StreamingEncoder?.awaitRelease()
+                Camera1Capture.awaitReleased(CAMERA1_RELEASE_WAIT_MS)
                 startNightModeCamera()
                 return@withLock
             }
@@ -2166,6 +2197,8 @@ class StreamingService : LifecycleService() {
             nightModeSelected = next
             NightMode.setEnabled(this, next)
         }
+        // An explicit/automatic re-arm should retry stills after a previous still-loop fallback.
+        if (next) nightVideoFallbackCamera = null
         applyGrayscaleState()
         applyNightModeActive(NightMode.isActive(this))
     }
@@ -2309,8 +2342,25 @@ class StreamingService : LifecycleService() {
         nightModeJob?.cancel()
         nightModeJob = lifecycleScope.launch(Dispatchers.IO) {
             var failures = 0
+            var h264LastOutput = h264StreamingEncoder?.h264HardwareEncoder?.lastOutputAtMs ?: 0L
+            var h264OutputAt = SystemClock.elapsedRealtime()
+
+            fun fallbackToLiveVideo(reason: String) {
+                launchMain {
+                    if (generation != nightModeGeneration) return@launchMain
+                    // Some legacy HALs hang on takePicture while preview runs, or their encoder
+                    // silently stops draining. Keep the night profile selected (grayscale and
+                    // Camera AE stay active) but stream normal video instead of freezing forever.
+                    val camera = nightCaptureCamera ?: camId()
+                    nightVideoFallbackCamera = camera
+                    Log.w(TAG, reason)
+                    onLog?.invoke("Night stills unavailable; using live video with grayscale")
+                    startCamera(force = true)
+                }
+            }
+
             while (isActive && nightModeEnabled && generation == nightModeGeneration) {
-                if (!hasActiveClients() && currentSurfaceProvider == null) break
+                if (!nightStillLoopNeeded()) break
                 val still = captureNightStill(capture, generation)
                 // A capture can block for seconds. If night mode was switched off meanwhile, do not
                 // push this stale still into the video stream after the normal camera restarted.
@@ -2320,30 +2370,17 @@ class StreamingService : LifecycleService() {
                     failures++
                     Log.w(TAG, "Night capture failed ($failures/$NIGHT_MODE_MAX_FAILURES)")
                     if (failures >= NIGHT_MODE_MAX_FAILURES) {
-                        launchMain {
-                            if (generation == nightModeGeneration) {
-                                // Some legacy HALs hang on takePicture while preview runs, so the
-                                // still loop delivers no frames at all. Keep the night profile
-                                // selected (grayscale and Camera AE stay active) but stream normal
-                                // video instead of freezing on a black frame forever.
-                                val camera = nightCaptureCamera ?: camId()
-                                nightVideoFallbackCamera = camera
-                                Log.w(
-                                    TAG,
-                                    "Night stills are not working on $camera; " +
-                                        "keeping the night profile on live video",
-                                )
-                                onLog?.invoke("Night stills unavailable; using live video with grayscale")
-                                startCamera(force = true)
-                            }
-                        }
+                        fallbackToLiveVideo(
+                            "Night stills are not working on ${nightCaptureCamera ?: camId()}; " +
+                                "keeping the night profile on live video",
+                        )
                         break
                     }
                     delay(NIGHT_MODE_RETRY_DELAY_MS)
                     continue
                 }
                 failures = 0
-                if (!hasActiveClients() && currentSurfaceProvider == null) break
+                if (!nightStillLoopNeeded()) break
                 val jpeg = still.jpeg
                 // Night stills are the only frames available in this mode; motion detection (and
                 // therefore motion-triggered flash/recording) has to run on them too.
@@ -2354,8 +2391,23 @@ class StreamingService : LifecycleService() {
                 if (mjpegStreamingEncoder?.hasClients() == true) {
                     mjpegStreamingEncoder?.processJpegFrame(jpeg, maxW, maxH, still.rotationDegrees)
                 }
-                if (h264StreamingEncoder?.hasClients() == true) {
-                    h264StreamingEncoder?.processStillJpeg(jpeg, maxW, maxH, still.rotationDegrees)
+                val h264 = h264StreamingEncoder
+                if (h264?.hasClients() == true) {
+                    h264.processStillJpeg(jpeg, maxW, maxH, still.rotationDegrees)
+                    val now = SystemClock.elapsedRealtime()
+                    val out = h264.h264HardwareEncoder?.lastOutputAtMs ?: 0L
+                    if (out > h264LastOutput) {
+                        h264LastOutput = out
+                        h264OutputAt = now
+                    } else if (now - h264OutputAt >= NIGHT_H264_STALL_MS) {
+                        // The stills are arriving but the encoder never drains. A later viewer
+                        // would otherwise see only the first frame forever.
+                        fallbackToLiveVideo("Night stills are not producing H.264 frames; using live video")
+                        break
+                    }
+                } else {
+                    h264LastOutput = 0L
+                    h264OutputAt = SystemClock.elapsedRealtime()
                 }
                 delay(NIGHT_MODE_FRAME_GAP_MS)
             }
@@ -2404,12 +2456,15 @@ class StreamingService : LifecycleService() {
         } catch (_: Exception) {
         }
         return out[0]?.let {
+            val target = nightCaptureSize
             transformSnapshot(
                 it.jpeg,
                 readRotatePref(),
                 readMirrorPref(),
                 readCropPref(),
                 it.rotationDegrees,
+                target?.width ?: 0,
+                target?.height ?: 0,
             )
         }
     }
@@ -2971,6 +3026,8 @@ class StreamingService : LifecycleService() {
         mirror: Boolean,
         crop: CropRegion?,
         sensorRotationDegrees: Int = 0,
+        targetWidth: Int = 0,
+        targetHeight: Int = 0,
     ): ByteArray {
         val angle = ((degrees % 360) + 360) % 360
         if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0) return jpeg
@@ -2978,7 +3035,12 @@ class StreamingService : LifecycleService() {
             val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
             val allocated = LinkedHashSet<Bitmap>()
             allocated.add(decoded)
-            var current = NightStillTransform.toSensorSpace(decoded, sensorRotationDegrees)
+            var current = NightStillTransform.toTargetOrientation(
+                decoded,
+                sensorRotationDegrees,
+                targetWidth,
+                targetHeight,
+            )
             if (current !== decoded) allocated.add(current)
             try {
                 if (angle != 0 || mirror) {

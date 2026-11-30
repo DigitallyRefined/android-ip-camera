@@ -397,8 +397,13 @@ class MjpegStreamingEncoder(
             }
             bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, decodeOptions)
             if (bitmap != null) {
-                if (sensorRotationDegrees != 0) {
-                    bitmap = NightStillTransform.toSensorSpace(bitmap, sensorRotationDegrees)
+                if (sensorRotationDegrees != 0 || maxWidth > 0 || maxHeight > 0) {
+                    bitmap = NightStillTransform.toTargetOrientation(
+                        bitmap,
+                        sensorRotationDegrees,
+                        maxWidth,
+                        maxHeight,
+                    )
                 }
                 val matrix = Matrix()
 

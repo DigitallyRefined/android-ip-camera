@@ -99,6 +99,9 @@ class NightModeCapture(
     @Volatile private var torchOn = false
     @Volatile private var manualExposureMs = 0L
     @Volatile private var manualIso = 0
+    /** CameraX only supports one outstanding takePicture; a snapshot and the still loop can race. */
+    private val captureInFlight = AtomicBoolean(false)
+    @Volatile private var captureTimeout: Runnable? = null
 
     /** Binds the still session. [onReady] is called on the main thread once it can capture. */
     override fun start(onReady: (Boolean) -> Unit) {
@@ -150,15 +153,28 @@ class NightModeCapture(
             onStill(null)
             return
         }
+        if (!captureInFlight.compareAndSet(false, true)) {
+            // The still loop and /video/snapshot can both ask while a capture is running.
+            Log.w(TAG, "capture skipped: previous capture still in flight")
+            onStill(null)
+            return
+        }
         val done = AtomicBoolean(false)
         fun finish(result: NightStill?) {
             if (!done.compareAndSet(false, true)) return
+            // A successful capture used to leave its 15 s watchdog queued; it fired later and
+            // logged "capture timed out" even though the JPEG had already been delivered.
+            captureTimeout?.let { mainHandler.removeCallbacks(it) }
+            captureTimeout = null
+            captureInFlight.set(false)
             onStill(result)
         }
-        mainHandler.postDelayed({
+        val timeout = Runnable {
             Log.w(TAG, "capture timed out")
             finish(null)
-        }, CAPTURE_TIMEOUT_MS)
+        }
+        captureTimeout = timeout
+        mainHandler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
         try {
             ic.takePicture(captureExec, object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
@@ -191,6 +207,8 @@ class NightModeCapture(
         isReady = false
         hasDayMetering = false
         imageCapture = null
+        captureTimeout = null
+        captureInFlight.set(false)
         if (torchOn) {
             try { boundCamera?.cameraControl?.enableTorch(false) } catch (_: Exception) {}
             torchOn = false
