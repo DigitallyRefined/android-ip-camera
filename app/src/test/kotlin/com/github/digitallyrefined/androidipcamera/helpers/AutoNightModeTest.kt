@@ -161,6 +161,17 @@ class AutoNightModeTest {
     }
 
     @Test
+    fun `location retries use exponential backoff capped at five minutes`() {
+        assertEquals(0L, AutoNightMode.locationRetryDelayMs(0))
+        assertEquals(30_000L, AutoNightMode.locationRetryDelayMs(1))
+        assertEquals(60_000L, AutoNightMode.locationRetryDelayMs(2))
+        assertEquals(120_000L, AutoNightMode.locationRetryDelayMs(3))
+        assertEquals(240_000L, AutoNightMode.locationRetryDelayMs(4))
+        assertEquals(300_000L, AutoNightMode.locationRetryDelayMs(5))
+        assertEquals(300_000L, AutoNightMode.locationRetryDelayMs(50))
+    }
+
+    @Test
     fun `southern hemisphere seasons are not inverted`() {
         val sydneyLat = -33.8688
         val sydneyLon = 151.2093

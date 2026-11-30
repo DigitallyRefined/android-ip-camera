@@ -456,6 +456,9 @@ class StreamingService : LifecycleService() {
         refreshFlashSuppression()
         nightModeEnabled = NightMode.isActive(this)
         applyGrayscaleState()
+        // Retry an unknown or expired GPS position right away when the app process starts instead
+        // of inheriting the previous run's backoff. A fresh 24-hour fix is kept.
+        AutoNightMode.onAppLaunch(this)
         startAutoNightModeLoop()
         AutoNightMode.syncLuxMonitor(this)
         startOverheatMonitor()
