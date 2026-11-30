@@ -78,7 +78,7 @@
 # The JDK major version must match toolchainVersion in
 # gradle/gradle-daemon-jvm.properties: that file is the single source of truth
 # for the build JDK, and CI fails if this tag drifts from it.
-FROM --platform=linux/amd64 eclipse-temurin:21-jdk
+FROM --platform=linux/amd64 eclipse-temurin:25-jdk
 
 # Everything expensive lives in the mounted /cache and is provisioned by the
 # entry point. Only the SDK command-line tools and build tools are in the image.
