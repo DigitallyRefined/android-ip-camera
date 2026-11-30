@@ -18,7 +18,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
+import java.io.File
 import java.util.Date
+import java.util.Properties
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
@@ -41,8 +43,10 @@ import kotlin.math.tan
  * solar transitions: a positive value samples the sky that many minutes in the past, so both dusk
  * and dawn happen later; a negative value makes them happen earlier.
  *
- * The position is requested once and cached for 48 hours. Until it expires the automation only
- * reads the cached latitude/longitude, so it does not touch GPS on every poll.
+ * The position is cached for 24 hours. While it is unknown it is retried with an exponential
+ * backoff capped at once every five minutes, and a new app launch retries immediately instead of
+ * inheriting the previous process's backoff. The cached position (and whether it is known) lives in
+ * the app's cache directory, so clearing the app cache also clears the remembered position.
  */
 object AutoNightMode {
     const val PREF_MODE = "auto_night_mode"
@@ -52,10 +56,6 @@ object AutoNightMode {
     const val PREF_SCHEDULE_START_MINUTES = "auto_night_schedule_start"
     const val PREF_SCHEDULE_END_MINUTES = "auto_night_schedule_end"
     const val PREF_CAMERA_AE_THRESHOLD = "auto_night_camera_ae_threshold"
-    private const val PREF_LATITUDE = "auto_night_latitude"
-    private const val PREF_LONGITUDE = "auto_night_longitude"
-    private const val PREF_LOCATION_AT = "auto_night_location_at"
-    private const val PREF_LOCATION_ATTEMPT = "auto_night_location_attempt"
 
     const val MODE_OFF = "off"
     const val MODE_GPS = "gps"
@@ -90,7 +90,52 @@ object AutoNightMode {
     data class NightWindow(val startMs: Long, val endMs: Long)
 
     /** A position fix is kept for this long; until it expires no GPS request is made. */
-    private const val LOCATION_CACHE_MAX_AGE_MS = 48 * 60 * 60 * 1000L
+    private const val LOCATION_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+
+    /** First retry after a failed fix; each further failure doubles it up to the maximum. */
+    private const val LOCATION_RETRY_BASE_MS = 30 * 1000L
+    private const val LOCATION_RETRY_MAX_MS = 5 * 60 * 1000L
+
+    private const val LOCATION_CACHE_FILE = "auto_night_location.properties"
+    private const val LOCATION_KEY_STATE = "state"
+    private const val LOCATION_KEY_LATITUDE = "latitude"
+    private const val LOCATION_KEY_LONGITUDE = "longitude"
+    private const val LOCATION_KEY_OBTAINED_AT = "obtainedAt"
+    private const val LOCATION_KEY_LAST_ATTEMPT = "lastAttemptAt"
+    private const val LOCATION_KEY_FAILURES = "failedAttempts"
+    private const val LOCATION_STATE_KNOWN = "known"
+    private const val LOCATION_STATE_UNKNOWN = "unknown"
+
+    /** Last known position plus the retry state kept in the app's cache directory. */
+    private data class LocationCache(
+        val known: Boolean,
+        val latitude: Double?,
+        val longitude: Double?,
+        val obtainedAtMs: Long,
+        val lastAttemptAtMs: Long,
+        val failedAttempts: Int,
+    ) {
+        fun point(): GeoPoint? {
+            val lat = latitude ?: return null
+            val lon = longitude ?: return null
+            if (!known) return null
+            return GeoPoint(lat, lon, obtainedAtMs)
+        }
+
+        fun isFresh(nowMs: Long): Boolean =
+            known && point() != null && nowMs >= obtainedAtMs &&
+                nowMs - obtainedAtMs <= LOCATION_CACHE_MAX_AGE_MS
+    }
+
+    /**
+     * Delay before the next fix attempt after [failureCount] consecutive failures. The first retry
+     * is after 30 seconds, then 1, 2 and 4 minutes, and from the fifth failure it stays at 5 minutes.
+     */
+    fun locationRetryDelayMs(failureCount: Int): Long {
+        if (failureCount <= 0) return 0L
+        val shift = (failureCount - 1).coerceAtMost(10)
+        return (LOCATION_RETRY_BASE_MS shl shift).coerceAtMost(LOCATION_RETRY_MAX_MS)
+    }
 
     /** True while [resolveLocation] is actively waiting for a provider fix. */
     @Volatile
@@ -122,9 +167,6 @@ object AutoNightMode {
         lastDark = value
         darkVersion++
     }
-
-    /** Do not ask the provider again for this long after a failed attempt. */
-    private const val LOCATION_RETRY_MS = 15 * 60 * 1000L
 
     /** How long to wait for a fresh GPS/network fix before falling back to a cached position. */
     private const val LOCATION_FIX_TIMEOUT_MS = 10_000L
@@ -446,44 +488,81 @@ object AutoNightMode {
 
     /**
      * The cached position, regardless of age, for display without touching any location provider.
-     * Returns null when no latitude/longitude has been stored yet.
+     * Returns null when no position has been stored yet or the stored state is explicitly unknown.
      */
-    fun cachedLocation(context: Context): GeoPoint? = rememberedLocation(context)
+    fun cachedLocation(context: Context): GeoPoint? = readLocationCache(context)?.point()
 
     /** True while a GPS/network fix is actively being requested. */
     fun isAcquiringLocation(): Boolean = acquiringLocation
 
     /**
-     * The cached position, or a fresh one when the cache is missing or older than 48 hours.
+     * Called once when the app process starts. A fresh cached position is kept for its 24-hour
+     * lifetime, but an unknown or expired one is retried immediately instead of inheriting the
+     * exponential backoff from the previous process.
+     */
+    @Synchronized
+    fun onAppLaunch(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        if (!modeIncludesGps(mode(context)) || !hasLocationPermission(context)) return
+        val cached = readLocationCache(context) ?: return
+        if (cached.isFresh(nowMs)) return
+        writeLocationCache(context, cached.copy(lastAttemptAtMs = 0L, failedAttempts = 0))
+    }
+
+    /**
+     * The cached position, or a fresh one when the cache is missing or older than 24 hours.
      * Blocking for a few seconds only when a request is actually needed, so call it from a
-     * background thread. Repeated failures are throttled rather than retried on every poll.
+     * background thread. Failed attempts back off exponentially up to once every five minutes.
      */
     @Synchronized
     fun resolveLocation(context: Context, nowMs: Long = System.currentTimeMillis()): GeoPoint? {
         if (!hasLocationPermission(context)) return null
-        val remembered = rememberedLocation(context)
-        if (remembered != null && nowMs - remembered.atMs <= LOCATION_CACHE_MAX_AGE_MS) return remembered
+        val cached = readLocationCache(context)
+        if (cached != null && cached.isFresh(nowMs)) return cached.point()
 
-        val prefs = prefs(context)
-        val lastAttempt = prefs.getLong(PREF_LOCATION_ATTEMPT, 0L)
-        if (nowMs - lastAttempt < LOCATION_RETRY_MS) return remembered
-        prefs.edit { putLong(PREF_LOCATION_ATTEMPT, nowMs) }
+        val failures = cached?.failedAttempts ?: 0
+        val lastAttempt = cached?.lastAttemptAtMs ?: 0L
+        if (failures > 0 && nowMs - lastAttempt < locationRetryDelayMs(failures)) {
+            return cached?.point()
+        }
 
         // Ask for a fresh fix once, then fall back to the provider's last known position. This only
-        // runs when there is no cached position or the 48-hour cache has expired.
+        // runs when there is no cached position or the 24-hour cache has expired, or when the
+        // exponential retry delay has elapsed for an unknown position.
         acquiringLocation = true
         val location = try {
             requestSingleFix(context) ?: lastKnownLocation(context)
         } finally {
             acquiringLocation = false
         }
-        if (location == null) return remembered
-        val point = GeoPoint(location.latitude, location.longitude, nowMs)
-        prefs.edit {
-            putString(PREF_LATITUDE, point.latitude.toString())
-            putString(PREF_LONGITUDE, point.longitude.toString())
-            putLong(PREF_LOCATION_AT, point.atMs)
+        val previous = cached?.point()
+        if (location == null) {
+            // Keep the last known position, but remember that this attempt failed. A later poll
+            // waits progressively longer, and a new app launch clears the backoff.
+            writeLocationCache(
+                context,
+                LocationCache(
+                    known = previous != null,
+                    latitude = previous?.latitude,
+                    longitude = previous?.longitude,
+                    obtainedAtMs = previous?.atMs ?: 0L,
+                    lastAttemptAtMs = nowMs,
+                    failedAttempts = (failures + 1).coerceAtMost(100),
+                ),
+            )
+            return previous
         }
+        val point = GeoPoint(location.latitude, location.longitude, nowMs)
+        writeLocationCache(
+            context,
+            LocationCache(
+                known = true,
+                latitude = point.latitude,
+                longitude = point.longitude,
+                obtainedAtMs = point.atMs,
+                lastAttemptAtMs = nowMs,
+                failedAttempts = 0,
+            ),
+        )
         return point
     }
 
@@ -560,13 +639,57 @@ object AutoNightMode {
         return high
     }
 
-    private fun rememberedLocation(context: Context): GeoPoint? {
-        val prefs = prefs(context)
-        val latitude = prefs.getString(PREF_LATITUDE, null)?.toDoubleOrNull() ?: return null
-        val longitude = prefs.getString(PREF_LONGITUDE, null)?.toDoubleOrNull() ?: return null
-        if (!latitude.isFinite() || !longitude.isFinite()) return null
-        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
-        return GeoPoint(latitude, longitude, prefs.getLong(PREF_LOCATION_AT, 0L))
+    private fun readLocationCache(context: Context): LocationCache? {
+        val file = File(context.cacheDir, LOCATION_CACHE_FILE)
+        if (!file.exists()) return null
+        return try {
+            val properties = Properties()
+            file.inputStream().use { properties.load(it) }
+            val latitude = properties.getProperty(LOCATION_KEY_LATITUDE)?.toDoubleOrNull()
+            val longitude = properties.getProperty(LOCATION_KEY_LONGITUDE)?.toDoubleOrNull()
+            val known = properties.getProperty(LOCATION_KEY_STATE) == LOCATION_STATE_KNOWN &&
+                latitude != null && longitude != null &&
+                latitude.isFinite() && longitude.isFinite() &&
+                latitude in -90.0..90.0 && longitude in -180.0..180.0
+            LocationCache(
+                known = known,
+                latitude = if (known) latitude else null,
+                longitude = if (known) longitude else null,
+                obtainedAtMs = properties.getProperty(LOCATION_KEY_OBTAINED_AT)?.toLongOrNull() ?: 0L,
+                lastAttemptAtMs = properties.getProperty(LOCATION_KEY_LAST_ATTEMPT)?.toLongOrNull() ?: 0L,
+                failedAttempts = (properties.getProperty(LOCATION_KEY_FAILURES)?.toIntOrNull() ?: 0)
+                    .coerceIn(0, 100),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read the cached location: ${e.message}")
+            null
+        }
+    }
+
+    private fun writeLocationCache(context: Context, cache: LocationCache) {
+        val properties = Properties().apply {
+            setProperty(LOCATION_KEY_STATE, if (cache.known) LOCATION_STATE_KNOWN else LOCATION_STATE_UNKNOWN)
+            cache.latitude?.let { setProperty(LOCATION_KEY_LATITUDE, it.toString()) }
+            cache.longitude?.let { setProperty(LOCATION_KEY_LONGITUDE, it.toString()) }
+            setProperty(LOCATION_KEY_OBTAINED_AT, cache.obtainedAtMs.toString())
+            setProperty(LOCATION_KEY_LAST_ATTEMPT, cache.lastAttemptAtMs.toString())
+            setProperty(LOCATION_KEY_FAILURES, cache.failedAttempts.toString())
+        }
+        val file = File(context.cacheDir, LOCATION_CACHE_FILE)
+        val temp = File(context.cacheDir, "$LOCATION_CACHE_FILE.tmp")
+        try {
+            temp.outputStream().use { properties.store(it, null) }
+            if (!temp.renameTo(file)) {
+                file.delete()
+                if (!temp.renameTo(file)) {
+                    temp.copyTo(file, overwrite = true)
+                    temp.delete()
+                }
+            }
+        } catch (e: Exception) {
+            temp.delete()
+            Log.w(TAG, "Unable to save the cached location: ${e.message}")
+        }
     }
 
     @SuppressLint("MissingPermission") // Callers go through hasLocationPermission().
