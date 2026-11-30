@@ -22,6 +22,12 @@ interface CaptureBackend {
     fun setTorch(on: Boolean)
     fun setExposure(ev: Int)
     fun setZoom(ratio: Float)
+    /**
+     * Enables/disables the legacy live night profile in-place: the driver's slowest preview FPS
+     * range and its night scene mode where supported. The default is a no-op for CameraX, which
+     * uses the night profile only on the Camera1 live-video path.
+     */
+    fun setNightProfile(enabled: Boolean) {}
     fun triggerAutoFocus()
     /**
      * Manual focus. [distance] in 0f..1f is a normalized fixed focus distance

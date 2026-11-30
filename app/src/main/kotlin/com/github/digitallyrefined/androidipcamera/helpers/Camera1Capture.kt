@@ -34,6 +34,10 @@ class Camera1Capture private constructor(
     var chosenH = targetH; private set
     override val width get() = chosenW
     override val height get() = chosenH
+    private var requestedFps = 30
+    /** User/day FPS range selected during preview start, restored when the night profile ends. */
+    @Volatile private var dayFpsRange: IntArray? = null
+    @Volatile private var nightProfileActive = false
 
     private var previewBuffers: Array<ByteArray>? = null
     private var onPreviewFrame: ((ByteArray) -> Unit)? = null
@@ -83,6 +87,7 @@ class Camera1Capture private constructor(
         worker.call { startPreview(st, fps, onFrame) }
 
     private fun startPreview(st: SurfaceTexture, fps: Int, onFrame: ((ByteArray) -> Unit)?) {
+        requestedFps = fps
         val p = camera.parameters
         p.setRecordingHint(true)                         // video mode → enables concurrent video snapshot
         p.setPreviewSize(chosenW, chosenH)
@@ -97,6 +102,7 @@ class Camera1Capture private constructor(
             val match = selected?.let { want ->
                 ranges.firstOrNull { it[0] / 1000 == want.lower && it[1] / 1000 == want.upper }
             }
+            dayFpsRange = match?.copyOf()
             if (match != null) p.setPreviewFpsRange(match[0], match[1])
             Log.i(TAG, "Camera1[$cameraId] fps range ${match?.contentToString() ?: "automatic"} (requested $fps)")
         }
@@ -207,6 +213,65 @@ class Camera1Capture private constructor(
             handler.postDelayed({ shoot() }, 1200)                            // fallback if AF never calls back
         } catch (e: Exception) { shoot() }
     }
+
+    /**
+     * Apply the legacy live night profile without restarting preview:
+     *  - pick the advertised FPS range with the lowest minimum, so AE can stretch exposure,
+     *  - select SCENE_MODE_NIGHT when the driver supports it,
+     *  - restore the user's day FPS range and SCENE_MODE_AUTO when disabled.
+     * A driver that rejects the combined parameters is retried with the FPS change only.
+     */
+    override fun setNightProfile(enabled: Boolean) {
+        if (stopped || nightProfileActive == enabled) return
+        var applied = applyNightParameters(enabled, includeScene = true)
+        if (!applied) applied = applyNightParameters(enabled, includeScene = false)
+        if (applied) {
+            nightProfileActive = enabled
+            val appliedRange = try {
+                if (enabled) {
+                    lowestMinFpsRange(camera.parameters)?.contentToString()
+                } else {
+                    dayFpsRange?.contentToString()
+                }
+            } catch (_: Exception) {
+                null
+            } ?: "unchanged"
+            Log.i(
+                TAG,
+                "Camera1[$cameraId] night profile ${if (enabled) "on" else "off"} " +
+                    "(requested=${requestedFps}fps, fps=$appliedRange, " +
+                    "scene=${if (enabled) "night" else "auto"})",
+            )
+        } else {
+            Log.w(TAG, "Camera1[$cameraId] could not ${if (enabled) "enable" else "disable"} night profile")
+        }
+    }
+
+    private fun applyNightParameters(enabled: Boolean, includeScene: Boolean): Boolean = try {
+        val p = camera.parameters
+        if (enabled) {
+            lowestMinFpsRange(p)?.let { p.setPreviewFpsRange(it[0], it[1]) }
+            if (includeScene && p.supportedSceneModes?.contains(Camera.Parameters.SCENE_MODE_NIGHT) == true) {
+                p.sceneMode = Camera.Parameters.SCENE_MODE_NIGHT
+            }
+        } else {
+            dayFpsRange?.let { p.setPreviewFpsRange(it[0], it[1]) }
+            if (includeScene) {
+                try { p.sceneMode = Camera.Parameters.SCENE_MODE_AUTO } catch (_: Exception) {}
+            }
+        }
+        camera.parameters = p
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "Camera1[$cameraId] night parameters (scene=$includeScene): ${e.message}")
+        false
+    }
+
+    /** The advertised range with the lowest minimum FPS; ties prefer the higher maximum. */
+    private fun lowestMinFpsRange(p: Camera.Parameters): IntArray? =
+        p.supportedPreviewFpsRange?.minWithOrNull(
+            compareBy<IntArray> { it[0] }.thenByDescending { it[1] },
+        )
 
     override fun getTorch(): Boolean = torchEnabled
     override fun setTorch(on: Boolean) = live { p ->

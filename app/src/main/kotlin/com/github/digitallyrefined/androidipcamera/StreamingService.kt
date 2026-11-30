@@ -332,6 +332,8 @@ class StreamingService : LifecycleService() {
         /** CameraX scene/extensions stills below this output rate are not useful as video. */
         private const val NIGHT_CAMERA_X_MIN_FPS = 1.0
         private const val NIGHT_CAMERA_X_FPS_WINDOW_MS = 10_000L
+        /** Minimum GPU denoise while the legacy live night profile is active. */
+        private const val NIGHT_LIVE_DENOISE_STRENGTH = 0.65f
         /** How often to re-evaluate the sun position for automatic night mode. */
         private const val AUTO_NIGHT_POLL_MS = 30_000L
         /** Camera AE needs a faster poll to honour its 15 s entry dwell. */
@@ -1771,6 +1773,9 @@ class StreamingService : LifecycleService() {
             }
             runningStartedAtMs = SystemClock.elapsedRealtime()
             captureRunning = true
+            // A legacy live night start has already decided to stay on Camera1; apply its FPS,
+            // scene mode and GPU filters now that the backend exists.
+            applyLiveNightProfile()
             encoders.forEach { it.start() }
             updateSubStream()
             // Still no viewers? The camera is open purely to keep the torch lit.
@@ -1952,7 +1957,7 @@ class StreamingService : LifecycleService() {
                 val pipe = CameraGlPipe(enc.inputSurface!!, enc.width, enc.height, fpsCoerced, standardBuffer = true).also {
                     it.mirror = readMirrorPref()
                     it.rotation = quantizedRotation(readRotatePref())
-                    it.denoise = readDenoisePref()
+                    it.denoise = effectiveDenoise()
                     it.grayscale = readGrayscalePref()
                     it.crop = readCropPref()
                     it.overlayRenderer = osdRenderer
@@ -2270,8 +2275,40 @@ class StreamingService : LifecycleService() {
     /** Starts or stops the still-photo session for the current [nightModeEnabled] state. */
     @Synchronized
     private fun applyNightModeActive(next: Boolean) {
-        if (nightModeEnabled == next) return
+        val liveBackend = backend is Camera1Capture && captureRunning
+        val wasLiveNight = nightProfileLiveVideoCamera == camId() && liveBackend
+        val liveNight = next && liveBackend && nightUsesCameraXStillsOnCamera1()
+
+        if (nightModeEnabled == next) {
+            // setNightModeSelected(true) clears the live flag to allow a still retry. If this
+            // camera is still on the legacy live path, re-apply it in place.
+            if (liveNight) {
+                nightProfileLiveVideoCamera = camId()
+                applyGrayscaleState()
+                applyLiveNightProfile()
+            }
+            return
+        }
         nightModeEnabled = next
+        if (!next) nightProfileLiveVideoCamera = null
+
+        if (liveNight) {
+            // Continuous Camera1 video: switch FPS range/scene mode and GPU filters in place.
+            nightProfileLiveVideoCamera = camId()
+            applyGrayscaleState()
+            applyLiveNightProfile()
+            return
+        }
+        if (!next && wasLiveNight) {
+            // Leaving the live night profile needs no camera restart: restore the day FPS range,
+            // scene mode and the user's grayscale/denoise settings on the running session.
+            applyGrayscaleState()
+            applyLiveNightProfile()
+            return
+        }
+
+        applyGrayscaleState()
+        applyLiveNightProfile()
         // Automatic changes can happen with nobody watching. Do not wake the camera just to hold a
         // night session open; the next viewer starts the mode that is stored now. A connected
         // viewer, the on-phone preview, motion detection or a recording still restart immediately.
@@ -2679,20 +2716,45 @@ class StreamingService : LifecycleService() {
         }
     }
 
+    /** Legacy/manual:false night profile is running on the live Camera1 stream. */
+    private fun liveNightProfileActive(): Boolean =
+        nightModeEnabled && nightProfileLiveVideoCamera == camId()
+
     /** Global spatial denoise strength (0..1) for the GL pipe; off when unset. */
     private fun readDenoisePref(): Float {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         return NoiseReduction.strength(NoiseReduction.stored(prefs))
     }
 
-    /** Grayscale Night Mode applies to the GL video pipe as well as the night still loop. */
-    private fun readGrayscalePref(): Boolean = NightMode.effectiveGrayscale(this)
+    /** Raise denoise to a usable floor during the live night profile, without changing the user's setting. */
+    private fun effectiveDenoise(base: Float = readDenoisePref()): Float =
+        if (liveNightProfileActive()) maxOf(base, NIGHT_LIVE_DENOISE_STRENGTH) else base
 
-    /** Re-apply the effective grayscale state to live GL pipes after night mode or follow changes. */
+    private fun applyDenoiseState() {
+        val strength = effectiveDenoise()
+        glPipe?.denoise = strength
+        cameraXGlPipe?.denoise = strength
+    }
+
+    /**
+     * Grayscale Night Mode applies to the GL video pipe as well as the night still loop. The legacy
+     * live night profile always removes colour for noise reduction; the stored setting only controls
+     * the normal/day pipeline.
+     */
+    private fun readGrayscalePref(): Boolean =
+        NightMode.effectiveGrayscale(this) || liveNightProfileActive()
+
+    /** Re-apply grayscale and denoise to live GL pipes after night mode/follow/quality changes. */
     private fun applyGrayscaleState() {
-        val effective = NightMode.effectiveGrayscale(this)
+        val effective = readGrayscalePref()
         glPipe?.grayscale = effective
         cameraXGlPipe?.grayscale = effective
+        applyDenoiseState()
+    }
+
+    /** Apply/restore the live Camera1 night parameters without restarting the session. */
+    private fun applyLiveNightProfile() {
+        backend?.setNightProfile(liveNightProfileActive())
     }
 
     /** Per-camera rotate= knob (token then physical id fallback). Consumers apply their own
@@ -2744,7 +2806,7 @@ class StreamingService : LifecycleService() {
         return CameraGlPipe(enc.inputSurface!!, frame.width, frame.height, fpsCoerced).also {
             it.mirror = readMirrorPref()
             it.rotation = quantizedRotation(readRotatePref())
-            it.denoise = readDenoisePref()
+            it.denoise = effectiveDenoise()
             it.grayscale = readGrayscalePref()
             it.crop = readCropPref()
             it.overlayRenderer = osdRenderer
@@ -3577,10 +3639,8 @@ class StreamingService : LifecycleService() {
             "stream_denoise" -> {
                 val level = NoiseReduction.parse(value) ?: return
                 prefs.edit { putString(NoiseReduction.PREF, level.toString()) }
-                val strength = NoiseReduction.strength(level)
-                glPipe?.denoise = strength
-                cameraXGlPipe?.denoise = strength
-                Log.i(TAG, "Noise reduction level=$level strength=$strength " +
+                applyDenoiseState()
+                Log.i(TAG, "Noise reduction level=$level effective=${effectiveDenoise()} " +
                     "glPipe=${glPipe != null} cameraXGlPipe=${cameraXGlPipe != null}")
             }
             // Grayscale Night Mode is a post-processing switch shared by the GL video pipe and the
