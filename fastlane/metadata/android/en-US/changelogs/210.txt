@@ -1,0 +1,6 @@
+## What's Changed
+* Add audio to local recordings in #191
+* Fix legacy night stills and Camera1 MJPEG contention & keep profiles on live video in #190 #192
+* Bump dependencies by @dependabot[bot] in #194 #193 #196 #197 #198
+
+**Full Changelog**: https://github.com/DigitallyRefined/android-ip-camera/compare/v0.20.1...v0.21.0
