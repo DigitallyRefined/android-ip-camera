@@ -68,6 +68,8 @@ class StreamingServerHelper(
      * so that probe is skipped whenever the service holds the camera.
      */
     private val cameraBusy: () -> Boolean = { false },
+    /** True while the night profile is intentionally served from the live video stream. */
+    private val nightProfileLiveVideo: () -> Boolean = { false },
     private val onStreamingEnabledChanged: (Boolean) -> Unit = {}
 ) {
     data class Client(
@@ -1531,6 +1533,8 @@ class StreamingServerHelper(
         val streamBitrateKbps: Bitrates,
         /** Selected night-sight mode; `nightMode.active` also accounts for flash suppression. */
         val nightMode: Boolean,
+        /** Night profile is served from live video because this camera's still path is unreliable. */
+        val nightLiveVideo: Boolean,
         /** Remove colour from both the live GL and night still pipelines. */
         val nightGrayscale: Boolean,
         /** Whether the selected camera has any usable night still pipeline. */
@@ -1668,6 +1672,7 @@ class StreamingServerHelper(
                 put("effectiveResolution", settings.effectiveResolution)
                 put("nightMode", JSONObject().apply {
                     put("enabled", settings.nightMode)
+                    put("liveVideo", settings.nightLiveVideo)
                     put("nightSightOverride", NightMode.currentNightSightOverride(context) ?: JSONObject.NULL)
                     put("nightSightDesired", NightMode.desiredNightSight(context))
                     put("active", NightMode.isActive(context))
@@ -1979,6 +1984,7 @@ class StreamingServerHelper(
                 ),
             ),
             nightMode = NightMode.isEnabled(context),
+            nightLiveVideo = nightProfileLiveVideo(),
             nightGrayscale = NightMode.isGrayscaleEnabled(context),
             nightModeSupported = NightMode.supports(context, cameraId),
             nightManualSupported = nightManual != null,

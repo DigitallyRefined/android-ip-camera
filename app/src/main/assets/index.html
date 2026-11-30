@@ -2693,9 +2693,13 @@
       updateNightGrayscaleUi(night);
       const qualityHint = getElById('nightModeQualityHint');
       if (qualityHint) {
-        const limited = nightModeTruthy(night.available) &&
+        const liveVideo = nightModeTruthy(night.liveVideo);
+        const limited = liveVideo || (nightModeTruthy(night.available) &&
           !nightModeTruthy(night.manual) &&
-          (night.captureMode === 'scene' || night.captureMode === 'low_light_boost');
+          (night.captureMode === 'scene' || night.captureMode === 'low_light_boost'));
+        qualityHint.textContent = liveVideo
+          ? 'Night mode is using the live video stream with grayscale on this device; night photo stills are unreliable here.'
+          : 'No manual night exposure: stills may be slow without getting brighter; grayscale video may look better.';
         qualityHint.style.display = limited ? '' : 'none';
       }
     }
