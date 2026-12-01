@@ -107,6 +107,10 @@ class CameraXCapture(
     @Volatile private var exposureIndex: Int? = null
     // Cached manual focus (0f..1f) so it can be re-applied after an async (re)bind; null = autofocus.
     @Volatile private var manualFocus: Float? = null
+    /** True while the lens is frozen at its current position by the focus-lock control. */
+    @Volatile private var focusLocked = false
+    /** Latest reported lens focus distance in diopters; used to lock exactly where AF left the lens. */
+    @Volatile private var lastFocusDistance: Float? = null
     private val main = ContextCompat.getMainExecutor(ctx)
     private val analysisExec = Executors.newSingleThreadExecutor()
     @Volatile private var sensorIsoMax: Int? = null
@@ -172,6 +176,7 @@ class CameraXCapture(
                         request: CaptureRequest,
                         result: TotalCaptureResult,
                     ) {
+                        result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
                         CameraLightMeter.reportAe(
                             result.get(CaptureResult.SENSOR_SENSITIVITY),
                             sensorIsoMax,
@@ -319,7 +324,8 @@ class CameraXCapture(
         if (torchEnabled && hasFlashUnit) setTorch(true)
         zoomRatio?.let { applyZoomWithRetry(it) }
         exposureIndex?.let { try { cc?.setExposureCompensationIndex(it) } catch (_: Exception) {} }
-        manualFocus?.let { setManualFocus(it) }
+        if (focusLocked) setFocusLock(true)
+        else manualFocus?.let { setManualFocus(it) }
     }
 
     /**
@@ -459,6 +465,7 @@ class CameraXCapture(
     override fun setZoom(ratio: Float) { zoomRatio = ratio; applyZoomWithRetry(ratio) }
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun triggerAutoFocus() {
+        focusLocked = false
         try {
             val cam = camera ?: return
             // Drop any manual-focus override, else the lingering CONTROL_AF_MODE_OFF
@@ -479,6 +486,7 @@ class CameraXCapture(
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setManualFocus(distance: Float) {
+        focusLocked = false
         val cam = camera ?: run { manualFocus = distance.takeIf { it >= 0f }; return }
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
@@ -499,7 +507,41 @@ class CameraXCapture(
                 .setCaptureRequestOption(
                     CaptureRequest.LENS_FOCUS_DISTANCE, norm * minDist)
                 .build()
+            Log.i(TAG, "manual focus $norm -> ${norm * minDist} D (AF off)")
         } catch (e: Exception) { Log.e(TAG, "manualFocus: ${e.message}") }
+    }
+
+    /**
+     * Freeze autofocus at the lens' current position. [CaptureRequest.LENS_FOCUS_DISTANCE] is
+     * taken from the latest capture result, so the AF algorithm stops without moving the lens and
+     * without starting a scan. Clearing the override resumes CameraX's continuous AF.
+     */
+    @AndroidXOptIn(ExperimentalCamera2Interop::class)
+    override fun setFocusLock(locked: Boolean) {
+        focusLocked = locked
+        val cam = camera ?: return
+        try {
+            val c2 = Camera2CameraControl.from(cam.cameraControl)
+            if (!locked) {
+                c2.clearCaptureRequestOptions()
+                return
+            }
+            manualFocus = null
+            val builder = CaptureRequestOptions.Builder()
+            val frozen = lastFocusDistance
+            if (frozen != null) {
+                // AF OFF plus the last reported value is an exact freeze. Do not set a guessed
+                // distance when the result is unavailable: AUTO holds the lens until a trigger.
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                builder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, frozen)
+            } else {
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+            }
+            c2.captureRequestOptions = builder.build()
+            Log.i(TAG, "focus locked at ${frozen ?: "current position"}")
+        } catch (e: Exception) { Log.e(TAG, "focusLock: ${e.message}") }
     }
 
     /** The advertised AE range that best matches the configured stream FPS. Preferring the tightest

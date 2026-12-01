@@ -2852,7 +2852,15 @@ class StreamingService : LifecycleService() {
             p.contains("focus_$phys") -> p.getString("focus_$phys", null)
             else -> null
         }
-        focus?.toFloatOrNull()?.let { b.setManualFocus(it) }
+        val focusLock = when {
+            p.contains("focus_lock_$id") -> p.getString("focus_lock_$id", "false")
+            p.contains("focus_lock_$phys") -> p.getString("focus_lock_$phys", "false")
+            else -> null
+        }
+        // A lock is a freeze at the position autofocus finds; it supersedes a manual distance and
+        // has to be re-applied every time an on-demand/idle camera is restarted.
+        if (focusLock == "true") b.setFocusLock(true)
+        else focus?.toFloatOrNull()?.let { b.setManualFocus(it) }
     }
 
     /** Rear camera id that owns the flash unit (usually the main lens). Auxiliary rear lenses on
@@ -3258,7 +3266,7 @@ class StreamingService : LifecycleService() {
 
     /**
      * GET /?<key>=<value> (proxied as /api/video/control):
-     *   torch=on|off|toggle   focus_distance=<0..1|-1>
+     *   torch=on|off|toggle   focus_distance=<0..1|-1>   focus_lock=<on|off>
      *   exposure=<ev>   zoom=<ratio>
      *   camera=<id>|front|back|toggle   resolution=WxH   api=auto|camerax|camera1
      */
@@ -3543,14 +3551,41 @@ class StreamingService : LifecycleService() {
             }
             "focus_distance" -> {
                 val f = value.toFloatOrNull() ?: return
-                if (f < 0f) {
-                    prefs.edit { remove("focus_$id") }
-                    if (physicalId.isNotBlank() && physicalId != id) prefs.edit { remove("focus_$physicalId") }
-                } else {
-                    prefs.edit { putString("focus_$id", f.coerceIn(0f, 1f).toString()) }
-                    if (physicalId.isNotBlank() && physicalId != id) prefs.edit { putString("focus_$physicalId", f.coerceIn(0f, 1f).toString()) }
+                // Any explicit distance choice (including -1/Auto) takes focus out of lock mode.
+                prefs.edit {
+                    remove("focus_lock_$id")
+                    if (physicalId.isNotBlank() && physicalId != id) remove("focus_lock_$physicalId")
+                    if (f < 0f) {
+                        remove("focus_$id")
+                        if (physicalId.isNotBlank() && physicalId != id) remove("focus_$physicalId")
+                    } else {
+                        putString("focus_$id", f.coerceIn(0f, 1f).toString())
+                        if (physicalId.isNotBlank() && physicalId != id) {
+                            putString("focus_$physicalId", f.coerceIn(0f, 1f).toString())
+                        }
+                    }
                 }
                 launchMain { backend?.setManualFocus(f) }
+            }
+            "focus_lock" -> {
+                val locked = when (value.lowercase()) {
+                    "on", "true", "1" -> true
+                    "off", "false", "0" -> false
+                    else -> return
+                }
+                // Locking is a freeze at the current lens position, not a manual distance, so it
+                // replaces (and clears) any stored focus_distance.
+                prefs.edit {
+                    listOf("focus_lock_$id", "focus_lock_$physicalId")
+                        .filter { it != "focus_lock_" }
+                        .distinct()
+                        .forEach { if (locked) putString(it, "true") else remove(it) }
+                    if (locked) {
+                        remove("focus_$id")
+                        if (physicalId.isNotBlank() && physicalId != id) remove("focus_$physicalId")
+                    }
+                }
+                launchMain { backend?.setFocusLock(locked) }
             }
             "snapshot_res" -> {
                 if (value == "max" || value == "stream") {

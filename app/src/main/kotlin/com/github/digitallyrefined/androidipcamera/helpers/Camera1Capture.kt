@@ -58,6 +58,9 @@ class Camera1Capture private constructor(
     }
     @Volatile private var torchEnabled = false
     @Volatile private var stopped = false
+    /** Fixed focus state, so snapshots do not cancel it and autofocus again. */
+    @Volatile private var manualFocusDistance: Float? = null
+    @Volatile private var focusLocked = false
     /** This lens can only drive the flash if the HAL advertises FLASH_MODE_TORCH. */
     override val hasFlashUnit: Boolean
 
@@ -207,11 +210,17 @@ class Camera1Capture private constructor(
                 }
             }
         }
-        try {
-            camera.cancelAutoFocus()
-            camera.autoFocus { _, _ -> shoot() }                              // capture the instant AF locks
-            handler.postDelayed({ shoot() }, 1200)                            // fallback if AF never calls back
-        } catch (e: Exception) { shoot() }
+        // Manual focus and focus lock must survive a snapshot: cancelAutoFocus()/autoFocus() here
+        // would throw away the fixed position and make the camera hunt again.
+        if (focusLocked || manualFocusDistance != null) {
+            shoot()
+        } else {
+            try {
+                camera.cancelAutoFocus()
+                camera.autoFocus { _, _ -> shoot() }                          // capture the instant AF locks
+                handler.postDelayed({ shoot() }, 1200)                        // fallback if AF never calls back
+            } catch (e: Exception) { shoot() }
+        }
     }
 
     /**
@@ -294,6 +303,8 @@ class Camera1Capture private constructor(
     /** Robust AF: continuous mode ignores autoFocus(), so switch to AUTO, scan, then restore continuous. */
     override fun triggerAutoFocus() {
         if (stopped) return
+        focusLocked = false
+        manualFocusDistance = null
         try {
             val p = camera.parameters
             if (p.supportedFocusModes?.contains(Camera.Parameters.FOCUS_MODE_AUTO) == true) {
@@ -317,6 +328,8 @@ class Camera1Capture private constructor(
      * hyperfocal/infinity), not the current AF position — where the hardware supports it.
      */
     override fun setManualFocus(distance: Float) = live { p ->
+        focusLocked = false
+        manualFocusDistance = distance.takeIf { it >= 0f }
         val modes = p.supportedFocusModes
         if (distance < 0f) {
             listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)
@@ -332,7 +345,30 @@ class Camera1Capture private constructor(
                 else -> null
             }
             mode?.let { p.focusMode = it }
+            Log.i(TAG, "manual focus $distance -> mode ${p.focusMode}")
         }
+    }
+
+    /**
+     * Freeze autofocus at the lens' current position on Camera1. FOCUS_MODE_AUTO does not move the
+     * lens unless autoFocus() is called, so simply selecting it stops continuous autofocus without
+     * changing focus. Snapshot capture also skips its usual AF scan while locked.
+     */
+    override fun setFocusLock(locked: Boolean) = live { p ->
+        focusLocked = locked
+        if (locked) manualFocusDistance = null
+        val modes = p.supportedFocusModes
+        if (locked) {
+            listOf(
+                Camera.Parameters.FOCUS_MODE_AUTO,
+                Camera.Parameters.FOCUS_MODE_MACRO,
+                Camera.Parameters.FOCUS_MODE_FIXED,
+            ).firstOrNull { modes?.contains(it) == true }?.let { p.focusMode = it }
+        } else {
+            listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)
+                .firstOrNull { modes?.contains(it) == true }?.let { p.focusMode = it }
+        }
+        Log.i(TAG, "focus lock $locked -> mode ${p.focusMode}")
     }
 
     private fun live(block: (Camera.Parameters) -> Unit) {

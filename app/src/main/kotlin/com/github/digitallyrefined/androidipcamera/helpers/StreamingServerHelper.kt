@@ -1300,6 +1300,7 @@ class StreamingServerHelper(
                 "zoom_$cameraId", "zoom_$physical",
                 "exposure_$cameraId", "exposure_$physical",
                 "focus_$cameraId", "focus_$physical",
+                "focus_lock_$cameraId", "focus_lock_$physical",
                 "camera_rotate_$cameraId", "camera_rotate_$physical",
                 "stream_scale_$cameraId", "stream_scale_$physical",
                 "camera_contrast_$cameraId", "camera_contrast_$physical",
@@ -1326,6 +1327,7 @@ class StreamingServerHelper(
                     "zoom" to String.format(Locale.US, "%.1f", minZoom),
                     "exposure" to "0",
                     "focus_distance" to "-1",
+                    "focus_lock" to "false",
                     "scale" to "1.0",
                     "contrast" to "0",
                     "mirror" to "false",
@@ -1484,6 +1486,12 @@ class StreamingServerHelper(
         val nightExposureMaxMs: Long?,
         val nightIsoMin: Int?,
         val nightIsoMax: Int?,
+        /** True when the active path can address focus distance (CameraX on modern Camera2 HALs). */
+        val manualFocus: Boolean,
+        /** True when this lens has adjustable autofocus that can be frozen. */
+        val focusLock: Boolean,
+        /** Nearest focus distance in dioptres (1/m), or null when the device does not report it. */
+        val minFocusDistance: Float?,
     )
 
     private data class CameraInfoSource(
@@ -1601,6 +1609,11 @@ class StreamingServerHelper(
                             put("isoMax", camera.nightIsoMax ?: JSONObject.NULL)
                         })
                         put("sensorOrientation", camera.sensorOrientation)
+                        put("focus", JSONObject().apply {
+                            put("manual", camera.manualFocus)
+                            put("lock", camera.focusLock)
+                            put("minDistance", camera.minFocusDistance ?: JSONObject.NULL)
+                        })
                         try {
                             put("zoom", JSONObject().apply {
                                 try {
@@ -1833,6 +1846,8 @@ class StreamingServerHelper(
 
             // Focus distance
             map["focusDistance"] = storedPrefString("-1", "focus_") ?: "-1"
+            // Focus lock (freeze autofocus at the current lens position) is per camera too.
+            map["focusLock"] = storedPrefString("false", "focus_lock_") ?: "false"
 
             // Rotation
             map["rotate"] = storedPrefInt(0, "camera_rotate_").toString()
@@ -2293,11 +2308,29 @@ class StreamingServerHelper(
 
                     Pair(roundedMin, roundedMax)
                 } catch (_: Exception) { Pair(null, null) }
+                val minFocusDistance = try {
+                    ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+                        ?: source.characteristics.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+                } catch (_: Exception) { null }
+                val afModes = try {
+                    ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                        ?: source.characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                } catch (_: Exception) { null }
+                val focusLock = afModes?.any {
+                    it == CameraCharacteristics.CONTROL_AF_MODE_AUTO ||
+                        it == CameraCharacteristics.CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                        it == CameraCharacteristics.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                } == true || (minFocusDistance ?: 0f) > 0f
+                // Camera1 (used on LEGACY HALs) has no focus-distance control, and LEGACY Camera2
+                // only accepts infinity, so only offer the graded slider on the CameraX path.
+                val manualFocus = hardwareLevel != CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY &&
+                    captureApi != "camera1"
                 InfoCamera(
                     source.id, source.facing, label, sizes, hasFlash, sensorOrientation,
                     minZoom, maxZoom, nightMode, nightManual != null,
                     nightManual?.minExposureMs, nightManual?.maxExposureMs,
                     nightManual?.minIso, nightManual?.maxIso,
+                    manualFocus, focusLock, minFocusDistance,
                 )
             }
         } catch (_: Throwable) {
