@@ -35,5 +35,12 @@ interface CaptureBackend {
      * continuous autofocus. Backends apply this on a best-effort basis.
      */
     fun setManualFocus(distance: Float)
+    /**
+     * Freezes the lens at its current position when [locked] is true, so continuous autofocus
+     * stops hunting. Unlocking returns to the normal continuous autofocus mode. This is different
+     * from [setManualFocus]: it does not move the lens to a new distance, it keeps whatever
+     * position autofocus last found. Backends apply this on a best-effort basis.
+     */
+    fun setFocusLock(locked: Boolean)
     fun stop()
 }

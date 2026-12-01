@@ -745,7 +745,16 @@
 
             <label for="focusDistance">Focus <span class='val-badge' id='focusVal'>Auto</span></label>
             <input id="focusDistance" type='range' min='-0.05' max='1.0' step='0.05' value='-1'
-              data-control='focus_distance' data-badge='focusVal' data-fmt='focus'>
+              data-control='focus_distance' data-badge='focusVal' data-fmt='focus' style='margin-bottom:10px'>
+            <label id="focusLockRow"
+              style="display:flex; align-items:center; gap:6px; margin:0 0 8px; font-size:13px; color:#ccc; cursor:pointer;">
+              <input type="checkbox" id="focusLockCheckbox"
+                style="margin:0; accent-color:#007AFF;"
+                onclick="return onFocusLockClick(event)"
+                onchange="setFocusLock(this.checked)">
+              <span>🔒 Lock Focus</span>
+            </label>
+            <div id="focusHint" class="hint" style="display:none; margin:0 0 18px; font-size:12px; color:#ccc"></div>
 
             <label for="exposure">Exposure <span class='val-badge' id='exposureVal'>0</span></label>
             <input id="exposure" type='range' min='-10' max='10' step='1' value='0' data-control='exposure'
@@ -790,7 +799,7 @@
               <label for="nightGrayscaleCheckbox" style="margin-top:14px;">
                 <input type="checkbox" id="nightGrayscaleCheckbox"
                   onchange="setNightGrayscale(this.checked)" style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;">Grayscale Night Mode</span>
+                <span style="vertical-align:middle;">Grayscale night mode</span>
               </label>
               <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc">
                 Manual grayscale; used when Auto grayscale is off or no automatic trigger is selected.
@@ -1206,7 +1215,8 @@
                     <input type="checkbox" id="notifyOnMotionCheckbox" onchange="setNotifyOnMotion(this.checked)">
                     <span class="mode-copy">
                       <span class="mode-name">Notify on motion</span>
-                      <span class="mode-desc">ONVIF events and phone notifications</span>
+                      <span class="mode-desc">Sends <a href="https://ip-cam.app/docs/onvif-camera" target="_blank">ONVIF</a>
+                      motion events (e.g. to an NVR or Home Assistant).</span>
                     </span>
                   </label>
                   <div id="autoRecordModes" class="mode-list" role="radiogroup" aria-label="Automatic recording" style="margin-bottom:0;">
@@ -1235,11 +1245,6 @@
                 </fieldset>
               </div>
 
-              <div class="hint" style="margin:0 0 4px; font-size:12px; color:#ccc">
-                Sends <a href="https://github.com/DigitallyRefined/android-ip-camera#-onvif-camera" target="_blank">ONVIF</a>
-                events and phone notifications.
-              </div>
-
               <div id="motionSettings" style="display:none;">
                 <p class="group-title">Motion Detection</p>
 
@@ -1264,9 +1269,6 @@
 
                 <label for="storageLimit">Delete Oldest Clips at (% storage used)</label>
                 <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent">
-                <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc">
-                  Deletes oldest clips at this usage.
-                </div>
               </div>
             </div>
 
@@ -1348,6 +1350,11 @@
     let torchState = 'off';
     let deviceHasFlash = false;
     let cameraList = [];
+    // Focus state: manual distance support comes from cameras[].focus in /info.json.
+    let focusLocked = false;
+    let focusManualSupported = true;
+    let focusLockSupported = true;
+    let focusMinFocusDiopters = 0;
     let recordingMode = 'off';
     let notifyOnMotion = false;
     let lastRecordingStatus = null;
@@ -2906,6 +2913,16 @@
       if (!cam) return;
       cam.lensSettings = cam.lensSettings || {};
       cam.lensSettings[key] = normalizeValueForKey(key, val);
+      // Focus lock and manual focus are mutually exclusive. Sending either clears the other so
+      // the UI does not briefly show a stale mode after the server writes its prefs.
+      if (param === 'focus_distance') {
+        focusLocked = false;
+        cam.lensSettings.focusLock = false;
+      } else if (param === 'focus_lock') {
+        focusLocked = nightModeTruthy(val);
+        cam.lensSettings.focusLock = focusLocked;
+        if (focusLocked) cam.lensSettings.focusDistance = -1;
+      }
       // Reflect the change in the visible controls without re-sending to server
       try { applyStreamSettings(cam.lensSettings); } catch (_) { }
     }
@@ -2921,8 +2938,19 @@
           }
           return v + (el.dataset.suffix || '');
         case 'focus': {
+          if (focusLocked) return 'Locked';
           const n = parseFloat(v);
-          return n < 0 ? 'Auto' : n.toFixed(2);
+          // The left-most position (<0) is the Auto sentinel; 0 is manual infinity.
+          if (!(n >= 0)) return 'Auto';
+          if (n === 0) return '∞';
+          if (focusMinFocusDiopters > 0) {
+            const meters = 1 / (n * focusMinFocusDiopters);
+            if (!isFinite(meters) || meters > 1000) return '∞';
+            if (meters >= 10) return Math.round(meters) + ' m';
+            if (meters >= 1) return meters.toFixed(1) + ' m';
+            return Math.max(1, Math.round(meters * 100)) + ' cm';
+          }
+          return n.toFixed(2);
         }
         case 'denoise': {
           const n = parseInt(v, 10) || 0;
@@ -2935,6 +2963,87 @@
         default:
           return v;
       }
+    }
+
+    // ---- Focus: manual distance slider + lock at the current autofocus position ----
+    function focusManualSelected() {
+      const slider = getElById('focusDistance');
+      if (!slider) return false;
+      return parseFloat(slider.value) >= 0;
+    }
+
+    function applyFocusCapabilities(cam) {
+      const focus = cam && cam.focus;
+      // Older servers do not report camera.focus; keep the controls usable then.
+      focusManualSupported = !focus || focus.manual !== false;
+      focusLockSupported = !focus || focus.lock !== false;
+      const minD = focus ? parseFloat(focus.minDistance) : NaN;
+      focusMinFocusDiopters = Number.isFinite(minD) && minD > 0 ? minD : 0;
+      updateFocusUi();
+    }
+
+    function updateFocusHint() {
+      const hint = getElById('focusHint');
+      if (!hint) return;
+      let text = '';
+      if (!focusLockSupported) {
+        text = 'This camera does not report adjustable autofocus.';
+      } else if (!focusManualSupported) {
+        text = 'Manual focus distance is not available with this phone\'s camera. Use Lock Focus to freeze the autofocus where it currently is.';
+      }
+      hint.textContent = text;
+      hint.style.display = text ? '' : 'none';
+    }
+
+    function updateFocusUi() {
+      const slider = getElById('focusDistance');
+      const manual = focusManualSelected();
+      const cb = getElById('focusLockCheckbox');
+      const row = getElById('focusLockRow');
+      if (row) {
+        row.style.display = focusLockSupported ? '' : 'none';
+        row.style.opacity = manual ? '0.45' : '1';
+        row.style.cursor = manual ? 'not-allowed' : 'pointer';
+        row.classList.toggle('manual-locked', manual);
+      }
+      if (cb) {
+        cb.checked = !!focusLocked || manual;
+        // Keep the control clickable so a click can explain why it cannot be changed.
+        cb.setAttribute('aria-disabled', manual ? 'true' : 'false');
+        cb.style.cursor = manual ? 'not-allowed' : 'pointer';
+      }
+      // A manual distance is already a fixed focus; only the explicit lock disables the slider.
+      if (slider) slider.disabled = !!focusLocked || !focusLockSupported;
+      const badge = getElById('focusVal');
+      if (badge) {
+        // Keep showing the manual distance: the ticked/greyed checkbox conveys that it is fixed.
+        if (focusLocked) badge.textContent = 'Locked';
+        else if (slider) badge.textContent = formatControlValue(slider);
+        else badge.textContent = 'Auto';
+      }
+      updateFocusHint();
+    }
+
+    function onFocusLockClick(event) {
+      if (!focusManualSelected()) return true;
+      // Do not let the checkbox toggle: the effective locked state is owned by the slider.
+      event.preventDefault();
+      event.stopPropagation();
+      alert('Focus is manually set and locked. Move the Focus slider back to Auto before changing the lock.');
+      return false;
+    }
+
+    function setFocusLock(checked) {
+      if (focusManualSelected()) return;
+      focusLocked = !!checked;
+      // Locking freezes the current position instead of a saved distance. The server removes the
+      // manual distance too, so show Auto underneath the checked Lock Focus box.
+      const slider = getElById('focusDistance');
+      if (focusLocked && slider) slider.value = '-1';
+      updateFocusUi();
+      sendControl('focus_lock', focusLocked ? 'true' : 'false');
+      // Refresh so the server-confirmed lock state (and cleared distance) is shown.
+      setTimeout(() => loadDeviceInfo(true), 600);
     }
 
     function bindControl(el) {
@@ -3846,6 +3955,8 @@
       updateCameraSelectValue();
       populateResolutions();
       updateZoomMax();
+      focusLocked = false;
+      applyFocusCapabilities(newCameraInfo);
 
       // Front-facing cameras are slower on H.264 for most Android devices,
       // so automatically switch to MJPEG when selecting a front camera.
@@ -4052,6 +4163,15 @@
         exposure.value = settings.exposure;
         if (exposureVal) exposureVal.textContent = settings.exposure;
       }
+      // Focus lock is per camera and only present in cameras[].lensSettings. A locked camera has
+      // its manual distance cleared server-side, so the slider falls back to Auto underneath.
+      if (settings.focusLock !== undefined && settings.focusLock !== null) {
+        const next = nightModeTruthy(settings.focusLock);
+        if (focusLocked !== next) {
+          focusLocked = next;
+          updateFocusUi();
+        }
+      }
       const contrast = getElById('contrast');
       const contVal = getElById('contVal');
       if (contrast && settings.contrast != null) {
@@ -4123,6 +4243,9 @@
           if (b) b.textContent = formatControlValue(el);
         }
       });
+      // The slider may have been set programmatically above; keep the lock checkbox, its greyed
+      // manual-focus state, and the badge in step.
+      updateFocusUi();
     }
 
     function updateStatusOverlay(data) {
@@ -4194,6 +4317,7 @@
           if (applySettings) applyStreamSettings(data.settings);
           else updateServerStreamInfo(data.settings);
           renderCameraControls();
+          applyFocusCapabilities(selectedCameraInfo());
           // If server provided per-camera lens settings for the selected camera,
           // apply them so UI controls (zoom/exposure/focus/rotate/scale/contrast)
           // reflect the values in `/info.json` on initial load.
