@@ -27,6 +27,34 @@ updates:
         patterns:
           - androidx.*
 
+  # app/ has its own dependency declarations that are not in the root version
+  # catalog. Listing the module explicitly makes sure Dependabot checks them.
+  - package-ecosystem: gradle
+    directory: /app
+    schedule:
+      interval: weekly
+      day: sunday
+      time: '01:32'
+      timezone: Europe/London
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 5
+    groups:
+      camera-x:
+        patterns:
+          - androidx.camera:*
+      androidx:
+        patterns:
+          - androidx.*
+        exclude-patterns:
+          - androidx.camera:*
+      kotlin:
+        patterns:
+          - org.jetbrains.kotlinx:*
+      bouncycastle:
+        patterns:
+          - org.bouncycastle:*
+
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:
