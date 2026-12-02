@@ -138,8 +138,10 @@ jobs:
 
       - name: Run lint, unit tests and strict compiler checks
         # -PstrictChecks promotes Kotlin compiler warnings, Android lint warnings
-        # and rustc warnings to errors. --warning-mode fail does the same for
-        # Gradle deprecation warnings. Unit tests fail the step on any failure.
+        # and rustc warnings to errors. The dependency update checks are kept
+        # informational so the next step can apply Dependabot's cooldown.
+        # --warning-mode fail does the same for Gradle deprecation warnings.
+        # Unit tests fail the step on any failure.
         run: |
           ./gradlew clean :app:lintDebug :app:lintRelease test :app:assembleDebug \
             -PstrictChecks \
@@ -152,6 +154,12 @@ jobs:
       - name: Fail on any lint finding
         # Lint's "information" severity does not fail the Gradle build, so check
         # the XML reports as well and require them to be completely empty.
+        # Ignore dependency-version findings until a release is old enough for
+        # Dependabot to propose it. The 12-day window covers Dependabot's 5-day
+        # cooldown plus up to 7 days until its next weekly run, and applies to
+        # every package including the Gradle wrapper.
+        env:
+          VERSION_COOLDOWN_DAYS: '12'
         run: python3 .github/scripts/check-lint.py
 
   verify-reproducible:

@@ -112,6 +112,16 @@ android {
         // errors, so a new warning cannot slip into main unnoticed.
         abortOnError = true
         warningsAsErrors = strictChecks
+        if (strictChecks) {
+            // Dependabot owns dependency updates and waits five days before
+            // proposing a release (see .github/dependabot.yml). Lint queries
+            // the repositories directly, so it would fail CI as soon as an
+            // upstream release lands. Keep the version checks informational and
+            // let check-lint.py apply the 12-day window (Dependabot's cooldown
+            // plus its weekly schedule) before failing.
+            // AndroidGradlePluginVersion covers both AGP and the Gradle wrapper.
+            informational 'NewerVersionAvailable', 'AndroidGradlePluginVersion'
+        }
     }
 
     dependenciesInfo {
