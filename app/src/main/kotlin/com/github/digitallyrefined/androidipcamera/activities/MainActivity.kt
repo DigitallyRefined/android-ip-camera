@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onServiceDisconnected(arg0: ComponentName) {
+            clearServiceCallbacks()
             isBound = false
             streamingService = null
         }
@@ -473,11 +474,23 @@ class MainActivity : AppCompatActivity() {
         openTunnelPollJob?.cancel()
         openTunnelPollJob = null
         if (isBound) {
+            // The service outlives this activity (it keeps streaming in the foreground), so
+            // drop the UI callbacks it holds. They capture this activity and, without this,
+            // would keep its whole view hierarchy alive until the service stops.
+            clearServiceCallbacks()
             unbindService(connection)
             isBound = false
         }
+        streamingService = null
         unregisterReceiver(cameraRestartReceiver)
         unregisterReceiver(closeAppReceiver)
+    }
+
+    /** Detach the callbacks set in onServiceConnected so the service cannot retain this activity. */
+    private fun clearServiceCallbacks() {
+        streamingService?.onClientConnected = null
+        streamingService?.onClientDisconnected = null
+        streamingService?.onLog = null
     }
 
     public fun exitApp() {
@@ -486,6 +499,7 @@ class MainActivity : AppCompatActivity() {
         }
         startService(stopIntent)
 
+        clearServiceCallbacks()
         try {
             unbindService(connection)
         } catch (e: IllegalArgumentException) {

@@ -40,9 +40,13 @@ object DeviceMemoryHelper {
             else -> 30
         }
 
-    /** Frames (video access units + AAC frames) buffered per RTSP session before it skips ahead. */
+    /**
+     * Frames (video access units + AAC frames) buffered per RTSP session before it skips ahead.
+     * A slow client must never be allowed to build an 8-second, multi-megabyte backlog: dropping
+     * old frames keeps latency down and bounds each session's memory.
+     */
     fun rtspSendQueueCapacity(context: Context): Int =
-        if (isLowRamDevice(context)) 64 else 256
+        if (isLowRamDevice(context) || isUnderMemoryPressure()) 64 else 96
 
     fun mjpegWriterQueueCapacity(context: Context): Int =
         if (isLowRamDevice(context) || isUnderMemoryPressure()) 2 else 3
