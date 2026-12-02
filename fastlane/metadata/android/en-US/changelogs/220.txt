@@ -1,0 +1,6 @@
+## What's Changed
+* Add autofocus lock and persist focus settings in #201
+* Retry unknown sunset/sunrise GPS time schedule with backoff and cache location for 24 hours in #199
+* Bump dependencies by @dependabot[bot] in #203 #204 #205
+
+**Full Changelog**: https://github.com/DigitallyRefined/android-ip-camera/compare/v0.21.0...v0.22.0
