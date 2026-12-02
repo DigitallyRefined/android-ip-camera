@@ -83,6 +83,9 @@ def paragraphs_to_html(lines):
 def md_links_to_html(text):
     return re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', text)
 
+def md_bold_to_html(text):
+    return re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', text)
+
 def extract_full_description(readme):
     features = section_lines(readme, "Features")
     warnings = section_lines(readme, "Warning")
@@ -298,7 +301,7 @@ def main():
 
     write_file(out_dir / "title.txt", title)
     write_file(out_dir / "short_description.txt", md_links_to_html(short_desc[:80]))
-    write_file(out_dir / "full_description.txt", md_links_to_html(full_desc[:4000]))
+    write_file(out_dir / "full_description.txt", md_bold_to_html(md_links_to_html(full_desc[:4000])))
 
     version_code = extract_version_code(str(build_gradle_path))
     if version_code is None:
