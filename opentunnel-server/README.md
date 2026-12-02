@@ -171,7 +171,7 @@ clients.
   Exports contain token *hashes* but identify every live tunnel — keep them
   private. `./mysql-data` is the other thing to back up.
 - **Upgrades:** change the tag in `docker-compose.yml`
-  (`...opentunnel.git#v0.6.2`), then `docker compose build && docker compose up -d`.
+  (`...opentunnel.git#v0.7.0`), then `docker compose build && docker compose up -d`.
   Clients reconnect on their own. Changes to the Traefik labels or limits only
   need `docker compose up -d`, no rebuild.
 - **Restart / move:** tunnels and their hostnames live in MySQL, not in the

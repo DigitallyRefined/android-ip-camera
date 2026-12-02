@@ -23,7 +23,7 @@ services:
     # Upstream publishes CLI binaries only, so the server is built from its
     # Dockerfile. Pin a release tag; a cold build takes a few minutes.
     build:
-      context: https://github.com/anomalyco/opentunnel.git#v0.6.2
+      context: https://github.com/anomalyco/opentunnel.git#v0.7.0
     restart: unless-stopped
     depends_on:
       mysql:
