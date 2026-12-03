@@ -202,6 +202,8 @@ type Block = {
   kind: 'section' | 'detail';
   label: string;
   body: string;
+  /** Heading from a localized README, used for the generated page title. */
+  displayLabel?: string;
 };
 
 type Doc = {
@@ -350,11 +352,15 @@ function buildDoc({
   body,
   order,
   usedSlugs,
+  titleOverride,
+  descriptionOverride,
 }: {
   label: string;
   body: string;
   order: number;
   usedSlugs: Set<string>;
+  titleOverride?: string;
+  descriptionOverride?: string;
 }): Doc {
   const meta = SECTION_META[label];
   let slug = meta?.slug ?? slugify(label ?? 'overview');
@@ -366,10 +372,11 @@ function buildDoc({
   }
   usedSlugs.add(slug);
 
-  const title = meta?.title ?? (label || 'Overview');
+  const title = titleOverride ?? meta?.title ?? (label || 'Overview');
   const category = meta?.category ?? CATEGORIES.more;
   const content = rewriteLinks(body).trim();
-  const description = meta?.description ?? makeDescription(content);
+  const description =
+    descriptionOverride ?? meta?.description ?? makeDescription(content);
 
   const frontMatter = [
     '---',
@@ -467,6 +474,37 @@ function resolveReadmePath(siteDir: string, explicitPath?: string): string {
   );
 }
 
+function localizedReadmeCandidates(
+  readmePath: string,
+  locale: string,
+): string[] {
+  const extension = path.extname(readmePath) || '.md';
+  const basePath = readmePath.slice(0, -extension.length);
+  const [language] = locale.split('-');
+  const suffixes =
+    language && language !== locale ? [locale, language] : [locale];
+
+  return suffixes.map((suffix) => `${basePath}.${suffix}${extension}`);
+}
+
+/**
+ * Looks for README.<locale>.md next to the English README. Regional locales
+ * such as pt-BR also try the language-only fallback (README.pt.md).
+ */
+function resolveLocalizedReadmePath(
+  readmePath: string,
+  locale: string,
+): string | undefined {
+  for (const candidate of localizedReadmeCandidates(readmePath, locale)) {
+    const resolved = path.resolve(candidate);
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+      return resolved;
+    }
+  }
+
+  return undefined;
+}
+
 /**
  * The README's screenshot lives at the repository root, but Docusaurus only
  * serves files from its static directories. Mirror it into website/static
@@ -487,15 +525,7 @@ function mirrorRootScreenshot(siteDir: string): void {
   console.log(`[readme-docs] Copied ${source} to ${destination}`);
 }
 
-export function generateReadmeDocs({
-  readmePath,
-  outputDir,
-  sidebarFile,
-}: {
-  readmePath: string;
-  outputDir: string;
-  sidebarFile: string;
-}): {docs: Doc[]; readmePath: string; outputDir: string} {
+function parseReadme(readmePath: string): Block[] {
   const readme = fs.readFileSync(readmePath, 'utf8');
   const {withoutDetails, details} = extractDetails(readme);
 
@@ -525,6 +555,58 @@ export function generateReadmeDocs({
     });
   }
 
+  return blocks;
+}
+
+/**
+ * README translations can use translated headings. Align them with the English
+ * blocks by position so docs keep the same slugs, sidebar order and grouping.
+ * Missing translations fall back to the English block.
+ */
+function alignLocalizedBlocks(
+  englishBlocks: Block[],
+  localizedBlocks: Block[],
+): Block[] {
+  const localizedSections = localizedBlocks.filter(
+    (block) => block.kind === 'section',
+  );
+  const localizedDetails = localizedBlocks.filter(
+    (block) => block.kind === 'detail',
+  );
+  const englishSectionCount = englishBlocks.filter(
+    (block) => block.kind === 'section',
+  ).length;
+  const englishDetailCount = englishBlocks.length - englishSectionCount;
+
+  if (
+    localizedSections.length !== englishSectionCount ||
+    localizedDetails.length !== englishDetailCount
+  ) {
+    console.warn(
+      `[readme-docs] Localized README has ${localizedSections.length} sections and ${localizedDetails.length} details, expected ${englishSectionCount} and ${englishDetailCount}. Unmatched content falls back to English.`,
+    );
+  }
+
+  let sectionIndex = 0;
+  let detailIndex = 0;
+
+  return englishBlocks.map((block) => {
+    const localized =
+      block.kind === 'section'
+        ? localizedSections[sectionIndex++]
+        : localizedDetails[detailIndex++];
+
+    return localized
+      ? {
+          ...block,
+          body: localized.body,
+          displayLabel: localized.label,
+        }
+      : block;
+  });
+}
+
+function buildDocs(blocks: Block[], localized: boolean): Doc[] {
   const usedSlugs = new Set<string>();
   const docs: Doc[] = [];
   const groupedSectionLabels = new Set(
@@ -555,16 +637,29 @@ export function generateReadmeDocs({
     const parts = [first.body];
 
     for (const member of rest) {
-      const memberTitle = SECTION_META[member.label]?.title ?? member.label;
+      const memberTitle = localized
+        ? member.displayLabel || member.label
+        : (SECTION_META[member.label]?.title ?? member.label);
       parts.push(`## ${memberTitle}\n\n${member.body}`);
     }
 
+    const body = parts.join('\n\n');
+    const groupBlock = blocks.find(
+      (block) => block.kind === 'section' && block.label === group.label,
+    );
     docs.push(
       buildDoc({
         label: group.label,
-        body: parts.join('\n\n'),
+        body,
         order: orderFor(group.label),
         usedSlugs,
+        titleOverride:
+          localized && groupBlock
+            ? groupBlock.displayLabel || undefined
+            : undefined,
+        descriptionOverride: localized
+          ? makeDescription(rewriteLinks(body).trim())
+          : undefined,
       }),
     );
   }
@@ -579,10 +674,22 @@ export function generateReadmeDocs({
         body: block.body,
         order: orderFor(block.label),
         usedSlugs,
+        titleOverride: localized ? block.displayLabel || undefined : undefined,
+        descriptionOverride: localized
+          ? makeDescription(rewriteLinks(block.body).trim())
+          : undefined,
       }),
     );
   }
 
+  return docs;
+}
+
+function writeDocs(
+  outputDir: string,
+  sidebarFile: string,
+  docs: Doc[],
+): void {
   fs.rmSync(outputDir, {recursive: true, force: true});
   fs.mkdirSync(outputDir, {recursive: true});
 
@@ -591,8 +698,40 @@ export function generateReadmeDocs({
   }
 
   fs.writeFileSync(path.join(outputDir, sidebarFile), buildSidebar(docs));
+}
 
+export function generateReadmeDocs({
+  readmePath,
+  outputDir,
+  sidebarFile,
+}: {
+  readmePath: string;
+  outputDir: string;
+  sidebarFile: string;
+}): {docs: Doc[]; readmePath: string; outputDir: string} {
+  const docs = buildDocs(parseReadme(readmePath), false);
+  writeDocs(outputDir, sidebarFile, docs);
   return {docs, readmePath, outputDir};
+}
+
+function generateLocalizedReadmeDocs({
+  englishReadmePath,
+  localizedReadmePath,
+  outputDir,
+  sidebarFile,
+}: {
+  englishReadmePath: string;
+  localizedReadmePath: string;
+  outputDir: string;
+  sidebarFile: string;
+}): {docs: Doc[]; readmePath: string; outputDir: string} {
+  const blocks = alignLocalizedBlocks(
+    parseReadme(englishReadmePath),
+    parseReadme(localizedReadmePath),
+  );
+  const docs = buildDocs(blocks, true);
+  writeDocs(outputDir, sidebarFile, docs);
+  return {docs, readmePath: localizedReadmePath, outputDir};
 }
 
 export default function readmeDocsPlugin(
@@ -606,23 +745,38 @@ export default function readmeDocsPlugin(
   );
   const readmePath = resolveReadmePath(context.siteDir, options.readmePath);
   const sidebarFile = options.sidebarFile ?? DEFAULT_SIDEBAR_FILE;
+  const localizedReadmePath =
+    context.i18n.currentLocale === context.i18n.defaultLocale
+      ? undefined
+      : resolveLocalizedReadmePath(readmePath, context.i18n.currentLocale);
 
   mirrorRootScreenshot(context.siteDir);
 
-  const {docs} = generateReadmeDocs({
-    readmePath,
-    outputDir,
-    sidebarFile,
-  });
+  const {docs} = localizedReadmePath
+    ? generateLocalizedReadmeDocs({
+        englishReadmePath: readmePath,
+        localizedReadmePath,
+        outputDir,
+        sidebarFile,
+      })
+    : generateReadmeDocs({
+        readmePath,
+        outputDir,
+        sidebarFile,
+      });
 
   console.log(
-    `[readme-docs] Generated ${docs.length} documentation pages from ${readmePath}`,
+    `[readme-docs] Generated ${docs.length} documentation pages from ${
+      localizedReadmePath ?? readmePath
+    }`,
   );
 
   return {
     name: 'readme-docs',
     getPathsToWatch() {
-      return [readmePath];
+      return localizedReadmePath
+        ? [readmePath, localizedReadmePath]
+        : [readmePath];
     },
   };
 }
