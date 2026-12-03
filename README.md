@@ -63,6 +63,7 @@ The app runs as a foreground service with a persistent notification, so it won't
 * **Don't swipe the app away** from recent apps - force-stopping it terminates the server.
 * Don't dismiss the persistent notification or the server may get stopped.
 * The display can be safely turned off while streaming.
+* **Black screen mode for restrictive phones:** if your phones OEM software still force-stops background apps despite the foreground service and unrestricted battery setting, tap the **Toggle Preview** button on the main screen. The app hides the preview and all controls, fills the display with black, enters fullscreen and keeps the screen awake. Leaving the app in this mode keeps its activity in the foreground, which stops aggressive battery managers on some phones from killing the streaming service. Swipe back to exit black screen mode.
 * **Disable automatic updates:** Installing an update stops the app and its background streaming service. App stores and updaters (Google Play, F-Droid, Obtainium, etc.) may install updates in the background, interrupting 24/7 operation. Turn off auto-update for Android IP Camera in the store or updater, and install updates manually when you are able to reopen the app and start streaming again.
 * Enable **Start on Boot** in the app settings for unattended setups. On Android 14 and newer, Android does not allow the camera/microphone foreground service to start from the background, so the app posts a notification after boot; tap it to open the app and start streaming.
 
@@ -326,22 +327,22 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
 
 ### 📺 Streams and Interfaces
 
-* **Web Control Panel (`/`)**
+* **Web Control Panel (`/`, GET)**
   * **Usage:** Open `https://[ip_address]:[port]/` (or `http://...`) in any web browser.
   * **Description:** Serves the built-in control panel, which plays the rear or front camera video stream and allows muting/unmuting audio. Remote controls include: camera selection, image rotation, manual video recording, audio/video sync, flashlight toggle, resolution, zoom, exposure, contrast and optional GPU noise reduction.
-* **Motion JPEG Video Stream (`/video/mjpeg`)**
+* **Motion JPEG Video Stream (`/video/mjpeg`, GET)**
   * **Usage:** Open directly in a web browser or configure in external home automation tools (e.g. Home Assistant MJPEG IP Camera).
   * **Format:** `multipart/x-mixed-replace; boundary=frame`
-* **Raw H.264 Video Stream (`/video/h264`)**
+* **Raw H.264 Video Stream (`/video/h264`, GET)**
   * **Usage:** Play in media players that support raw Annex-B H.264 stream demuxing.
     * **mpv:** Run `mpv "https://[ip_address]:[port]/video/h264"`
 * **RTSP stream**
   * **Usage:** The RTSP endpoints, sub stream, audio, transport, authentication, lifecycle and TLS are documented in **📡 RTSP stream** above.
-* **Live Audio Stream (`/audio`)**
+* **Live Audio Stream (`/audio`, GET)**
   * **Usage:** Listen to the live microphone audio.
   * **Format:** `audio/wav` chunked transfer-encoding (WAV container, 16-bit PCM mono, 44.1kHz).
     * **mpv:** Run `mpv "https://[ip_address]:[port]/audio"`
-* **Raw Audio Stream (`/audio/raw`)**
+* **Raw Audio Stream (`/audio/raw`, GET)**
   * **Usage:** Listen to the raw (unprocessed) microphone source, bypassing any system audio processing (e.g. noise suppression, echo cancellation, AGC). On Android 7.0+ (API 24+) this uses the `UNPROCESSED` audio source; on older devices it falls back to the standard microphone.
   * **Format:** `audio/wav` chunked transfer-encoding (WAV container, 16-bit PCM mono, 44.1kHz).
     * **mpv:** Run `mpv "https://[ip_address]:[port]/audio/raw"`
@@ -349,12 +350,12 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
   * **Usage:** Send raw audio to the phone, whose speaker plays it live. Used by the built-in web control panel's push-to-talk button and by go2rtc/Frigate two-way talk (see the Frigate config above).
   * **Body:** Raw 16-bit PCM mono 44.1kHz. Accepts `Content-Length`, `chunked` transfer-encoding and `Expect: 100-continue`.
   * **Responses:** `200 OK` per complete body; `503 Service Unavailable` if streaming is disabled.
-* **Still Snapshot (`/video/snapshot`)**
+* **Still Snapshot (`/video/snapshot`, GET)**
   * **Usage:** Fetch a single high-resolution image.
   * **Format:** `image/jpeg`
   * **Query Parameter:** `?camera=<id|front|back|toggle>` to query a specific camera sensor.
     * *Example:* `https://[ip_address]:[port]/video/snapshot?camera=back`
-* **Device Info and Capabilities JSON (`/info.json`)**
+* **Device Info and Capabilities JSON (`/info.json`, GET)**
   * **Usage:** Query available camera sensors, their supported resolutions (for the output path that lens actually uses), device battery percentage, battery temperature in degrees Celsius (`temperatureC`), Wi-Fi signal strength, individual camera lens settings, the burned-in overlay settings (`osd`) and the overheat-pause threshold (`overheatPauseC`), plus the current main-stream encoder settings, including the negotiated `effectiveResolution` and `streamDenoise`.
   * **Format:** `application/json`
 * **Start Recording (`/record/start`, POST)**
@@ -370,13 +371,13 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
     * `200 OK`: Recording stopped; returns the final recording status JSON.
     * `409 Conflict`: `{"error":"not_recording", ...}` - no recording is in progress.
     * `500 Internal Server Error`: `{"error":"stop_failed", ...}` - failed to finalize the recording.
-* **Recording Status (`/record/status`)**
+* **Recording Status (`/record/status`, GET)**
   * **Usage:** Query whether a local MP4 recording is currently active.
   * **Format:** `application/json` - `{"recording":<bool>, "uri":<string>, "durationMs":<long>, "width":<int>, "height":<int>, "mode":<string>}` (or `{"recording":false, "mode":<string>}` when idle). `mode` is `off`, `notify`, `motion` or `continuous`.
-* **Recordings Index (`/files`)**
+* **Recordings Index (`/files`, GET)**
   * **Usage:** Open `https://[ip_address]:[port]/files` in a web browser for a folder browser of the recordings stored on the device (`Movies/AndroidIPCamera`). Folders can be opened from the list or via the breadcrumb.
   * **Format:** `text/html` - static page shell that loads the current folder listing from `/files.json?dir=<relative path>`, renders folders as navigation links, and renders every entry with emoji-only 💾 **Download** and 🗑️ **Delete** buttons (the Delete button asks for confirmation and issues a `DELETE /files/<relative path>` request). File names open the recording in the browser's video player. Deleting a folder removes the folder and all of its contents.
-* **Recordings List JSON (`/files.json`)**
+* **Recordings List JSON (`/files.json`, GET)**
   * **Usage:** Query a recordings folder listing programmatically or feed custom front-ends. Use `?dir=2026/11/09` to list a subfolder; omit `dir` for the recordings root.
   * **Format:** `application/json` - `{"folder":<string>, "path":<string>, "entries":[{"name":<string>, "isDirectory":<bool>, "sizeBytes":<long>, "lastModifiedMs":<long>}, ...]}`
 * **Play or Download Recording (`/files/<relative path>`, GET or HEAD)**
@@ -388,14 +389,15 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
     * `200 OK`: `{"deleted":true}` - file or folder deleted.
     * `404 Not Found`: `{"error":"not_found"}` - no such file or folder in the recordings folder.
     * `500 Internal Server Error`: `{"error":"delete_failed"}` - the entry exists but could not be deleted.
-* **Enable Streaming (`/control/start`)**
-  * **Usage:** Re-enable streaming of the media routes after it has been disabled (e.g. by a home-automation system).
+* **Enable Streaming (`/control/start`, GET or POST)**
+  * **Usage:** Re-enable the media routes after `/control/stop` (e.g. from a home-automation system). This only opens the streaming gate; it does not start the camera.
+  * **On-demand behaviour:** when the app is in **On demand** mode (`recording_mode=off`) and no viewers are connected, `/control/start` leaves the server and its media routes available but keeps the camera and encoders released, so no video is captured or encoded until a viewer connects. The camera starts when the next HTTP or RTSP viewer connects and is released again about 300 ms after the last viewer disconnects. The on-phone preview, an active recording, a snapshot or a torch-held session still keeps the camera running. `/control/start` does not reconnect RTSP clients disconnected by `/control/stop`; they must reconnect themselves.
   * **Format:** `application/json` - `{"streaming":true}`
-* **Disable Streaming (`/control/stop`)**
-  * **Usage:** Stop serving the media routes (`/video/*`, `/audio*`, and the RTSP stream when enabled) without closing the listening port, and disconnect any viewers that are currently connected. The `/control/*` endpoints remain reachable so streaming can be turned back on remotely. When disabled, media routes return `503 Service Unavailable` with a hint to POST `/control/start`.
+* **Disable Streaming (`/control/stop`, GET or POST)**
+  * **Usage:** Stop serving the media routes (`/video/*`, `/audio*`, and the RTSP stream when enabled) without closing the listening port, and force-close any MJPEG, H.264, audio or RTSP viewers that are currently connected. The `/control/*` endpoints remain reachable so streaming can be turned back on remotely. When disabled, media routes return `503 Service Unavailable` with a hint to POST `/control/start`, and RTSP requests are refused. In **On demand** mode the camera is released once the last HTTP or RTSP stream connection is force-closed; a viewer that reconnects while streaming is disabled is refused.
   * **Format:** `application/json` - `{"streaming":false}`
-* **Streaming Status (`/control/status`)**
-  * **Usage:** Query whether streaming is currently enabled.
+* **Streaming Status (`/control/status`, GET)**
+  * **Usage:** Query whether streaming is currently enabled. `{"streaming":true}` only means the media routes accept connections; it does not mean the camera is currently capturing. In **On demand** mode with no viewers this is `true` while the camera is released.
   * **Format:** `application/json` - `{"streaming":<bool>}`
 
 ### 🎛️ Remote Control Commands
