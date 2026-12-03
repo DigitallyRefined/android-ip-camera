@@ -631,9 +631,9 @@ To update an existing translation, edit only the matching `values-<qualifier>/st
 
 The English web strings live in `app/src/main/assets/ui/strings.en.json`. The `/ui/strings.json` endpoint selects the file that matches the app's current locale and falls back to English.
 
-1. Copy `app/src/main/assets/ui/strings.en.json` to `app/src/main/assets/ui/strings-<language-tag>.json`, for example `strings-de.json` or `strings-pt-BR.json`.
+1. Copy `app/src/main/assets/ui/strings.en.json` to `app/src/main/assets/ui/strings.<language-tag>.json`, for example `strings.de.json` or `strings.pt-BR.json`.
 2. Change the `"language"` value to the same BCP 47 tag and translate the values. Keep every key and every `{{placeholder}}` unchanged.
-3. No route change is needed. The server tries the full locale (`pt-BR`), then the bare language (`pt`), then `strings-en.json`.
+3. No route change is needed. The server tries the full locale (`pt-BR`), then the bare language (`pt`), then `strings.en.json`.
 
 The page uses `data-i18n`, `data-i18n-title`, `data-i18n-aria-label` and `data-i18n-placeholder` attributes in `index.html`. When adding a new web string, add its key to both `strings.en.json` and `index.html`; JavaScript renders runtime text with the `t(key, params)` helper.
 
