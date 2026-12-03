@@ -528,10 +528,12 @@ class StreamingService : LifecycleService() {
     /**
      * Starts (or updates) the foreground notification with camera/microphone access.
      *
-     * Returns true when any foreground notification was posted. If Android rejects the
-     * camera/microphone types because the service was started in the background, a notification
-     * without those types is posted instead so the process does not crash; the types are retried
-     * by [ensureForegroundTypes] once an activity brings the app to the foreground.
+     * Returns true when any foreground notification was posted. If Android rejects the claimed
+     * types because the service was started in the background, a notification without those types
+     * is posted instead so the process does not crash; the types are retried by
+     * [ensureForegroundTypes] once an activity brings the app to the foreground. Types whose
+     * runtime permission is missing are omitted by [foregroundServiceTypes], so a denied
+     * microphone does not take camera access down with it.
      */
     private fun startForegroundService(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -552,7 +554,9 @@ class StreamingService : LifecycleService() {
             } catch (e: SecurityException) {
                 // Expected after a background start (boot, START_STICKY restart): camera and
                 // microphone are while-in-use permissions and cannot be claimed from the background.
-                Log.w(TAG, "Camera/microphone foreground service not allowed in the background", e)
+                // It also happens when a type is requested without its runtime permission (the
+                // microphone is optional in this app).
+                Log.w(TAG, "Camera/microphone foreground service not allowed (${foregroundPermissions()})", e)
                 whileInUseForegroundAllowed = false
                 return try {
                     // Passing NONE explicitly is required: the two-argument startForeground() uses
@@ -602,28 +606,32 @@ class StreamingService : LifecycleService() {
                 foregroundServiceTypes()
             )
             markForegroundStarted(whileInUseAllowed = true)
-            Log.i(TAG, "Foreground service types applied: ${foregroundServiceTypes()}")
+            Log.i(TAG, "Foreground service types applied: ${foregroundServiceTypes()} (${foregroundPermissions()})")
             true
         } catch (e: SecurityException) {
-            Log.w(TAG, "Still not allowed to use camera/microphone in a foreground service", e)
+            Log.w(TAG, "Still not allowed to use camera/microphone in a foreground service (${foregroundPermissions()})", e)
             false
         }
     }
 
     /**
-     * The foreground types to claim. Location is only included when the app may use it; otherwise
-     * startForeground() rejects the whole call and streaming would lose camera/microphone access.
-     * It keeps automatic night mode working while the app is in the background.
+     * The foreground types to claim. Each type is only included when the app holds its runtime
+     * permission; otherwise startForeground() rejects the whole call and streaming falls back to
+     * a type-less service that loses camera access in the background. Location also keeps
+     * automatic night mode working while the app is in the background.
      */
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun foregroundServiceTypes(): Int {
-        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        if (AutoNightMode.hasLocationPermission(this)) {
-            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        }
-        return types
-    }
+    private fun foregroundServiceTypes(): Int =
+        ForegroundServiceTypes.forPermissions(
+            camera = allPermissionsGranted(),
+            microphone = hasAudioPermission(),
+            location = AutoNightMode.hasLocationPermission(this),
+        )
+
+    /** Permission state for foreground-service failure logs. */
+    private fun foregroundPermissions(): String =
+        "camera=${allPermissionsGranted()}, microphone=${hasAudioPermission()}, " +
+            "location=${AutoNightMode.hasLocationPermission(this)}"
 
     private fun buildForegroundNotification(cameraActive: Boolean): Notification {
         val contentPI = PendingIntent.getActivity(this, 0,
@@ -1191,6 +1199,10 @@ class StreamingService : LifecycleService() {
 
     private fun allPermissionsGranted() =
         ContextCompat.checkSelfPermission(baseContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    /** The microphone is optional: the app streams without audio when this is denied. */
+    private fun hasAudioPermission() =
+        ContextCompat.checkSelfPermission(baseContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun camId(): String = selectedCameraId ?: if (frontFacing) "front" else "back"
 
