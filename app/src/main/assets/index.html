@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title data-i18n="app.title">Android IP Camera</title>
+  <title data-i18n="app.title"></title>
   <style>
     body {
       background: #121212;
@@ -677,74 +677,74 @@
 
 <body>
   <div class='header'>
-    <h2 data-i18n="app.title">Android IP Camera</h2>
+    <h2 data-i18n="app.title"></h2>
     <div class="header-actions">
-      <button id='fitBtn' class='btn active' onclick='setView("fit")' data-i18n="header.fit">Fit Screen</button>
-      <button id='origBtn' class='btn' onclick='setView("original")' data-i18n="header.original">Original Size</button>
-      <button id='fullscreenBtn' class='btn' onclick='toggleFullscreen()' data-i18n="header.fullscreen">⛶ Fullscreen</button>
+      <button id='fitBtn' class='btn active' onclick='setView("fit")' data-i18n="header.fit"></button>
+      <button id='origBtn' class='btn' onclick='setView("original")' data-i18n="header.original"></button>
+      <button id='fullscreenBtn' class='btn' onclick='toggleFullscreen()' data-i18n="header.fullscreen"></button>
       <a id='sponsorBtn' class='sponsor-link' href='https://github.com/sponsors/DigitallyRefined'
-        target='_blank' rel='noopener noreferrer' title='Sponsor this project on GitHub'
+        target='_blank' rel='noopener noreferrer'
         data-i18n-title="header.sponsorTitle" data-i18n="header.sponsor"
-        style='display: none;'>❤️ Sponsor</a>
+        style='display: none;'></a>
     </div>
   </div>
 
   <div class='main'>
     <div class='stream-container fit' id='streamContainer'>
       <div id="statusOverlay" class="status-overlay" style="display: none;">
-        <span id="wifiStatus" title="WiFi Strength" data-i18n-title="status.wifi">📶 --%</span>
-        <span id="batteryStatus" title="Battery Status" data-i18n-title="status.battery">🔋 --%</span>
-        <span id="tempStatus" title="Phone Temperature" data-i18n-title="status.temperature" style="display: none;">🌡️ --°C</span>
+        <span id="wifiStatus" data-i18n-title="status.wifi"></span>
+        <span id="batteryStatus" data-i18n-title="status.battery"></span>
+        <span id="tempStatus" data-i18n-title="status.temperature" style="display: none;"></span>
       </div>
-      <div id="streamLoading" class="stream-loading" data-i18n="stream.loading">Loading...</div>
+      <div id="streamLoading" class="stream-loading" data-i18n="stream.loading"></div>
       <canvas id='streamCanvas'></canvas>
-      <canvas id="cropOverlayCanvas" aria-label="Crop selection overlay" data-i18n-aria-label="camera.cropOverlay"></canvas>
+      <canvas id="cropOverlayCanvas" data-i18n-aria-label="camera.cropOverlay"></canvas>
     </div>
 
     <div class='controls-panel loading' id='controlsPanel'>
       <div class='controls-panel-loading' aria-live='polite'>
         <div class='spinner'></div>
-        <span data-i18n="panel.loading">Loading settings…</span>
+        <span data-i18n="panel.loading"></span>
       </div>
 
       <div class='controls-content'>
-        <div class='tabs' role='tablist' aria-label='Control tabs' data-i18n-aria-label="tabs.label">
-          <button id='tabCameraBtn' class='tab-btn active' role='tab' aria-selected='true' aria-controls='tabCamera' onclick="showTab('camera')" data-i18n="tabs.camera">Camera</button>
-          <button id='tabStreamBtn' class='tab-btn' role='tab' aria-selected='false' aria-controls='tabStream' onclick="showTab('stream')" data-i18n="tabs.stream">Stream</button>
-          <button id='tabRecordingsBtn' class='tab-btn' role='tab' aria-selected='false' aria-controls='tabRecordings' onclick="showTab('recordings')" data-i18n="tabs.recordings">Recordings</button>
+        <div class='tabs' role='tablist' data-i18n-aria-label="tabs.label">
+          <button id='tabCameraBtn' class='tab-btn active' role='tab' aria-selected='true' aria-controls='tabCamera' onclick="showTab('camera')" data-i18n="tabs.camera"></button>
+          <button id='tabStreamBtn' class='tab-btn' role='tab' aria-selected='false' aria-controls='tabStream' onclick="showTab('stream')" data-i18n="tabs.stream"></button>
+          <button id='tabRecordingsBtn' class='tab-btn' role='tab' aria-selected='false' aria-controls='tabRecordings' onclick="showTab('recordings')" data-i18n="tabs.recordings"></button>
         </div>
 
         <div id='tabCamera' class='tab-pane active' role='tabpanel' aria-labelledby='tabCameraBtn'>
           <div class='setting-group'>
-            <p class="group-title" style="margin-top:0;" data-i18n="camera.quickControls">Quick Controls</p>
+            <p class="group-title" style="margin-top:0;" data-i18n="camera.quickControls"></p>
 
             <div style="display:flex; gap:8px; align-items:flex-end; margin-bottom:15px;">
               <div style="width:calc(50% - 4px); min-width:0;">
-                <label for="cameraSelect"><span data-i18n="camera.camera">Camera</span> <span class="val-badge" id="cameraFacingBadge">&mdash;</span></label>
+                <label for="cameraSelect"><span data-i18n="camera.camera"></span> <span class="val-badge" id="cameraFacingBadge"></span></label>
                 <div class="camera-controls" style="margin-bottom:0;">
                   <select id="cameraSelect" class="camera-select" onchange='setCamera(this.value)'></select>
                 </div>
               </div>
-              <button id="flashBtn" class="btn btn-action" style="width:calc(50% - 4px); margin-bottom:0;" data-i18n="camera.flashOn">💡 Flash On</button>
+              <button id="flashBtn" class="btn btn-action" style="width:calc(50% - 4px); margin-bottom:0;" data-i18n="camera.flashOn"></button>
             </div>
 
             <div>
-              <button id="muteBtn" class="btn btn-action" style="width: 49%;" data-i18n="camera.unmuteAudio">🔇 Unmute Audio</button>
-              <button id="pttBtn" class="btn btn-action" style="width: 49%; margin-bottom: 0;" data-i18n="camera.holdToTalk">🎙️ Hold to Talk</button>
+              <button id="muteBtn" class="btn btn-action" style="width: 49%;" data-i18n="camera.unmuteAudio"></button>
+              <button id="pttBtn" class="btn btn-action" style="width: 49%; margin-bottom: 0;" data-i18n="camera.holdToTalk"></button>
             </div>
 
             <div style="display:flex; gap:8px; margin-bottom:0;">
-              <button id="recordToggleBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleRecording()" data-i18n="camera.record">🔴 Record</button>
-              <button id="snapBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="takeSnapshot()" data-i18n="camera.takeSnapshot">📸 Take Snapshot</button>
+              <button id="recordToggleBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleRecording()" data-i18n="camera.record"></button>
+              <button id="snapBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="takeSnapshot()" data-i18n="camera.takeSnapshot"></button>
             </div>
 
-            <p class="group-title" data-i18n="camera.lens">Lens</p>
+            <p class="group-title" data-i18n="camera.lens"></p>
 
-            <label for="zoom"><span data-i18n="camera.zoom">Zoom</span> <span class='val-badge' id='zoomVal'>1.0x</span></label>
+            <label for="zoom"><span data-i18n="camera.zoom"></span> <span class='val-badge' id='zoomVal'></span></label>
             <input id="zoom" type='range' min='0.1' max='8.0' step='0.1' value='1.0' data-control='zoom'
               data-badge='zoomVal' data-fmt='suffix' data-suffix='x'>
 
-            <label for="focusDistance"><span data-i18n="camera.focus">Focus</span> <span class='val-badge' id='focusVal' data-i18n="camera.focusAuto">Auto</span></label>
+            <label for="focusDistance"><span data-i18n="camera.focus"></span> <span class='val-badge' id='focusVal' data-i18n="camera.focusAuto"></span></label>
             <input id="focusDistance" type='range' min='-0.05' max='1.0' step='0.05' value='-1'
               data-control='focus_distance' data-badge='focusVal' data-fmt='focus' style='margin-bottom:10px'>
             <label id="focusLockRow"
@@ -753,173 +753,147 @@
                 style="margin:0; accent-color:#007AFF;"
                 onclick="return onFocusLockClick(event)"
                 onchange="setFocusLock(this.checked)">
-              <span data-i18n="camera.lockFocus">🔒 Lock Focus</span>
+              <span data-i18n="camera.lockFocus"></span>
             </label>
             <div id="focusHint" class="hint" style="display:none; margin:0 0 18px; font-size:12px; color:#ccc"></div>
 
-            <label for="exposure"><span data-i18n="camera.exposure">Exposure</span> <span class='val-badge' id='exposureVal'>0</span></label>
+            <label for="exposure"><span data-i18n="camera.exposure"></span> <span class='val-badge' id='exposureVal'>0</span></label>
             <input id="exposure" type='range' min='-10' max='10' step='1' value='0' data-control='exposure'
               data-badge='exposureVal'>
 
             <div id="nightVisionSection" style="display:none;">
-              <p class="group-title" style="margin-top:0;" data-i18n="camera.nightVision">Night Vision</p>
+              <p class="group-title" style="margin-top:0;" data-i18n="camera.nightVision"></p>
 
               <label id="nightModeRow" style="margin-top:0;">
                 <input type="checkbox" id="nightModeCheckbox" onchange="setNightMode(this.checked)" style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;" data-i18n="camera.nightSightMode">🌙 Night-sight mode</span>
+                <span style="vertical-align:middle;" data-i18n="camera.nightSightMode"></span>
               </label>
-              <div id="nightModeHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.nightModeHint">
-                Streams night-sight stills instead of live video; frame rate is much lower.
-              </div>
+              <div id="nightModeHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.nightModeHint"></div>
               <div id="nightSightAutoHint" class="hint"
                 style="display:none; margin:4px 0 0; font-size:12px; color:#459eff"
-                data-i18n="camera.nightSightWaiting">
-                Auto Night-sight is waiting for the trigger.
-              </div>
-              <div id="nightModeQualityHint" class="hint" style="display:none; margin:4px 0 0; font-size:12px; color:#e0a040" data-i18n="camera.nightQualityHint">
-                No manual night exposure: stills may be slow without getting brighter; grayscale video may look better.
-              </div>
+                data-i18n="camera.nightSightWaiting"></div>
+              <div id="nightModeQualityHint" class="hint" style="display:none; margin:4px 0 0; font-size:12px; color:#e0a040" data-i18n="camera.nightQualityHint"></div>
 
               <div id="nightModeLoading" style="display:none; align-items:center; gap:8px; margin-top:8px; color:#aaa; font-size:12px;">
                 <div class="spinner" style="width:16px;height:16px;flex:none;border-width:2px;"></div>
-                <span id="nightModeLoadingText" data-i18n="camera.nightStarting">Starting night mode and reading exposure limits…</span>
+                <span id="nightModeLoadingText" data-i18n="camera.nightStarting"></span>
               </div>
 
               <div id="nightExposureControls" style="display:none; margin-top:10px;">
-                <label for="nightExposure"><span data-i18n="camera.nightExposure">Night Exposure</span> <span class="val-badge" id="nightExposureVal">--</span></label>
+                <label for="nightExposure"><span data-i18n="camera.nightExposure"></span> <span class="val-badge" id="nightExposureVal">--</span></label>
                 <input id="nightExposure" type="range" min="1" max="1000" step="1" value="100"
                   oninput="updateNightExposureBadge()" onchange="sendNightExposure()"
                   style="margin-bottom:14px">
-                <label for="nightIso"><span data-i18n="camera.nightIso">Night ISO</span> <span class="val-badge" id="nightIsoVal">--</span></label>
+                <label for="nightIso"><span data-i18n="camera.nightIso"></span> <span class="val-badge" id="nightIsoVal">--</span></label>
                 <input id="nightIso" type="range" min="100" max="6400" step="50" value="1600"
                   oninput="updateNightIsoBadge()" onchange="sendNightIso()" style="margin-bottom:8px">
-                <div class="hint" style="margin:0; font-size:12px; color:#ccc" data-i18n="camera.nightExposureHint">
-                  Higher values brighten; long exposures blur motion.
-                </div>
+                <div class="hint" style="margin:0; font-size:12px; color:#ccc" data-i18n="camera.nightExposureHint"></div>
               </div>
 
               <label for="nightGrayscaleCheckbox" style="margin-top:14px;">
                 <input type="checkbox" id="nightGrayscaleCheckbox"
                   onchange="setNightGrayscale(this.checked)" style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;" data-i18n="camera.grayscale">Grayscale night mode</span>
+                <span style="vertical-align:middle;" data-i18n="camera.grayscale"></span>
               </label>
-              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="camera.grayscaleHint">
-                Manual grayscale; used when Auto grayscale is off or no automatic trigger is selected.
-              </div>
+              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="camera.grayscaleHint"></div>
               <div id="nightGrayscaleAutoHint" class="hint"
                 style="display:none; margin:6px 0 0; font-size:12px; color:#459eff"
-                data-i18n="camera.grayscaleWaiting">
-                Auto grayscale is waiting for the trigger.
-              </div>
+                data-i18n="camera.grayscaleWaiting"></div>
               <div id="nightModeFlashHint" class="hint"
                 style="display:none; margin:6px 0 0; font-size:12px; color:#e0a040"
-                data-i18n="camera.flashPausedHint">
-                Torch is on: Night-sight and grayscale are paused. Both return when the flash turns off.
-              </div>
+                data-i18n="camera.flashPausedHint"></div>
 
               <details id="nightModeAdvanced" class="advanced-stream" style="margin-top:14px;">
-                <summary data-i18n="camera.autoNight">Automatic night mode</summary>
+                <summary data-i18n="camera.autoNight"></summary>
 
                 <div id="autoNightModeRow" style="margin-bottom:8px;">
                   <select id="autoNightModeSelect" onchange="setAutoNightMode(this.value)">
-                    <option value="off" data-i18n="camera.autoNightOff">Off</option>
-                    <option value="schedule" data-i18n="camera.autoNightSchedule">Schedule</option>
-                    <option value="gps" data-i18n="camera.autoNightGps">GPS (sunrise/sunset)</option>
-                    <option value="lux" data-i18n="camera.autoNightLux">LUX (ambient light sensor)</option>
-                    <option value="gps_lux" data-i18n="camera.autoNightGpsLux">GPS or LUX</option>
-                    <option value="camera_ae" id="autoNightCameraAeOption" data-i18n="camera.autoNightCameraAe">Camera AE</option>
+                    <option value="off" data-i18n="camera.autoNightOff"></option>
+                    <option value="schedule" data-i18n="camera.autoNightSchedule"></option>
+                    <option value="gps" data-i18n="camera.autoNightGps"></option>
+                    <option value="lux" data-i18n="camera.autoNightLux"></option>
+                    <option value="gps_lux" data-i18n="camera.autoNightGpsLux"></option>
+                    <option value="camera_ae" id="autoNightCameraAeOption" data-i18n="camera.autoNightCameraAe"></option>
                   </select>
                 </div>
                 <div id="autoNightOffsetRow" style="display:none;">
-                  <label for="autoNightOffset" data-i18n="camera.gpsOffset">GPS offset (minutes)</label>
+                  <label for="autoNightOffset" data-i18n="camera.gpsOffset"></label>
                   <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                     <input id="autoNightOffset" type="number" min="-999" max="999" step="1"
                       inputmode="numeric" value="0" onchange="sendAutoNightOffset(this.value)"
                       style="width:110px; margin-top:0;">
                     <span id="autoNightWindow" style="font-size:12px; color:#aaa; font-weight:600;"
-                      data-i18n="camera.nightWindowInitial">
-                      Night window --:-- – --:--
-                    </span>
+                      data-i18n="camera.nightWindowInitial"></span>
                   </div>
                 </div>
 
                 <div id="autoNightLuxRow" style="display:none; margin-top:12px;">
-                  <label for="autoNightLux" data-i18n="camera.luxThreshold">LUX switch-on threshold</label>
+                  <label for="autoNightLux" data-i18n="camera.luxThreshold"></label>
                   <input id="autoNightLux" type="number" min="0" max="100000" step="1"
                     inputmode="numeric" value="5" onchange="sendAutoNightLux(this.value)"
                     style="width:110px; margin-top:0;">
-                  <div id="autoNightLuxHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.luxHint">
-                    On below, off at/above. Default 5 LUX.
-                  </div>
+                  <div id="autoNightLuxHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.luxHint"></div>
                 </div>
 
                 <div id="autoNightScheduleRow" style="display:none; margin-top:12px;">
-                  <label style="display:block; margin-bottom:6px;" data-i18n="camera.schedule">Schedule</label>
+                  <label style="display:block; margin-bottom:6px;" data-i18n="camera.schedule"></label>
                   <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <input id="autoNightScheduleStart" type="time" value="21:00"
                       onchange="sendAutoNightSchedule('start', this.value)" style="width:130px; margin-top:0;">
-                    <span style="color:#aaa;" data-i18n="camera.to">to</span>
+                    <span style="color:#aaa;" data-i18n="camera.to"></span>
                     <input id="autoNightScheduleEnd" type="time" value="06:00"
                       onchange="sendAutoNightSchedule('end', this.value)" style="width:130px; margin-top:0;">
                   </div>
                 </div>
 
                 <div id="autoNightCameraAeRow" style="display:none; margin-top:12px;">
-                  <label for="autoNightCameraAeThreshold" data-i18n="camera.cameraAeThreshold">Camera AE night threshold (%)</label>
+                  <label for="autoNightCameraAeThreshold" data-i18n="camera.cameraAeThreshold"></label>
                   <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                     <input id="autoNightCameraAeThreshold" type="number" min="50" max="100" step="1"
                       inputmode="numeric" value="90" onchange="sendAutoNightCameraAeThreshold(this.value)"
                       style="width:110px; margin-top:0;">
                     <span id="autoNightCameraAeLuma"
                       style="font-size:12px; color:#459eff; font-weight:600;"
-                      data-i18n="camera.lumaInitial">Luma --</span>
+                      data-i18n="camera.lumaInitial"></span>
                   </div>
-                  <div id="autoNightCameraAeHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.cameraAeHint">
-                    Lower = switch earlier. Samples only while the camera runs.
-                  </div>
+                  <div id="autoNightCameraAeHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.cameraAeHint"></div>
                 </div>
 
                 <div id="autoNightSwitchingRow"
                   style="display:none; margin:16px 0 0; border-top:1px solid #333; padding-top:12px;">
                   <div id="autoNightTriggerState" class="hint"
                     style="margin:0 0 10px; font-size:12px; color:#459eff; font-weight:600;">
-                    <span data-i18n="camera.triggerInitial">Trigger: --</span>
+                    <span data-i18n="camera.triggerInitial"></span>
                   </div>
                   <label style="margin:0 0 4px;">
                     <input type="checkbox" id="autoNightSwitchingCheckbox"
                       onchange="setAutoNightModeSwitching(this.checked)" style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="camera.autoNightSightMode">Auto Night-sight mode</span>
+                    <span style="vertical-align:middle;" data-i18n="camera.autoNightSightMode"></span>
                   </label>
-                  <div class="hint" style="margin:0; font-size:12px; color:#ccc" data-i18n="camera.autoNightSightHint">
-                    Turns night-sight stills on while the trigger says it is dark; independent of grayscale and torch.
-                  </div>
+                  <div class="hint" style="margin:0; font-size:12px; color:#ccc" data-i18n="camera.autoNightSightHint"></div>
                   <label style="margin:10px 0 0;">
                     <input type="checkbox" id="autoGrayscaleFollowCheckbox"
                       onchange="setAutoGrayscaleFollow(this.checked)" style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="camera.autoGrayscale">Auto grayscale</span>
+                    <span style="vertical-align:middle;" data-i18n="camera.autoGrayscale"></span>
                   </label>
-                  <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.autoGrayscaleHint">
-                    Follows the trigger's light/dark state independently of Night-sight mode; paused while the torch is on.
-                  </div>
+                  <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.autoGrayscaleHint"></div>
                 </div>
 
                 <div id="autoFlashSection"
                   style="display:none; margin:14px 0 0; border-top:1px solid #333; padding-top:12px;">
-                  <label for="autoTorchModeSelect" data-i18n="camera.torch">Torch</label>
+                  <label for="autoTorchModeSelect" data-i18n="camera.torch"></label>
                   <div id="autoTorchControl" onclick="onAutoFlashLocked(event)">
                     <select id="autoTorchModeSelect" onchange="setAutoTorchMode(this.value)" style="margin-top:5px;">
-                      <option value="off" data-i18n="camera.torchOff">Off</option>
-                      <option value="motion" data-i18n="camera.torchMotion">On motion</option>
-                      <option value="always" data-i18n="camera.torchAlways">On while dark</option>
+                      <option value="off" data-i18n="camera.torchOff"></option>
+                      <option value="motion" data-i18n="camera.torchMotion"></option>
+                      <option value="always" data-i18n="camera.torchAlways"></option>
                     </select>
                   </div>
-                  <div id="autoFlashHint" class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="camera.torchHint">
-                    On motion after dark, or on while dark and streaming. Night-sight and grayscale pause while the torch is lit.
-                  </div>
+                  <div id="autoFlashHint" class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="camera.torchHint"></div>
                   <div id="autoFlashAvailabilityHint" class="hint"
                     style="display:none; margin:4px 0 0; font-size:12px; color:#e0a040"></div>
                   <div id="autoFlashDurationRow" style="display:none; margin-top:10px;">
-                    <label for="autoFlashSeconds" data-i18n="camera.torchDuration">Torch-on time after motion (seconds)</label>
+                    <label for="autoFlashSeconds" data-i18n="camera.torchDuration"></label>
                     <input id="autoFlashSeconds" type="number" min="1" max="99" step="1" value="10"
                       inputmode="numeric" onchange="sendAutoFlashSeconds(this.value)"
                       style="width:90px; margin-top:0;">
@@ -929,10 +903,10 @@
             </div>
 
             <details id="framingSettings" class="advanced-stream">
-              <summary data-i18n="camera.framing">Framing &amp; orientation</summary>
+              <summary data-i18n="camera.framing"></summary>
 
               <div style="margin-bottom: 12px">
-                <label for="rotate"><span data-i18n="camera.rotation">Rotation</span> <span class='val-badge' id='rotateVal'>0°</span></label>
+                <label for="rotate"><span data-i18n="camera.rotation"></span> <span class='val-badge' id='rotateVal'>0°</span></label>
                 <input id="rotate" type='range' min="0" max="359" step="1" value="0" data-control="rotate"
                   data-badge="rotateVal" data-fmt="suffix" data-suffix="°" style="margin-bottom: 8px;">
                 <div style="display:flex;gap:8px;margin-bottom:8px;width:100%;">
@@ -945,139 +919,131 @@
 
               <label style="margin-bottom:14px;">
                 <input type="checkbox" id="mirrorCheckbox" onchange="sendControl('mirror', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;" data-i18n="camera.mirror">Mirror</span>
+                <span style="vertical-align:middle;" data-i18n="camera.mirror"></span>
               </label>
 
-              <label for="scale"><span data-i18n="camera.outputScale">Output scale</span> <span class='val-badge' id='scaleVal'>1.0x</span></label>
+              <label for="scale"><span data-i18n="camera.outputScale"></span> <span class='val-badge' id='scaleVal'></span></label>
               <input id="scale" type='range' min='0.5' max='2.0' step='0.1' value='1.0' data-control='scale'
                 data-badge='scaleVal' data-fmt='suffix' data-suffix='x' data-setview='original'>
 
               <div style="display:flex; gap:8px;">
-                <button id="cropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.crop">✂️ Crop Image</button>
-                <button id="resetCropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.resetCrop">Reset Crop</button>
+                <button id="cropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.crop"></button>
+                <button id="resetCropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.resetCrop"></button>
               </div>
             </details>
 
             <details id="snapshotSettings" class="advanced-stream">
-              <summary data-i18n="camera.snapshotSettings">Snapshot settings</summary>
+              <summary data-i18n="camera.snapshotSettings"></summary>
 
-              <label for="snapshotRes" data-i18n="camera.snapshotResolution">Snapshot Resolution</label>
+              <label for="snapshotRes" data-i18n="camera.snapshotResolution"></label>
               <select id="snapshotRes" style="margin-bottom: 12px" data-control="snapshot_res">
-                <option value="stream" data-i18n="camera.snapshotStream">Match stream (fast)</option>
-                <option value="max" data-i18n="camera.snapshotMax">Max (full sensor)</option>
+                <option value="stream" data-i18n="camera.snapshotStream"></option>
+                <option value="max" data-i18n="camera.snapshotMax"></option>
               </select>
 
-              <label for="timerInput" data-i18n="camera.snapshotDelay">Snapshot Delay (seconds)</label>
+              <label for="timerInput" data-i18n="camera.snapshotDelay"></label>
               <input type="number" id="timerInput" min="0" max="300" step="1" value="0">
-              <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.snapshotInstant">
-                0 = instant.
-              </div>
+              <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.snapshotInstant"></div>
             </details>
 
             <div style="margin-top:12px;">
-              <button id="resetDefaultsBtn" class="btn" style="width:100%;" data-i18n="camera.resetDefaults">Reset this camera’s settings</button>
+              <button id="resetDefaultsBtn" class="btn" style="width:100%;" data-i18n="camera.resetDefaults"></button>
             </div>
           </div>
         </div>
 
         <div id='tabStream' class='tab-pane' role='tabpanel' aria-labelledby='tabStreamBtn'>
           <div class='setting-group'>
-            <p class="group-title" style="margin-top:0;" data-i18n="stream.browserPlayback">Browser Playback</p>
-            <div class="hint" style="margin:0 0 12px; font-size:12px; color:#ccc" data-i18n="stream.browserOnly">
-              Applies only to this browser.
-            </div>
+            <p class="group-title" style="margin-top:0;" data-i18n="stream.browserPlayback"></p>
+            <div class="hint" style="margin:0 0 12px; font-size:12px; color:#ccc" data-i18n="stream.browserOnly"></div>
 
             <div>
-              <button id="modeH264Btn" class="btn btn-action" style="width: 49%;">H.264</button>
-              <button id="modeMjpegBtn" class="btn btn-action" style="width: 49%;">MJPEG</button>
+              <button id="modeH264Btn" class="btn btn-action" style="width: 49%;" data-i18n="stream.h264"></button>
+              <button id="modeMjpegBtn" class="btn btn-action" style="width: 49%;" data-i18n="stream.mjpeg"></button>
             </div>
 
             <div id="audioControls">
-              <label for="avDelay" style="margin-top:14px;"><span data-i18n="stream.avSyncDelay">AV Sync Delay</span> <span class='val-badge' id='avDelayVal'>2.5s</span></label>
+              <label for="avDelay" style="margin-top:14px;"><span data-i18n="stream.avSyncDelay"></span> <span class='val-badge' id='avDelayVal'></span></label>
               <input type='range' id='avDelay' min='0' max='5' step='0.1' value='2.5'>
             </div>
 
-            <p class="group-title" data-i18n="stream.mainStream">Main Stream</p>
+            <p class="group-title" data-i18n="stream.mainStream"></p>
 
-            <label for="resolutionSelect" data-i18n="stream.resolution">Resolution</label>
+            <label for="resolutionSelect" data-i18n="stream.resolution"></label>
             <select id="resolutionSelect" style="margin-bottom: 14px" onchange='setResolution(this.value)'></select>
 
-            <label for="fps" data-i18n="stream.frameRate">Frame Rate (fps)</label>
+            <label for="fps" data-i18n="stream.frameRate"></label>
             <select id="fps" data-control="fps" style="margin-bottom: 8px">
-              <option value="10">10 fps</option>
-              <option value="15">15 fps</option>
-              <option value="20">20 fps</option>
-              <option value="24">24 fps</option>
-              <option value="25">25 fps</option>
-              <option value="30">30 fps</option>
+              <option value="10" data-i18n="stream.fps10"></option>
+              <option value="15" data-i18n="stream.fps15"></option>
+              <option value="20" data-i18n="stream.fps20"></option>
+              <option value="24" data-i18n="stream.fps24"></option>
+              <option value="25" data-i18n="stream.fps25"></option>
+              <option value="30" data-i18n="stream.fps30"></option>
             </select>
             <div class="hint" id="streamSummary" style="margin: 0 0 16px; font-size: 12px; color: #ccc"></div>
 
             <details id="advancedStreamSection" class="advanced-stream">
-              <summary data-i18n="stream.advanced">Advanced stream settings</summary>
+              <summary data-i18n="stream.advanced"></summary>
 
-              <label for="streamBitrate" data-i18n="stream.targetBitrate">Target Bitrate</label>
+              <label for="streamBitrate" data-i18n="stream.targetBitrate"></label>
               <select id="streamBitrate" data-control="stream_bitrate" style="margin-bottom: 6px">
-                <option value="auto" data-i18n="stream.bitrateAuto">Auto (match resolution &amp; frame rate)</option>
-                <option value="500">500 kbps</option>
-                <option value="1000">1000 kbps (1 Mbps)</option>
-                <option value="1500">1500 kbps (1.5 Mbps)</option>
-                <option value="2000">2000 kbps (2 Mbps)</option>
-                <option value="3000">3000 kbps (3 Mbps)</option>
-                <option value="4000">4000 kbps (4 Mbps)</option>
-                <option value="6000">6000 kbps (6 Mbps)</option>
-                <option value="8000">8000 kbps (8 Mbps)</option>
+                <option value="auto" data-i18n="stream.bitrateAuto"></option>
+                <option value="500" data-i18n="stream.bitrate500"></option>
+                <option value="1000" data-i18n="stream.bitrate1000"></option>
+                <option value="1500" data-i18n="stream.bitrate1500"></option>
+                <option value="2000" data-i18n="stream.bitrate2000"></option>
+                <option value="3000" data-i18n="stream.bitrate3000"></option>
+                <option value="4000" data-i18n="stream.bitrate4000"></option>
+                <option value="6000" data-i18n="stream.bitrate6000"></option>
+                <option value="8000" data-i18n="stream.bitrate8000"></option>
               </select>
-              <label for="streamBitrateMode" data-i18n="stream.bitrateMode">Bitrate Mode</label>
+              <label for="streamBitrateMode" data-i18n="stream.bitrateMode"></label>
               <select id="streamBitrateMode" data-control="stream_bitrate_mode" style="margin-bottom: 6px">
-                <option value="vbr" data-i18n="stream.bitrateVbr">VBR (better quality)</option>
-                <option value="cbr" data-i18n="stream.bitrateCbr">CBR (steadier bandwidth)</option>
+                <option value="vbr" data-i18n="stream.bitrateVbr"></option>
+                <option value="cbr" data-i18n="stream.bitrateCbr"></option>
               </select>
 
-              <label for="streamKeyframeInterval" data-i18n="stream.keyframeInterval">Keyframe Interval</label>
+              <label for="streamKeyframeInterval" data-i18n="stream.keyframeInterval"></label>
               <select id="streamKeyframeInterval" data-control="stream_keyframe_interval">
-                <option value="1" data-i18n="stream.keyframe1">1 second</option>
-                <option value="2" data-i18n="stream.keyframe2">2 seconds</option>
-                <option value="3" data-i18n="stream.keyframe3">3 seconds</option>
-                <option value="5" data-i18n="stream.keyframe5">5 seconds</option>
-                <option value="10" data-i18n="stream.keyframe10">10 seconds</option>
-                <option value="15" data-i18n="stream.keyframe15">15 seconds</option>
-                <option value="30" data-i18n="stream.keyframe30">30 seconds</option>
-                <option value="60" data-i18n="stream.keyframe60">60 seconds (1 minute)</option>
-                <option value="120" data-i18n="stream.keyframe120">120 seconds (2 minutes)</option>
+                <option value="1" data-i18n="stream.keyframe1"></option>
+                <option value="2" data-i18n="stream.keyframe2"></option>
+                <option value="3" data-i18n="stream.keyframe3"></option>
+                <option value="5" data-i18n="stream.keyframe5"></option>
+                <option value="10" data-i18n="stream.keyframe10"></option>
+                <option value="15" data-i18n="stream.keyframe15"></option>
+                <option value="30" data-i18n="stream.keyframe30"></option>
+                <option value="60" data-i18n="stream.keyframe60"></option>
+                <option value="120" data-i18n="stream.keyframe120"></option>
               </select>
             </details>
 
-            <p class="group-title" data-i18n="stream.imageProcessing">Image Processing</p>
+            <p class="group-title" data-i18n="stream.imageProcessing"></p>
 
-            <label for="contrast"><span data-i18n="stream.contrast">Contrast</span> <span class='val-badge' id='contVal'>0</span></label>
+            <label for="contrast"><span data-i18n="stream.contrast"></span> <span class='val-badge' id='contVal'>0</span></label>
             <input id="contrast" type='range' min='-50' max='50' step='10' value='0' data-control='contrast'
               data-badge='contVal'>
 
-            <label for="streamDenoise"><span data-i18n="stream.noiseReduction">Noise Reduction</span>
-              <span class='val-badge' id='denoiseVal' data-i18n="stream.noiseOff">Off</span></label>
+            <label for="streamDenoise"><span data-i18n="stream.noiseReduction"></span>
+              <span class='val-badge' id='denoiseVal' data-i18n="stream.noiseOff"></span></label>
             <input id="streamDenoise" type='range' min='0' max='100' step='1' value='0'
               data-control='stream_denoise' data-badge='denoiseVal' data-fmt='denoise'>
-            <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.noiseHint">
-              Rear camera &amp; H.264 only
-            </div>
+            <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.noiseHint"></div>
 
-            <p class="group-title" data-i18n="stream.audio">Audio</p>
+            <p class="group-title" data-i18n="stream.audio"></p>
 
-            <label for="audioGain"><span data-i18n="stream.audioGain">Audio Gain</span> <span class='val-badge' id='audioGainVal'>1.0</span></label>
+            <label for="audioGain"><span data-i18n="stream.audioGain"></span> <span class='val-badge' id='audioGainVal'>1.0</span></label>
             <input id="audioGain" type='range' min='0.5' max='3.0' step='0.1' value='1.0' data-control='audio_gain'
               data-badge='audioGainVal'>
-            <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.audioGainHint">
-              Also applies to RTSP audio.
-            </div>
+            <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.audioGainHint"></div>
 
             <div id="osdSection">
-              <p class="group-title" data-i18n="stream.osd">Text Overlay (OSD)</p>
+              <p class="group-title" data-i18n="stream.osd"></p>
 
               <label style="margin:0 0 15px;">
                 <input type="checkbox" id="osdEnabledCheckbox" onchange="setOsdEnabled(this.checked)"
                   style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;" data-i18n="stream.osdBurn">📝 Burn status text into the video</span>
+                <span style="vertical-align:middle;" data-i18n="stream.osdBurn"></span>
               </label>
 
               <div id="osdOptions" style="display:none;">
@@ -1085,101 +1051,93 @@
                   <label style="margin:0;">
                     <input type="checkbox" id="osdTimeCheckbox" onchange="setOsdField('time', this.checked)"
                       style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="stream.osdTime">🕒 Time</span>
+                    <span style="vertical-align:middle;" data-i18n="stream.osdTime"></span>
                   </label>
                   <label style="margin:0;">
                     <input type="checkbox" id="osdDateCheckbox" onchange="setOsdField('date', this.checked)"
                       style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="stream.osdDate">📅 Date</span>
+                    <span style="vertical-align:middle;" data-i18n="stream.osdDate"></span>
                   </label>
                   <label style="margin:0;">
                     <input type="checkbox" id="osdBatteryCheckbox" onchange="setOsdField('battery', this.checked)"
                       style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="stream.osdBattery">🔋 Battery</span>
+                    <span style="vertical-align:middle;" data-i18n="stream.osdBattery"></span>
                   </label>
                   <label style="margin:0;">
                     <input type="checkbox" id="osdWifiCheckbox" onchange="setOsdField('wifi', this.checked)"
                       style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="stream.osdWifi">📶 Wi-Fi</span>
+                    <span style="vertical-align:middle;" data-i18n="stream.osdWifi"></span>
                   </label>
                   <label style="margin:0;">
                     <input type="checkbox" id="osdTemperatureCheckbox"
                       onchange="setOsdField('temperature', this.checked)" style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="stream.osdTemperature">🌡️ Temperature</span>
+                    <span style="vertical-align:middle;" data-i18n="stream.osdTemperature"></span>
                   </label>
                   <label style="margin:0;">
                     <input type="checkbox" id="osdCameraNameCheckbox"
                       onchange="setOsdField('camera_name_enabled', this.checked)"
                       style="margin:0;vertical-align:middle;">
-                    <span style="vertical-align:middle;" data-i18n="stream.osdCameraName">📷 Camera name</span>
+                    <span style="vertical-align:middle;" data-i18n="stream.osdCameraName"></span>
                   </label>
                 </div>
 
-                <label for="osdCameraNameInput" style="margin-top:12px;" data-i18n="stream.cameraName">Camera name</label>
-                <input type="text" id="osdCameraNameInput" maxlength="40" placeholder="Back 0"
+                <label for="osdCameraNameInput" style="margin-top:12px;" data-i18n="stream.cameraName"></label>
+                <input type="text" id="osdCameraNameInput" maxlength="40"
                   data-i18n-placeholder="stream.cameraNamePlaceholder"
                   onchange="sendControl('osd_camera_name', this.value)"
                   onblur="sendControl('osd_camera_name', this.value)">
-                <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="stream.cameraNameHint">
-                  Blank = selected lens.
-                </div>
+                <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="stream.cameraNameHint"></div>
               </div>
             </div>
 
             <details id="substreamSection" class="advanced-stream" style="display:none">
-              <summary data-i18n="stream.rtspSubstream">RTSP substream</summary>
+              <summary data-i18n="stream.rtspSubstream"></summary>
 
               <label style="margin:14px 0 6px;">
                 <input type="checkbox" id="rtspAudioCheckbox"
                   onchange="sendControl('rtsp_audio', this.checked ? 'true' : 'false')"
                   style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;" data-i18n="stream.includeAudio">Include Audio</span>
+                <span style="vertical-align:middle;" data-i18n="stream.includeAudio"></span>
               </label>
-              <div class="hint" style="margin:0 0 14px; font-size:12px; color:#ccc" data-i18n="stream.includeAudioHint">
-                Adds AAC audio to RTSP.
-              </div>
+              <div class="hint" style="margin:0 0 14px; font-size:12px; color:#ccc" data-i18n="stream.includeAudioHint"></div>
 
-              <label for="rtspSubSize" data-i18n="stream.substreamResolution">Substream Resolution</label>
+              <label for="rtspSubSize" data-i18n="stream.substreamResolution"></label>
               <select id="rtspSubSize" data-control="rtsp_sub_size" style="margin-bottom:14px">
-                <option value="240">240p</option>
-                <option value="360">360p</option>
-                <option value="480">480p</option>
-                <option value="720">720p</option>
+                <option value="240" data-i18n="stream.substream240"></option>
+                <option value="360" data-i18n="stream.substream360"></option>
+                <option value="480" data-i18n="stream.substream480"></option>
+                <option value="720" data-i18n="stream.substream720"></option>
               </select>
 
-              <label for="rtspSubFps" data-i18n="stream.substreamFrameRate">Substream Frame Rate</label>
+              <label for="rtspSubFps" data-i18n="stream.substreamFrameRate"></label>
               <select id="rtspSubFps" data-control="rtsp_sub_fps" style="margin-bottom:14px">
-                <option value="10">10 fps</option>
-                <option value="15">15 fps</option>
-                <option value="20">20 fps</option>
-                <option value="30">30 fps</option>
+                <option value="10" data-i18n="stream.substreamFps10"></option>
+                <option value="15" data-i18n="stream.substreamFps15"></option>
+                <option value="20" data-i18n="stream.substreamFps20"></option>
+                <option value="30" data-i18n="stream.substreamFps30"></option>
               </select>
 
-              <label for="rtspSubBitrate" data-i18n="stream.substreamBitrate">Substream Bitrate</label>
+              <label for="rtspSubBitrate" data-i18n="stream.substreamBitrate"></label>
               <select id="rtspSubBitrate" data-control="rtsp_sub_bitrate">
-                <option value="300">300 kbps</option>
-                <option value="500">500 kbps</option>
-                <option value="800">800 kbps</option>
-                <option value="1200">1200 kbps</option>
-                <option value="2000">2000 kbps</option>
+                <option value="300" data-i18n="stream.substreamBitrate300"></option>
+                <option value="500" data-i18n="stream.substreamBitrate500"></option>
+                <option value="800" data-i18n="stream.substreamBitrate800"></option>
+                <option value="1200" data-i18n="stream.substreamBitrate1200"></option>
+                <option value="2000" data-i18n="stream.substreamBitrate2000"></option>
               </select>
-              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.substreamHint">
-                For slow links. Changes apply on the next connection.
-              </div>
+              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.substreamHint"></div>
             </details>
 
-            <p class="group-title" data-i18n="stream.deviceSafety">Device Safety</p>
+            <p class="group-title" data-i18n="stream.deviceSafety"></p>
 
-            <label for="overheatPauseC" data-i18n="stream.overheatPause">Pause streaming at battery temperature (°C)</label>
+            <label for="overheatPauseC" data-i18n="stream.overheatPause"></label>
             <!-- Keep the initial value in sync with OverheatProtection.DEFAULT_C. -->
             <input id="overheatPauseC" type="number" min="0" max="100" step="1" inputmode="numeric"
               value="45" onchange="sendControl('overheat_pause_c', this.value)">
-            <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="stream.overheatHint">
-              Defaults to 45. 0 disables. Resumes after cooling by 3°C.
-            </div>
+            <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="stream.overheatHint"></div>
             <div id="overheatModeWarning" class="heat-warning" role="status">
-              <strong data-i18n="stream.overheatWarningTitle">⚠️ Continuous streaming can overheat the device</strong>
-              <span data-i18n="stream.overheatWarningBody">Set a pause temperature above to protect it.</span>
+              <strong data-i18n="stream.overheatWarningTitle"></strong>
+              <span data-i18n="stream.overheatWarningBody"></span>
             </div>
           </div>
         </div>
@@ -1187,67 +1145,66 @@
         <div id='tabRecordings' class='tab-pane' role='tabpanel' aria-labelledby='tabRecordingsBtn'>
           <div id="recordingsSection">
             <div class="recordings-toolbar">
-              <span id="recordingsStatusSummary" class="recordings-status" data-i18n="recordings.statusInitial">On demand · Idle</span>
+              <span id="recordingsStatusSummary" class="recordings-status" data-i18n="recordings.statusInitial"></span>
               <button id="recordSettingsBtn" class="btn recordings-toolbar-btn" type="button"
                 aria-expanded="false" aria-controls="recordSettingsPanel" onclick="toggleRecordSettings()"
-                data-i18n="recordings.settings">⚙ Settings</button>
+                data-i18n="recordings.settings"></button>
               <button class="btn recordings-toolbar-btn" type="button" onclick="refreshRecordings()"
-                title="Refresh recordings" aria-label="Refresh recordings"
                 data-i18n-title="recordings.refresh" data-i18n-aria-label="recordings.refresh">↻</button>
             </div>
 
             <div id="recordSettingsPanel" class="setting-group" style="display:none;">
-              <p class="group-title" style="margin-top:0;" data-i18n="recordings.cameraMode">Camera/Recording Mode</p>
+              <p class="group-title" style="margin-top:0;" data-i18n="recordings.cameraMode"></p>
 
-              <div class="mode-list" role="radiogroup" aria-label="Camera mode" data-i18n-aria-label="recordings.cameraModeLabel">
+              <div class="mode-list" role="radiogroup" data-i18n-aria-label="recordings.cameraModeLabel">
                 <label class="mode-option">
                   <input type="radio" name="cameraMode" value="off" onchange="selectCameraMode(this.value)">
                   <span class="mode-copy">
-                    <span class="mode-name" data-i18n="recordings.onDemand">On demand</span>
-                    <span class="mode-desc" data-i18n="recordings.onDemandDesc">Camera off until a viewer connects</span>
+                    <span class="mode-name" data-i18n="recordings.onDemand"></span>
+                    <span class="mode-desc" data-i18n="recordings.onDemandDesc"></span>
                   </span>
                 </label>
                 <fieldset class="mode-group">
-                  <legend data-i18n="recordings.alwaysOnGroup">Camera is always on / running</legend>
+                  <legend data-i18n="recordings.alwaysOnGroup"></legend>
                   <div id="recordingModeHeatWarning" class="heat-warning" role="status" style="display:none;">
-                    <strong data-i18n="recordings.alwaysOnHeatTitle">⚠️ Leaving the camera running can overheat the device</strong>
-                    <span data-i18n="recordings.alwaysOnHeatBody">Set a pause temperature under Stream → Device Safety.</span>
+                    <strong data-i18n="recordings.alwaysOnHeatTitle"></strong>
+                    <span data-i18n="recordings.alwaysOnHeatBody"></span>
                   </div>
                   <label class="mode-option">
                     <input type="radio" name="cameraMode" value="always_on" onchange="selectCameraMode(this.value)">
                     <span class="mode-copy">
-                      <span class="mode-name" data-i18n="recordings.cameraAlwaysOn">Camera always on</span>
-                      <span class="mode-desc" data-i18n="recordings.cameraAlwaysOnDesc">Fast connections and continuous Camera AE</span>
+                      <span class="mode-name" data-i18n="recordings.cameraAlwaysOn"></span>
+                      <span class="mode-desc" data-i18n="recordings.cameraAlwaysOnDesc"></span>
                     </span>
                   </label>
                   <label class="mode-option">
                     <input type="checkbox" id="notifyOnMotionCheckbox" onchange="setNotifyOnMotion(this.checked)">
                     <span class="mode-copy">
-                      <span class="mode-name" data-i18n="recordings.notifyOnMotion">Notify on motion</span>
-                      <span class="mode-desc"><span data-i18n="recordings.notifyOnMotionDescPrefix">Sends</span> <a href="https://ip-cam.app/docs/onvif-camera" target="_blank">ONVIF</a>
-                      <span data-i18n="recordings.notifyOnMotionDescSuffix">motion events (e.g. to an NVR or Home Assistant).</span></span>
+                      <span class="mode-name" data-i18n="recordings.notifyOnMotion"></span>
+                      <span class="mode-desc"><span data-i18n="recordings.notifyOnMotionDescPrefix"></span> <a href="https://ip-cam.app/docs/onvif-camera" target="_blank" data-i18n="recordings.onvif"></a>
+                      <span data-i18n="recordings.notifyOnMotionDescSuffix"></span></span>
                     </span>
                   </label>
-                  <div id="autoRecordModes" class="mode-list" role="radiogroup" aria-label="Automatic recording" data-i18n-aria-label="recordings.autoRecordingLabel" style="margin-bottom:0;">
+                  <div id="autoRecordModes" class="mode-list" role="radiogroup" data-i18n-aria-label="recordings.autoRecordingLabel" style="margin-bottom:0;">
                     <label class="mode-option">
                       <input type="radio" name="autoRecordMode" value="none" onchange="selectAutoRecordMode(this.value)">
                       <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.noAutoRecord">No automatic recording</span>
-                        <span class="mode-desc" data-i18n="recordings.noAutoRecordDesc">Camera stays on; no clips written</span>
+                        <span class="mode-name" data-i18n="recordings.noAutoRecord"></span>
+                        <span class="mode-desc" data-i18n="recordings.noAutoRecordDesc"></span>
                       </span>
                     </label>
                     <label class="mode-option">
                       <input type="radio" name="autoRecordMode" value="motion" onchange="selectAutoRecordMode(this.value)">
                       <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.recordOnMotion">Record on motion</span>
-                        <span class="mode-desc" data-i18n="recordings.recordOnMotionDesc">Clips while motion is present</span>
+                        <span class="mode-name" data-i18n="recordings.recordOnMotion"></span>
+                        <span class="mode-desc" data-i18n="recordings.recordOnMotionDesc"></span>
                       </span>
                     </label>
                     <label class="mode-option">
                       <input type="radio" name="autoRecordMode" value="continuous" onchange="selectAutoRecordMode(this.value)">
                       <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.continuous">Continuous recording</span>
-                        <span class="mode-desc" data-i18n="recordings.continuousDesc">Segmented 24/7 recording</span>
+                        <span class="mode-name" data-i18n="recordings.continuous"></span>
+                        <span class="mode-desc" data-i18n="recordings.continuousDesc"></span>
                       </span>
                     </label>
                   </div>
@@ -1255,43 +1212,43 @@
               </div>
 
               <div id="motionSettings" style="display:none;">
-                <p class="group-title" data-i18n="recordings.motionDetection">Motion Detection</p>
+                <p class="group-title" data-i18n="recordings.motionDetection"></p>
 
-                <label for="motionSensitivity"><span data-i18n="recordings.sensitivity">Sensitivity</span> <span class='val-badge' id='motionSensitivityVal'>5</span></label>
+                <label for="motionSensitivity"><span data-i18n="recordings.sensitivity"></span> <span class='val-badge' id='motionSensitivityVal'>5</span></label>
                 <input id="motionSensitivity" type='range' min='1' max='10' step='1' value='5' data-control='motion_sensitivity' data-badge='motionSensitivityVal' style='margin-bottom: 20px'>
 
                 <div id="motionStopDelayRow" style="display:none;">
-                  <label for="motionStopDelay" data-i18n="recordings.stopAfterMotion">Stop Recording After Motion (seconds)</label>
+                  <label for="motionStopDelay" data-i18n="recordings.stopAfterMotion"></label>
                   <input id="motionStopDelay" type="number" min="0" max="300" step="1" value="10" data-control="motion_record_stop_delay">
                 </div>
               </div>
 
               <div id="continuousRecordingSection" style="display:none;">
-                <p class="group-title" data-i18n="recordings.continuousRecording">Continuous Recording</p>
+                <p class="group-title" data-i18n="recordings.continuousRecording"></p>
 
-                <label for="segmentMinutes" data-i18n="recordings.clipLength">Continuous Clip Length (minutes)</label>
+                <label for="segmentMinutes" data-i18n="recordings.clipLength"></label>
                 <input id="segmentMinutes" type="number" min="1" max="120" step="1" value="5" data-control="recording_segment_minutes">
               </div>
 
               <div id="storageSection">
-                <p class="group-title" data-i18n="recordings.storage">Storage</p>
+                <p class="group-title" data-i18n="recordings.storage"></p>
 
-                <label for="storageLimit" data-i18n="recordings.storageLimit">Delete Oldest Clips at (% storage used)</label>
+                <label for="storageLimit" data-i18n="recordings.storageLimit"></label>
                 <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent">
               </div>
             </div>
 
-            <iframe id="recordingsFrame" class="recordings-frame" title="Recordings" data-i18n-title="recordings.title" src="/files"></iframe>
+            <iframe id="recordingsFrame" class="recordings-frame" data-i18n-title="recordings.title" src="/files"></iframe>
           </div>
         </div>
 
-        <p class="notice" data-i18n="notice.restart">Some changes will momentarily restart the camera.</p>
-        <p class="version"><a href="https://github.com/DigitallyRefined/android-ip-camera" target="_blank"><span data-i18n="app.title">Android IP Camera</span> <span id="appVersion"></span></a></p>
+        <p class="notice" data-i18n="notice.restart"></p>
+        <p class="version"><a href="https://github.com/DigitallyRefined/android-ip-camera" target="_blank"><span data-i18n="app.title"></span> <span id="appVersion"></span></a></p>
       </div>
     </div>
   </div>
 
-  <a class="docs-link" href="https://ip-cam.app" target="_blank" rel="noopener" data-i18n="footer.docs">Docs</a>
+  <a class="docs-link" href="https://ip-cam.app" target="_blank" rel="noopener" data-i18n="footer.docs"></a>
 
   <script>
     const getElById = (id) => document.getElementById(id);
@@ -1333,10 +1290,14 @@
       try { updatePttUi(pttActive); } catch (_) { }
       try { updateCameraAeAvailability(); } catch (_) { }
       try { updateTorchHint(); } catch (_) { }
+      try {
+        if (avDelay && avDelayVal) {
+          avDelayVal.textContent = t('unit.secondsShort', { value: avDelay.value });
+        }
+      } catch (_) { }
     }
 
     const stringsReady = (async () => {
-      let loaded = false;
       try {
         const response = await fetch('ui/strings.json', {
           cache: 'no-store',
@@ -1344,19 +1305,16 @@
         });
         if (response.ok) {
           translations = await response.json();
-          loaded = true;
           if (typeof translations.language === 'string' && translations.language) {
             uiLanguage = translations.language;
             document.documentElement.lang = uiLanguage;
           }
         }
       } catch (_) {
-        // Keep the English text already in the page when the endpoint is unavailable.
+        // The page has no built-in copy; missing strings fall back to their key names.
       }
-      if (loaded) {
-        applyTranslations();
-        refreshDynamicTranslations();
-      }
+      applyTranslations();
+      refreshDynamicTranslations();
     })();
 
     function showTab(name) {
@@ -1945,10 +1903,10 @@
 
     if (avDelay && avDelayVal) {
       avDelay.addEventListener('input', () => {
-        avDelayVal.textContent = `${avDelay.value}s`;
+        avDelayVal.textContent = t('unit.secondsShort', { value: avDelay.value });
         videoDelayMs = Math.max(0, (parseFloat(avDelay.value) || 0) * 1000);
       });
-      avDelayVal.textContent = `${avDelay.value}s`;
+      avDelayVal.textContent = t('unit.secondsShort', { value: avDelay.value });
       videoDelayMs = Math.max(0, (parseFloat(avDelay.value) || 0) * 1000);
     }
 
@@ -2202,7 +2160,7 @@
     function formatNightExposure(value) {
       const n = parseFloat(value);
       if (!isFinite(n)) return '--';
-      return (n >= 10 ? Math.round(n) : n.toFixed(1)) + ' ms';
+      return t('unit.ms', { value: n >= 10 ? Math.round(n) : n.toFixed(1) });
     }
 
     function formatNightIso(value) {
@@ -3601,7 +3559,7 @@
         if (currentVal === prevDefault) {
           const defaultVal = mode === 'h264' ? '2.3' : '2.5';
           avDelay.value = defaultVal;
-          avDelayVal.textContent = `${defaultVal}s`;
+          avDelayVal.textContent = t('unit.secondsShort', { value: defaultVal });
           videoDelayMs = parseFloat(defaultVal) * 1000;
         }
       }
@@ -3925,14 +3883,14 @@
       const kbps = streamMode === 'h264'
         ? (bitrates.h264 || 0)
         : mjpegKbpsEstimate(bitrates.mjpeg || 0);
-      if (kbps > 0) return base + ' · ≈' + (kbps / 1000).toFixed(1) + ' Mbps';
+      if (kbps > 0) return base + ' · ' + t('unit.estimatedMbps', { value: (kbps / 1000).toFixed(1) });
       return base;
     }
 
     // A select cannot show a stored value it does not offer; append it instead of dropping the
     // user's existing frame rate (the server accepts 1..60).
     function ensureFpsOption(value) {
-      ensureSelectOption(getElById('fps'), value, v => v + ' fps');
+      ensureSelectOption(getElById('fps'), value, v => t('unit.fps', { value: v }));
     }
 
     function ensureSelectOption(sel, value, labelFor) {
@@ -3967,14 +3925,17 @@
       const m = /^(\d+)x(\d+)$/.exec(serverStreamInfo.effectiveResolution || '');
       const parts = [];
       if (m) parts.push(m[1] + '×' + m[2]);
-      if (fps) parts.push(fps + ' fps');
+      if (fps) parts.push(t('unit.fps', { value: fps }));
       const bitrates = serverStreamInfo.bitrateKbps || {};
       if (streamMode === 'h264') {
         const kbps = manualH264 ? manual : (bitrates.h264 || 0);
-        if (kbps > 0) parts.push((manualH264 ? '' : '≈') + (kbps / 1000).toFixed(1) + ' Mbps');
+        if (kbps > 0) {
+          const value = (kbps / 1000).toFixed(1);
+          parts.push(manualH264 ? t('unit.mbps', { value }) : t('unit.estimatedMbps', { value }));
+        }
       } else {
         const mjpeg = mjpegKbpsEstimate(bitrates.mjpeg || 0);
-        if (mjpeg > 0) parts.push('≈' + (mjpeg / 1000).toFixed(1) + ' Mbps');
+        if (mjpeg > 0) parts.push(t('unit.estimatedMbps', { value: (mjpeg / 1000).toFixed(1) }));
       }
       el.textContent = parts.length
         ? t(manualH264 ? 'stream.summaryManual' : 'stream.summaryAuto', { parts: parts.join(' · ') })
@@ -4229,9 +4190,9 @@
       }
       // Advanced main-stream controls: add a stored custom value as an option before the generic
       // data-control pass tries to select it, and before the resolution labels check manual mode.
-      ensureSelectOption(getElById('streamBitrate'), settings.streamBitrate, v => v + ' kbps');
+      ensureSelectOption(getElById('streamBitrate'), settings.streamBitrate, v => t('unit.kbps', { value: v }));
       ensureSelectOption(getElById('streamBitrateMode'), settings.streamBitrateMode, v => v.toUpperCase());
-      ensureSelectOption(getElById('streamKeyframeInterval'), settings.streamKeyframeInterval, v => v + ' seconds');
+      ensureSelectOption(getElById('streamKeyframeInterval'), settings.streamKeyframeInterval, v => t('unit.seconds', { value: v }));
       populateResolutions();
       const zoom = getElById('zoom');
       const zoomVal = getElById('zoomVal');
