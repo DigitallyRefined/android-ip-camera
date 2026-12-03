@@ -618,7 +618,7 @@ Outputs are written to `fastlane/metadata/android/en-US/images/phoneScreenshots/
 <details>
 <summary>Translations</summary>
 
-Both the Android UI and the web control panel can be translated. A new language needs the matching Android string resources and, optionally, a web strings file.
+The Android UI, web control panel and documentation website can be translated. A new language needs the matching Android string resources, an optional web strings file and a localized README.
 
 ### Android app
 
@@ -638,10 +638,28 @@ The English web strings live in `app/src/main/assets/ui/strings.en.json`. The `/
 
 The page uses `data-i18n`, `data-i18n-title`, `data-i18n-aria-label` and `data-i18n-placeholder` attributes in `index.html`. When adding a new web string, add its key to both `strings.en.json` and `index.html`; JavaScript renders runtime text with the `t(key, params)` helper.
 
+### Documentation website
+
+The website uses Docusaurus i18n. The docs pages are generated from the root `README.md` by `website/plugins/readme-docs`, so translate the README rather than editing the generated files in `website/docs`.
+
+1. Add the locale to `i18nLocales` in `website/docusaurus.config.ts`, for example `['en', 'fr']`, and optionally set its display name in `i18n.localeConfigs`. The navbar language dropdown appears automatically when more than one locale is configured.
+2. Create `README.<locale>.md` next to the root `README.md`, for example `README.fr.md`. Keep the same order of top-level `##` sections and `<details>` blocks as `README.md`; the plugin matches them by position to keep page slugs and the sidebar structure. Sections missing from the localized README fall back to English.
+3. Generate the website translation files:
+
+   ```bash
+   cd website
+   npm run write-translations -- --locale <locale>
+   ```
+
+4. Translate the messages in `website/i18n/<locale>/code.json`, keeping the translation IDs unchanged. Also translate the generated navbar and footer strings in `website/i18n/<locale>/docusaurus-theme-classic/` and the docs sidebar categories in `website/i18n/<locale>/docusaurus-plugin-content-docs/current.json`. Any key left untranslated falls back to English.
+
+To update an existing translation, edit `README.<locale>.md` and the matching files under `website/i18n/<locale>/`. If the English README adds, removes or reorders sections or `<details>` blocks, update the localized README to match its order so the generated pages stay aligned. Rebuild the site (or restart the development server) after changing the README.
+
 ### Checking a translation
 
 * Build with the Docker builder (`... debug`) and switch the Android system language, or the per-app language when the device offers it.
 * Open the web control panel and confirm the text changes. `GET /ui/strings.json` should return the translated object with its `"language"` field set.
+* For the website, run `cd website && npm start -- --locale <locale>` and check the home page and docs, or run `npm run build` to build every configured locale.
 * Compare the translated files against `strings.xml` and `strings.en.json` so no keys or placeholders are missed.
 
 Translation keys are kept in alphabetical order in both files. Run `python3 .github/scripts/check-lint.py --translations-only` after editing; CI also enforces the same check.
