@@ -27,12 +27,14 @@ class MotionDetectorCore(
         /** Relative jump in mean brightness treated as a lighting change (tuned on TV-lit footage). */
         private const val LIGHTING_JUMP = 0.35
         private const val LIGHTING_HOLD_FRAMES = 5
+        private const val MAX_RESEED_FRAMES = 10
         private const val BG_ALPHA = 0.05
     }
 
     private val bg = DoubleArray(CELLS)
     private val cur = DoubleArray(CELLS)
     private var seeded = false
+    private var reseedFrames = 0
     private var positives = 0
     private var lastPositiveMs = 0L
     private var cooldown = 0
@@ -44,8 +46,19 @@ class MotionDetectorCore(
         private set
 
     fun reset() {
-        seeded = false; positives = 0
+        seeded = false; reseedFrames = 0; positives = 0
         if (active) { active = false; onMotion(false) }
+    }
+
+    /**
+     * Re-seed the background over a few frames without ending an active event. Used after a torch
+     * switch so the brightness step is absorbed as the new baseline instead of being reported as
+     * motion, even when the switch lands a frame or two after this call.
+     */
+    fun reseed(frames: Int = 3) {
+        seeded = false
+        positives = 0
+        reseedFrames = frames.coerceIn(1, MAX_RESEED_FRAMES)
     }
 
     /**
@@ -78,7 +91,15 @@ class MotionDetectorCore(
     }
 
     private fun evaluate(nowMs: Long) {
-        if (!seeded) { cur.copyInto(bg); seeded = true; return }
+        // Seed on the first frame, and keep re-seeding for a few frames after a torch switch so
+        // the new brightness (which may arrive asynchronously) becomes the baseline.
+        if (!seeded || reseedFrames > 0) {
+            cur.copyInto(bg)
+            seeded = true
+            reseedFrames = (reseedFrames - 1).coerceAtLeast(0)
+            positives = 0
+            return
+        }
         var shift = 0.0
         var bgMean = 0.0
         for (i in 0 until CELLS) { shift += cur[i] - bg[i]; bgMean += bg[i] }

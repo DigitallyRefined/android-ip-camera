@@ -21,6 +21,8 @@
   "camera.camera": "Camera",
   "camera.cameraAeHint": "Lower = switch earlier. Samples only while the camera runs.",
   "camera.cameraAeThreshold": "Camera AE night threshold (%)",
+  "camera.cameraAeExitLuma": "Camera AE day exit luma",
+  "camera.cameraAeExitLumaHint": "Higher = leave night mode sooner. Lower it for dim rooms whose lit frames stay below 60.",
   "camera.cancelCrop": "✖ Cancel Crop",
   "camera.crop": "✂️ Crop Image",
   "camera.cropOverlay": "Crop selection overlay",

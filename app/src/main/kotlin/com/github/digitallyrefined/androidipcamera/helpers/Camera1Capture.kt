@@ -38,6 +38,8 @@ class Camera1Capture private constructor(
     /** User/day FPS range selected during preview start, restored when the night profile ends. */
     @Volatile private var dayFpsRange: IntArray? = null
     @Volatile private var nightProfileActive = false
+    @Volatile override var nightProfileMinFps: Int? = null
+        private set
 
     private var previewBuffers: Array<ByteArray>? = null
     private var onPreviewFrame: ((ByteArray) -> Unit)? = null
@@ -255,6 +257,17 @@ class Camera1Capture private constructor(
         if (!applied) applied = applyNightParameters(enabled, includeScene = false)
         if (applied) {
             nightProfileActive = enabled
+            nightProfileMinFps = if (enabled) {
+                try {
+                    lowestMinFpsRange(camera.parameters)?.let { range ->
+                        Math.round(range[0] / 1000.0).toInt().coerceAtLeast(1)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
             val appliedRange = try {
                 if (enabled) {
                     lowestMinFpsRange(camera.parameters)?.contentToString()

@@ -213,4 +213,38 @@ class CameraLightMeterTest {
         dark(start)
         assertNull(CameraLightMeter.decide(95, start + 16_000))
     }
+
+    @Test
+    fun `lowering the day exit luma lets a dim indoor scene leave night mode`() {
+        val start = 12_000_000L
+        dark(start)
+        assertFalse(CameraLightMeter.decide(90, start) == true)
+        dark(start + 15_000)
+        assertTrue(CameraLightMeter.decide(90, start + 15_000) == true)
+
+        // Indoor lighting: AE looks bright but the frame luma only reaches ~51.5.
+        fun dim(at: Long) {
+            CameraLightMeter.reportAe(1_000, 6_400, 10_000_000, 33_333_333, at)
+            CameraLightMeter.reportLuma(51.5f, at)
+        }
+
+        var at = start + 20_000
+        while (at <= start + 200_000) {
+            dim(at)
+            assertTrue(
+                "default exit should hold night at ${at - start}ms",
+                CameraLightMeter.decide(90, at) == true,
+            )
+            at += 20_000
+        }
+
+        // Lowering the exit luma to 50 starts the normal 60 s day-exit dwell.
+        val lowered = start + 200_000
+        dim(lowered)
+        assertTrue(CameraLightMeter.decide(90, lowered, exitLuma = 50) == true)
+        dim(lowered + 59_999)
+        assertTrue(CameraLightMeter.decide(90, lowered + 59_999, exitLuma = 50) == true)
+        dim(lowered + 60_000)
+        assertFalse(CameraLightMeter.decide(90, lowered + 60_000, exitLuma = 50) == true)
+    }
 }

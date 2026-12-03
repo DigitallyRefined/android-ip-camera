@@ -83,4 +83,29 @@ class MotionDetectorCoreTest {
         d.processGrid(flat(100.0), 400)
         assertTrue(events.isEmpty())
     }
+
+    @Test fun reseedKeepsActiveEventAndAbsorbsTheTorchStep() {
+        val events = mutableListOf<Boolean>()
+        val d = MotionDetectorCore(holdMs = 60_000, onMotion = { events += it })
+        d.processGrid(flat(40.0), 0)
+        for (i in 1..5) d.processGrid(withBlob(40.0, i * 4, 8, 6, 200.0), i * 200L)
+        assertEquals(listOf(true), events)
+
+        // Torch on: re-seeding must not end the motion event, and the bright frame becomes the
+        // new baseline instead of being reported as more motion, even if the LED lands a frame later.
+        d.reseed()
+        d.processGrid(withBlob(40.0, 20, 8, 6, 200.0), 1_100)
+        d.processGrid(flat(180.0), 1_300)
+        for (i in 7..10) d.processGrid(flat(180.0), 1_100 + i * 200L)
+        assertTrue(d.active)
+
+        // Torch off again: the darkening is absorbed the same way rather than re-triggering motion.
+        d.reseed()
+        d.processGrid(flat(180.0), 3_000)
+        d.processGrid(flat(40.0), 3_200)
+        for (i in 17..20) d.processGrid(flat(40.0), 3_200 + (i - 16) * 200L)
+
+        assertTrue(d.active)
+        assertEquals(listOf(true), events)
+    }
 }

@@ -56,6 +56,7 @@ object AutoNightMode {
     const val PREF_SCHEDULE_START_MINUTES = "auto_night_schedule_start"
     const val PREF_SCHEDULE_END_MINUTES = "auto_night_schedule_end"
     const val PREF_CAMERA_AE_THRESHOLD = "auto_night_camera_ae_threshold"
+    const val PREF_CAMERA_AE_EXIT_LUMA = "auto_night_camera_ae_exit_luma"
 
     const val MODE_OFF = "off"
     const val MODE_GPS = "gps"
@@ -261,6 +262,16 @@ object AutoNightMode {
             CameraLightMeter.MAX_THRESHOLD_PERCENT,
         )
         prefs(context).edit { putInt(PREF_CAMERA_AE_THRESHOLD, clamped) }
+        return clamped
+    }
+
+    fun cameraAeExitLuma(context: Context): Int =
+        prefs(context).getInt(PREF_CAMERA_AE_EXIT_LUMA, CameraLightMeter.DEFAULT_EXIT_LUMA)
+            .coerceIn(CameraLightMeter.MIN_EXIT_LUMA, CameraLightMeter.MAX_EXIT_LUMA)
+
+    fun setCameraAeExitLuma(context: Context, luma: Int): Int {
+        val clamped = luma.coerceIn(CameraLightMeter.MIN_EXIT_LUMA, CameraLightMeter.MAX_EXIT_LUMA)
+        prefs(context).edit { putInt(PREF_CAMERA_AE_EXIT_LUMA, clamped) }
         return clamped
     }
 

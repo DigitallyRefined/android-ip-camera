@@ -2214,6 +2214,7 @@ class StreamingService : LifecycleService() {
             AutoNightMode.MODE_CAMERA_AE -> CameraLightMeter.decide(
                 AutoNightMode.cameraAeThreshold(this),
                 now,
+                AutoNightMode.cameraAeExitLuma(this),
             )
             else -> AutoNightMode.shouldBeNight(mode, gpsNight, luxNight)
         } ?: run {
@@ -2775,7 +2776,14 @@ class StreamingService : LifecycleService() {
 
     /** Apply/restore the live Camera1 night parameters without restarting the session. */
     private fun applyLiveNightProfile() {
-        backend?.setNightProfile(liveNightProfileActive())
+        val active = liveNightProfileActive()
+        backend?.setNightProfile(active)
+        // The encoder target follows the night profile's slowest advertised rate. This removes
+        // unnecessary frame drops/encoding when the driver stretches exposure; day mode restores
+        // the user's configured stream rate.
+        val targetFps = if (active) backend?.nightProfileMinFps ?: streamFps() else streamFps()
+        glPipe?.setTargetFps(targetFps)
+        cameraXGlPipe?.setTargetFps(targetFps)
     }
 
     /** Per-camera rotate= knob (token then physical id fallback). Consumers apply their own
@@ -3475,6 +3483,13 @@ class StreamingService : LifecycleService() {
             "auto_night_camera_ae_threshold" -> {
                 val percent = value.trim().toIntOrNull() ?: return
                 AutoNightMode.setCameraAeThreshold(this, percent)
+                if (AutoNightMode.modeIncludesCameraAe(AutoNightMode.mode(this))) {
+                    lifecycleScope.launch(Dispatchers.IO) { evaluateAutoNightMode() }
+                }
+            }
+            "auto_night_camera_ae_exit_luma" -> {
+                val luma = value.trim().toIntOrNull() ?: return
+                AutoNightMode.setCameraAeExitLuma(this, luma)
                 if (AutoNightMode.modeIncludesCameraAe(AutoNightMode.mode(this))) {
                     lifecycleScope.launch(Dispatchers.IO) { evaluateAutoNightMode() }
                 }
@@ -4404,7 +4419,15 @@ class StreamingService : LifecycleService() {
 
     /** Turn the torch on or off for the auto-flash cycle, routing through the device when needed. */
     private fun applyAutoFlashTorch(on: Boolean) {
-        launchMain { applyTorch(on) }
+        launchMain {
+            applyTorch(on)
+            // The LED changes a large part of the scene. Re-seed the motion background after the
+            // new torch state is applied so the brightness step is not reported as motion, even
+            // when the beam covers less than the lighting-change guard's 50% of the frame. Keep
+            // any active event alive: lighting the torch at the start of a flash must not look
+            // like the motion just stopped.
+            motionMonitor?.detector?.reseed()
+        }
     }
 
     /**

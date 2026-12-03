@@ -857,6 +857,13 @@
                       data-i18n="camera.lumaInitial"></span>
                   </div>
                   <div id="autoNightCameraAeHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.cameraAeHint"></div>
+                  <label for="autoNightCameraAeExitLuma" style="margin-top:12px;" data-i18n="camera.cameraAeExitLuma"></label>
+                  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <input id="autoNightCameraAeExitLuma" type="number" min="45" max="200" step="1"
+                      inputmode="numeric" value="60" onchange="sendAutoNightCameraAeExitLuma(this.value)"
+                      style="width:110px; margin-top:0;">
+                  </div>
+                  <div id="autoNightCameraAeExitHint" class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.cameraAeExitLumaHint"></div>
                 </div>
 
                 <div id="autoNightSwitchingRow"
@@ -2394,6 +2401,11 @@
         const n = parseInt(night.autoCameraAeThreshold, 10);
         aeThreshold.value = String(Number.isFinite(n) ? Math.max(50, Math.min(100, n)) : 90);
       }
+      const aeExitLuma = getElById('autoNightCameraAeExitLuma');
+      if (aeExitLuma && night.autoCameraAeExitLuma != null && document.activeElement !== aeExitLuma) {
+        const n = parseInt(night.autoCameraAeExitLuma, 10);
+        aeExitLuma.value = String(Number.isFinite(n) ? Math.max(45, Math.min(200, n)) : 60);
+      }
       updateCameraAeHint(night);
       const seconds = getElById('autoFlashSeconds');
       if (seconds && night.autoFlashSeconds != null && document.activeElement !== seconds) {
@@ -2586,6 +2598,15 @@
       percent = Math.max(50, Math.min(100, percent));
       if (input) input.value = String(percent);
       sendControl('auto_night_camera_ae_threshold', String(percent));
+    }
+
+    function sendAutoNightCameraAeExitLuma(value) {
+      const input = getElById('autoNightCameraAeExitLuma');
+      let luma = parseInt(value, 10);
+      if (!Number.isFinite(luma)) luma = 60;
+      luma = Math.max(45, Math.min(200, luma));
+      if (input) input.value = String(luma);
+      sendControl('auto_night_camera_ae_exit_luma', String(luma));
     }
 
     // ---- Torch profile ----
@@ -2934,6 +2955,7 @@
         param === 'auto_night_mode' || param === 'auto_night_offset' ||
         param === 'auto_night_lux' || param === 'auto_night_schedule_start' ||
         param === 'auto_night_schedule_end' || param === 'auto_night_camera_ae_threshold' ||
+        param === 'auto_night_camera_ae_exit_luma' ||
         param === 'night_torch_mode' || param === 'night_grayscale_follow' ||
         param === 'night_grayscale_override' || param === 'night_auto_flash' ||
         param === 'night_auto_flash_seconds' || param.startsWith('osd_') ||
