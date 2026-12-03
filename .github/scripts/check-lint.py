@@ -14,6 +14,10 @@ ignored, because Dependabot is intentionally not proposing it yet.
 The same window covers every package, including the Gradle wrapper. It is set
 to 12 days to allow for Dependabot's five-day cooldown plus up to seven days
 before its next weekly run.
+
+The script also enforces alphabetical key order in the Android string
+resources and the web control panel JSON strings, so translation files stay
+easy to diff and merge. Pass ``--translations-only`` to run only that check.
 """
 
 import datetime
@@ -45,6 +49,66 @@ VERSION_MESSAGE = re.compile(
     r"^A newer version of (?P<name>\S+) than (?P<current>\S+) "
     r"is available: (?P<new>\S+)$"
 )
+TRANSLATION_JSON_GLOB = "app/src/main/assets/ui/strings*.json"
+TRANSLATION_XML_GLOBS = (
+    "app/src/main/res/values/strings.xml",
+    "app/src/main/res/values-*/strings.xml",
+)
+# Metadata keys are kept first, outside the alphabetical translation entries.
+TRANSLATION_METADATA_KEYS = frozenset(("language",))
+
+
+def _first_sort_problem(keys: list[str]) -> str | None:
+    expected = sorted(keys)
+    if keys == expected:
+        return None
+    for actual, wanted in zip(keys, expected):
+        if actual != wanted:
+            return f"found {actual!r}, expected {wanted!r}"
+    return "keys are not sorted"
+
+
+def _json_translation_issues(path: str) -> list[str]:
+    try:
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+    except (OSError, ValueError) as error:
+        return [f"{path}: could not read JSON: {error}"]
+
+    if not isinstance(data, dict):
+        return [f"{path}: expected a JSON object"]
+
+    keys = list(data)
+    if "language" in keys and keys[0] != "language":
+        return [f'{path}: "language" must be the first key']
+    entries = [key for key in keys if key not in TRANSLATION_METADATA_KEYS]
+    problem = _first_sort_problem(entries)
+    if problem:
+        return [f"{path}: translation keys are not sorted ({problem})"]
+    return []
+
+
+def _xml_translation_issues(path: str) -> list[str]:
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as error:
+        return [f"{path}: could not read XML: {error}"]
+
+    names = [element.get("name") for element in root if element.get("name")]
+    problem = _first_sort_problem([name for name in names if name])
+    if problem:
+        return [f"{path}: translation keys are not sorted ({problem})"]
+    return []
+
+
+def _translation_sort_issues() -> list[str]:
+    issues = []
+    for path in sorted(glob.glob(TRANSLATION_JSON_GLOB)):
+        issues.extend(_json_translation_issues(path))
+    for pattern in TRANSLATION_XML_GLOBS:
+        for path in sorted(glob.glob(pattern)):
+            issues.extend(_xml_translation_issues(path))
+    return issues
 
 
 def _cooldown_days(variable: str, default: int) -> float:
@@ -180,6 +244,16 @@ def _is_within_cooldown(issue, cooldown_days: float, now) -> bool:
 
 
 def main() -> int:
+    if "--translations-only" in sys.argv[1:]:
+        issues = _translation_sort_issues()
+        if issues:
+            print(f"{len(issues)} translation key order issue(s) found:", file=sys.stderr)
+            for issue in issues:
+                print(f"  {issue}", file=sys.stderr)
+            return 1
+        print("Translation keys are sorted.")
+        return 0
+
     cooldown_days = _cooldown_days(
         "VERSION_COOLDOWN_DAYS", DEFAULT_VERSION_COOLDOWN_DAYS
     )
@@ -211,6 +285,8 @@ def main() -> int:
                 f"{issue.get('severity')}: {issue.get('id')}: "
                 f"{issue.get('message')}{where}"
             )
+
+    issues.extend(_translation_sort_issues())
 
     if issues:
         print(f"{len(issues)} lint issue(s) found:", file=sys.stderr)

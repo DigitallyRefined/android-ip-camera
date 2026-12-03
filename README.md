@@ -617,7 +617,7 @@ Outputs are written to `fastlane/metadata/android/en-US/images/phoneScreenshots/
 <details>
 <summary>Translations</summary>
 
-The app currently ships with English (`en`) only, but both the Android UI and the web control panel are ready for translation. A new language needs the matching Android string resources and, optionally, a web strings file.
+Both the Android UI and the web control panel can be translated. A new language needs the matching Android string resources and, optionally, a web strings file.
 
 ### Android app
 
@@ -642,5 +642,7 @@ The page uses `data-i18n`, `data-i18n-title`, `data-i18n-aria-label` and `data-i
 * Build with the Docker builder (`... debug`) and switch the Android system language, or the per-app language when the device offers it.
 * Open the web control panel and confirm the text changes. `GET /ui/strings.json` should return the translated object with its `"language"` field set.
 * Compare the translated files against `strings.xml` and `strings.en.json` so no keys or placeholders are missed.
+
+Translation keys are kept in alphabetical order in both files. Run `python3 .github/scripts/check-lint.py --translations-only` after editing; CI also enforces the same check.
 
 </details>
