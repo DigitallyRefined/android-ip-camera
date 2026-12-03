@@ -13,6 +13,10 @@ import android.content.pm.ServiceInfo
  */
 object ForegroundServiceTypes {
 
+    // The type constants are inlined compile-time bit masks, so reading them is safe below their
+    // API level; callers only use the result on API 30+. Suppress the InlinedApi warning like the
+    // other inlined Camera2 constants in this project.
+    @Suppress("InlinedApi")
     fun forPermissions(camera: Boolean, microphone: Boolean, location: Boolean): Int {
         // 0 is FOREGROUND_SERVICE_TYPE_NONE; the constant itself is deprecated on newer SDKs.
         var types = 0
