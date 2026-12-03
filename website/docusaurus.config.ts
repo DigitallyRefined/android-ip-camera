@@ -6,6 +6,7 @@ import readmeDocsPlugin from './plugins/readme-docs';
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
 const repoUrl = 'https://github.com/DigitallyRefined/android-ip-camera';
+const readmeEditUrl = `${repoUrl}/edit/main/README.md`;
 
 const obtainiumUrl =
   'https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.github.digitallyrefined.androidipcamera%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FDigitallyRefined%2Fandroid-ip-camera%22%2C%22author%22%3A%22DigitallyRefined%22%2C%22name%22%3A%22Android%20IP%20Camera%22%7D';
@@ -60,6 +61,8 @@ const config: Config = {
           sidebarPath: './docs/sidebars.js',
           routeBasePath: 'docs',
           breadcrumbs: true,
+          // Every generated page comes from the same README.
+          editUrl: () => readmeEditUrl,
         },
         blog: false,
         theme: {
