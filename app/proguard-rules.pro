@@ -1,35 +1,35 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# Project-specific R8 rules.
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# AndroidX, CameraX, Lifecycle, Kotlin and kotlinx-coroutines all ship consumer
+# ProGuard/R8 rules. Keeping their whole packages here (as the previous
+# `-keep class androidx.** { *; }` rules did) disables shrinking, obfuscation
+# and optimisation for the majority of the app's DEX code, which is exactly what
+# Google Play reports as low DEX code optimisation. Trust the consumer rules and
+# only keep the project-specific reflective entry points below.
 
-# Keep rules for AndroidX and other libraries
--keep class androidx.** { *; }
--keep interface androidx.** { *; }
-
-# Keep Kotlin metadata
--keep class kotlin.** { *; }
+# Kotlin metadata is read reflectively by libraries that inspect Kotlin classes
+# (for example kotlinx.serialization and coroutine debugging tools).
 -keep class kotlin.Metadata { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations, AnnotationDefault
 -dontwarn kotlin.**
 
-# Suppress warnings for missing classes
+# Suppress warnings for optional annotations that are not bundled on Android.
 -dontwarn javax.annotation.Nullable
 -dontwarn javax.annotation.concurrent.GuardedBy
 
-# Keep ViewBinding classes
+# ViewBinding: keep the generated binding entry points used by app code.
 -keep class * implements androidx.viewbinding.ViewBinding {
     public static *** bind(android.view.View);
     public static *** inflate(android.view.LayoutInflater);
 }
 
-# Keep Parcelable implementations
+# Parcelable CREATOR fields are looked up reflectively by Parcel.
 -keepclassmembers class * implements android.os.Parcelable {
     public static final ** CREATOR;
 }
 
-# Keep Serializable classes
+# Keep Serializable compatibility members.
 -keepclassmembers class * implements java.io.Serializable {
     static final long serialVersionUID;
     private static final java.io.ObjectStreamField[] serialPersistentFields;
@@ -39,7 +39,7 @@
     java.lang.Object readResolve();
 }
 
-# Keep native methods
+# Native methods are resolved by their exact names from JNI.
 -keepclasseswithmembernames class * {
     native <methods>;
 }
@@ -47,7 +47,7 @@
 # JNI resolves this class and its methods by their exact names.
 -keep class com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelNative { *; }
 
-# Keep custom view constructors
+# Views and preferences inflated from XML are constructed by name.
 -keepclasseswithmembers class * {
     public <init>(android.content.Context, android.util.AttributeSet);
 }
@@ -56,23 +56,12 @@
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
 
-# Keep CameraX classes
--keep class androidx.camera.** { *; }
--dontwarn androidx.camera.**
-
-# Keep Coroutines
--keepclassmembernames class kotlinx.** {
-    volatile <fields>;
-}
-
--keep class kotlinx.coroutines.** { *; }
--dontwarn kotlinx.coroutines.**
+# Custom preference widgets referenced by name in res/xml/preferences.xml.
+-keep class com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference { *; }
+-keep class com.github.digitallyrefined.androidipcamera.activities.PasswordEditTextPreference { *; }
+-keep class com.github.digitallyrefined.androidipcamera.activities.ReadOnlyEditTextPreference { *; }
 
 # R8: avoid non-deterministic ServiceLoader optimizations
 # https://f-droid.org/docs/Reproducible_Builds/#r8-optimizer
 -keep class kotlinx.coroutines.CoroutineExceptionHandler
 -keep class kotlinx.coroutines.internal.MainDispatcherFactory
-
-# Keep Lifecycle classes
--keep class androidx.lifecycle.** { *; }
--dontwarn androidx.lifecycle.**

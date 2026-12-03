@@ -94,6 +94,8 @@ class CameraOverlayRenderer(
     private data class CacheKey(val width: Int, val height: Int)
 
     private val lock = Any()
+    /** At most a main and a sub stream size are in normal use; keep a little headroom. */
+    private val maxCachedSizes = 4
     private val frames = HashMap<CacheKey, Frame>()
     private var lines: List<String> = emptyList()
     private var lastSettings: CameraOsd.Settings? = null
@@ -129,8 +131,23 @@ class CameraOverlayRenderer(
             val cached = frames[key]
             if (cached != null && cached.generation == generation) return cached
             val frame = render(key)
+            // Resolution changes used to leave every previous size cached forever. Drop the old
+            // entries when a new one is added (their bitmaps become collectable; they are not
+            // recycled because another thread may still be drawing one).
+            if (frames.size >= maxCachedSizes && !frames.containsKey(key)) frames.clear()
             frames[key] = frame
             return frame
+        }
+    }
+
+    /** Releases cached overlay bitmaps when Android reports memory pressure. */
+    fun trim() {
+        synchronized(lock) {
+            frames.clear()
+            lines = emptyList()
+            lastSettings = null
+            lastSecond = Long.MIN_VALUE
+            generation++
         }
     }
 

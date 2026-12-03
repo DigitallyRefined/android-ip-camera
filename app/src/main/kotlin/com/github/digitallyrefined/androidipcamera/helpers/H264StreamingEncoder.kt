@@ -445,6 +445,11 @@ class H264StreamingEncoder(
         toRemove.forEach { helper.removeH264Client(it) }
     }
 
+    /** Called by [StreamingService] when Android reports low memory: drop queued frames. */
+    fun onMemoryPressure() {
+        invalidatePendingWrites()
+    }
+
     /**
      * Reset H.264 wait state for all clients (called when encoder restarts).
      */

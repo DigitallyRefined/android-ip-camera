@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -479,6 +480,23 @@ class StreamingService : LifecycleService() {
                 kotlinx.coroutines.delay(5000)
             }
         }
+    }
+
+    /**
+     * Release caches before Android kills the process. The service can run for days, so the
+     * snapshot cache and the overlay/H.264 frame queues should not survive a memory warning.
+     */
+    @Suppress("DEPRECATION") // The RUNNING_* trim levels still arrive on older devices (< API 34).
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        DeviceMemoryHelper.updateMemoryPressure(level)
+        if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        snapCache.clear()
+        osdRenderer.trim()
+        mjpegStreamingEncoder?.onMemoryPressure(
+            severe = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+        )
+        h264StreamingEncoder?.onMemoryPressure()
     }
 
     override fun onDestroy() {
