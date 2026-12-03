@@ -506,19 +506,34 @@ function resolveLocalizedReadmePath(
 }
 
 /**
- * The README's screenshot lives at the repository root, but Docusaurus only
- * serves files from its static directories. Mirror it into website/static
- * before the dev server or build reads those directories.
+ * The README's screenshot lives next to the README, but Docusaurus only serves
+ * files from its static directories. Mirror it into website/static before the
+ * dev server or build reads those directories.
  */
-function mirrorRootScreenshot(siteDir: string): void {
-  const source = path.resolve(siteDir, '..', ROOT_SCREENSHOT);
-  const destination = path.resolve(siteDir, 'static', ROOT_SCREENSHOT);
+function mirrorRootScreenshot(siteDir: string, readmePath: string): void {
+  const candidates = [
+    process.env.SCREENSHOT_PATH,
+    path.resolve(path.dirname(readmePath), ROOT_SCREENSHOT),
+    path.resolve(siteDir, '..', ROOT_SCREENSHOT),
+    path.resolve(siteDir, ROOT_SCREENSHOT),
+  ].filter((candidate): candidate is string => Boolean(candidate));
 
-  if (!fs.existsSync(source)) {
+  const source = candidates
+    .map((candidate) => path.resolve(candidate))
+    .find(
+      (candidate) =>
+        fs.existsSync(candidate) && fs.statSync(candidate).isFile(),
+    );
+
+  if (!source) {
     throw new Error(
-      `[readme-docs] Could not find ${ROOT_SCREENSHOT} at ${source}`,
+      `[readme-docs] Could not find ${ROOT_SCREENSHOT}. Tried:\n${candidates
+        .map((candidate) => `  - ${path.resolve(candidate)}`)
+        .join('\n')}`,
     );
   }
+
+  const destination = path.resolve(siteDir, 'static', ROOT_SCREENSHOT);
 
   fs.mkdirSync(path.dirname(destination), {recursive: true});
   fs.copyFileSync(source, destination);
@@ -750,7 +765,7 @@ export default function readmeDocsPlugin(
       ? undefined
       : resolveLocalizedReadmePath(readmePath, context.i18n.currentLocale);
 
-  mirrorRootScreenshot(context.siteDir);
+  mirrorRootScreenshot(context.siteDir, readmePath);
 
   const {docs} = localizedReadmePath
     ? generateLocalizedReadmeDocs({

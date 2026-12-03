@@ -17,10 +17,10 @@ matches sections by position, so translated headings keep the same page slugs
 and sidebar structure.
 
 The site does **not** keep copies of the app artwork. The logo, favicon and
-store screenshots live in the Fastlane image directory, mounted at
-`/workspace/assets` in the container and exposed through Docusaurus's
-`staticDirectories` setting. The README screenshot, `screenshot.webp`, lives at
-the repository root and is copied to `website/static/` by the
+store screenshots live in the Fastlane image directory and are exposed through
+Docusaurus's `staticDirectories` setting (`DOCUSAURUS_ASSETS_DIR`). The README
+screenshot, `screenshot.webp`, lives next to `README.md` and is copied to
+`website/static/` by the
 [`readme-docs` plugin](plugins/readme-docs/index.ts) before the dev server starts
 or the site builds. All of these are copied into `build/` at build time.
 
@@ -35,10 +35,8 @@ docker run -d --name nodejs \
   -w /workspace/website \
   -v "$PWD/website:/workspace/website" \
   -v "$PWD:/workspace/repo:ro" \
-  -v "$PWD/screenshot.webp:/workspace/screenshot.webp:ro" \
-  -v "$PWD/fastlane/metadata/android/en-US/images:/workspace/assets:ro" \
   -e README_PATH=/workspace/repo/README.md \
-  -e DOCUSAURUS_ASSETS_DIR=/workspace/assets \
+  -e DOCUSAURUS_ASSETS_DIR=/workspace/repo/fastlane/metadata/android/en-US/images \
   -p 3000:3000 \
   node:lts \
   npx docusaurus start --host 0.0.0.0 --poll 1000
@@ -54,12 +52,13 @@ npm start
 ```
 
 Without `DOCUSAURUS_ASSETS_DIR`, the images default to
-`../fastlane/metadata/android/en-US/images`. The plugin copies the root
-`screenshot.webp` into `website/static/` when the dev server starts or the site
-builds. Set `README_PATH` if the README is not found at `../README.md`,
-`/README.md` or `website/README.md`. In Docker the repository is mounted at
-`/workspace/repo`, so localized files such as `README.fr.md` are available next
-to the English README.
+`../fastlane/metadata/android/en-US/images`. The plugin copies `screenshot.webp`
+from next to the README into `website/static/` when the dev server starts or the
+site builds. Set `README_PATH` if the README is not found at `../README.md`,
+`/README.md` or `website/README.md`. Set `SCREENSHOT_PATH` if `screenshot.webp`
+is not next to the README or in the website's parent directory. In Docker the
+repository is mounted at `/workspace/repo`, so localized files such as
+`README.fr.md` are available next to the English README.
 
 ## Build
 
@@ -70,10 +69,8 @@ docker run --rm \
   -w /workspace/website \
   -v "$PWD/website:/workspace/website" \
   -v "$PWD:/workspace/repo:ro" \
-  -v "$PWD/screenshot.webp:/workspace/screenshot.webp:ro" \
-  -v "$PWD/fastlane/metadata/android/en-US/images:/workspace/assets:ro" \
   -e README_PATH=/workspace/repo/README.md \
-  -e DOCUSAURUS_ASSETS_DIR=/workspace/assets \
+  -e DOCUSAURUS_ASSETS_DIR=/workspace/repo/fastlane/metadata/android/en-US/images \
   node:lts \
   sh -c 'npm install && npm run build'
 ```
