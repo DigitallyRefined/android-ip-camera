@@ -28,6 +28,10 @@ interface CaptureBackend {
      * uses the night profile only on the Camera1 live-video path.
      */
     fun setNightProfile(enabled: Boolean) {}
+
+    /** Minimum FPS of the active live night profile, or null when it is not active. */
+    val nightProfileMinFps: Int? get() = null
+
     fun triggerAutoFocus()
     /**
      * Manual focus. [distance] in 0f..1f is a normalized fixed focus distance

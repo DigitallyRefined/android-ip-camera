@@ -2,9 +2,19 @@ package com.github.digitallyrefined.androidipcamera.helpers
 
 /** Timestamp-based frame pacing for camera surfaces that produce faster than the encoder target. */
 internal class FrameRateLimiter(targetFps: Int) {
-    private val intervalNs = 1_000_000_000L / targetFps.coerceIn(1, 60)
-    private var nextFrameNs = Long.MIN_VALUE
-    private var lastTimestampNs = Long.MIN_VALUE
+    @Volatile private var intervalNs = intervalFor(targetFps)
+    @Volatile private var nextFrameNs = Long.MIN_VALUE
+    @Volatile private var lastTimestampNs = Long.MIN_VALUE
+
+    /** Change the pacing target without replacing the limiter (e.g. the live night profile). */
+    fun setTargetFps(targetFps: Int) {
+        val next = intervalFor(targetFps)
+        if (next == intervalNs) return
+        intervalNs = next
+        reset()
+    }
+
+    private fun intervalFor(fps: Int): Long = 1_000_000_000L / fps.coerceIn(1, 60)
 
     fun shouldEmit(timestampNs: Long): Boolean {
         if (lastTimestampNs != Long.MIN_VALUE && timestampNs < lastTimestampNs) reset()

@@ -41,4 +41,20 @@ class FrameRateLimiterTest {
 
         assertEquals(3, emitted)
     }
+
+    @Test
+    fun `changing the target rate re-paces the existing limiter`() {
+        val limiter = FrameRateLimiter(10)
+        val daytime = (0 until 30).count { frame ->
+            limiter.shouldEmit(frame * 1_000_000_000L / 30)
+        }
+        assertTrue(daytime in 10..11)
+
+        // The live night profile can allow the night FPS range without rebuilding the pipe.
+        limiter.setTargetFps(30)
+        val night = (0 until 30).count { frame ->
+            limiter.shouldEmit(1_000_000_000L + frame * 1_000_000_000L / 30)
+        }
+        assertEquals(30, night)
+    }
 }

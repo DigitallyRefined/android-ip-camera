@@ -19,11 +19,11 @@ import kotlin.math.max
  * flap night mode:
  *  - Enter night: ISO >= threshold% of maximum AND exposure >= 90% of the frame duration,
  *    OR a clearly dark frame luma (<= 40).
- *  - Exit day: low ISO/exposure AND a bright frame luma (>= 60). When luma is unavailable the
- *    AE decision is used alone.
- *  - Luma-only fallback: enter below 40, exit above 60 (0..255 scale). The 20-point gap is wide
- *    enough not to flap on a dim room but still exits on legacy sensors whose fully lit frames
- *    only reach the 60–70 range.
+ *  - Exit day: low ISO/exposure AND a bright frame luma (default >= 60, configurable). When luma
+ *    is unavailable the AE decision is used alone.
+ *  - Luma-only fallback: enter below 40, exit at/above the configured day-exit luma (default 60,
+ *    0..255 scale). The gap is wide enough not to flap on a dim room, and lowering the exit luma
+ *    lets dim indoor scenes leave night mode when their fully lit frames stay below 60.
  *  - A nearly pure-white day-referenced frame (luma >= 240) exits night mode even when AE
  *    telemetry still looks dark, because an overexposed scene otherwise stays on indefinitely.
  *  - 15 seconds of continuous darkness to enter, 60 seconds of continuous brightness to leave,
@@ -51,6 +51,11 @@ object CameraLightMeter {
     const val MIN_THRESHOLD_PERCENT = 50
     const val MAX_THRESHOLD_PERCENT = 100
 
+    /** Day-exit luma range. The default works for most sensors; dim indoor scenes can lower it. */
+    const val DEFAULT_EXIT_LUMA = 60
+    const val MIN_EXIT_LUMA = 45
+    const val MAX_EXIT_LUMA = 200
+
     private const val SAMPLE_STALE_MS = 15_000L
     private const val LUMA_STALE_MS = 10_000L
     private const val LUMA_SAMPLE_INTERVAL_MS = 1_000L
@@ -62,7 +67,6 @@ object CameraLightMeter {
     private const val EXIT_ISO_FRACTION = 0.35
     private const val EXIT_EXPOSURE_NS = 40_000_000L
     private const val LUMA_ENTER_MAX = 40f
-    private const val LUMA_EXIT_MIN = 60f
     private const val LUMA_WHITE_EXIT_MIN = 240f
     private const val LUMA_GRID_X = 64
     private const val LUMA_GRID_Y = 36
@@ -288,11 +292,16 @@ object CameraLightMeter {
     }
 
     /** The settled decision, or null when the latest sample is too old to trust. */
-    fun decide(thresholdPercent: Int, nowMs: Long = System.currentTimeMillis()): Boolean? = synchronized(lock) {
+    fun decide(
+        thresholdPercent: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        exitLuma: Int = DEFAULT_EXIT_LUMA,
+    ): Boolean? = synchronized(lock) {
         if (latched) return decidedNight
         if (nowMs < holdUntilMs) return decidedNight
         if (sampleAtMs == 0L || nowMs - sampleAtMs > SAMPLE_STALE_MS) return null
         val threshold = thresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100.0
+        val dayExitLuma = exitLuma.coerceIn(MIN_EXIT_LUMA, MAX_EXIT_LUMA).toFloat()
         val isoValue = iso
         val isoMaxValue = isoMax
         val exposureValue = exposureNs
@@ -304,7 +313,7 @@ object CameraLightMeter {
         // nothing about the scene. Only the day-referenced video/preview luma is used here.
         val lumaValue = if (lumaAtMs > 0L && nowMs - lumaAtMs <= LUMA_STALE_MS) luma else null
         val lumaEnter = lumaValue != null && lumaValue <= LUMA_ENTER_MAX
-        val lumaExit = lumaValue != null && lumaValue >= LUMA_EXIT_MIN
+        val lumaExit = lumaValue != null && lumaValue >= dayExitLuma
         val whiteFrame = lumaValue != null && lumaValue >= LUMA_WHITE_EXIT_MIN
 
         // A visibly dark frame must be able to override AE telemetry. Some HALs stay well below
@@ -322,7 +331,7 @@ object CameraLightMeter {
         } else {
             val value = lumaValue ?: return null
             enterDark = value <= LUMA_ENTER_MAX
-            exitDay = value >= LUMA_EXIT_MIN
+            exitDay = value >= dayExitLuma
         }
 
         val target = if (decidedNight) !(exitDay || whiteFrame) else enterDark

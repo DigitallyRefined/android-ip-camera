@@ -596,6 +596,11 @@ class CameraGlPipe(
         }
     }
 
+    /** Change the maximum output rate without stopping the GL pipe (live night profile). */
+    fun setTargetFps(fps: Int) {
+        frameRateLimiter.setTargetFps(fps)
+    }
+
     fun stop() {
         running = false
         try { thread?.join(500) } catch (_: Exception) {}
