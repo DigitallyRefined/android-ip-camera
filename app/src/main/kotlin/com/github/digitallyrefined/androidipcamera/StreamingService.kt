@@ -536,7 +536,7 @@ class StreamingService : LifecycleService() {
     private fun startForegroundService(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(NotificationChannel(CHANNEL_ID, "Streaming Service", NotificationManager.IMPORTANCE_LOW))
+                .createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.notification_channel_streaming), NotificationManager.IMPORTANCE_LOW))
         }
         // The camera/microphone type constants (and the ability to claim them) arrived in API 30;
         // API 29 only has the plain two-argument startForeground().
@@ -636,12 +636,12 @@ class StreamingService : LifecycleService() {
             Intent(this, StreamingService::class.java).setAction(ACTION_RESTART_NOTIFICATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(if (cameraActive) "Android IP Camera Streaming" else "Android IP Camera")
-            .setContentText(if (cameraActive) "Camera server is running in background" else "Tap to start streaming")
+            .setContentTitle(if (cameraActive) getString(R.string.notification_camera_streaming) else getString(R.string.notification_app_name))
+            .setContentText(if (cameraActive) getString(R.string.notification_camera_running) else getString(R.string.notification_tap_to_start))
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
             .setContentIntent(contentPI)
-            .addAction(R.drawable.ic_notification, "Exit App", stopPI)
+            .addAction(R.drawable.ic_notification, getString(R.string.exit_app), stopPI)
             .setDeleteIntent(restartPI)
             .setOngoing(true)
             .build()
@@ -662,7 +662,7 @@ class StreamingService : LifecycleService() {
                 getSystemService(NotificationManager::class.java).createNotificationChannel(
                     NotificationChannel(
                         MOTION_CHANNEL_ID,
-                        "Motion events",
+                        getString(R.string.notification_motion_channel),
                         NotificationManager.IMPORTANCE_DEFAULT
                     )
                 )
@@ -674,8 +674,8 @@ class StreamingService : LifecycleService() {
             Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(this, MOTION_CHANNEL_ID)
-            .setContentTitle("Motion detected")
-            .setContentText("Android IP Camera saw movement")
+            .setContentTitle(getString(R.string.notification_motion_title))
+            .setContentText(getString(R.string.notification_motion_text))
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
             .setContentIntent(contentPI)

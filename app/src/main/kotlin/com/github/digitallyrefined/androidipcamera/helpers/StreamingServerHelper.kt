@@ -632,6 +632,17 @@ class StreamingServerHelper(
                 return
             }
 
+            // Localized strings for the web control panel. The asset is chosen from the app's
+            // current locale, so the page follows the Android language settings.
+            if (path == "/ui/strings.json") {
+                writeFixedResponse(
+                    writer, outputStream, "200 OK", "application/json; charset=utf-8",
+                    UiStrings.json(context), "Cache-Control: no-store\r\n"
+                )
+                try { socket.close() } catch (_: Exception) {}
+                return
+            }
+
             // Streaming on/off, so a home-automation system can stop the camera serving without
             // needing access to the device. Deliberately does NOT close the listening socket:
             // shutting the port would make /control/start unreachable and turning the camera back

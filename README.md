@@ -613,3 +613,36 @@ docker run --rm -v "$(pwd):/work" -w /work python:3.12-slim bash -c \
 Outputs are written to `fastlane/metadata/android/en-US/images/phoneScreenshots/stylised/`.
 
 </details>
+
+<details>
+<summary>Translations</summary>
+
+Both the Android UI and the web control panel can be translated. A new language needs the matching Android string resources and, optionally, a web strings file.
+
+### Android app
+
+1. Copy `app/src/main/res/values/strings.xml` into a new resource folder with the Android language qualifier, for example `app/src/main/res/values-de/strings.xml` for German or `app/src/main/res/values-pt-rBR/strings.xml` for Brazilian Portuguese.
+2. Translate the text but keep every `name` attribute and formatting placeholder (`%1$s`, `%2$d`, and so on) unchanged. Strings marked `translatable="false"` do not need translating.
+3. No code change is needed: Android selects the matching `values-<qualifier>` folder from the app's current language.
+
+To update an existing translation, edit only the matching `values-<qualifier>/strings.xml` file.
+
+### Web control panel
+
+The English web strings live in `app/src/main/assets/ui/strings.en.json`. The `/ui/strings.json` endpoint selects the file that matches the app's current locale and falls back to English.
+
+1. Copy `app/src/main/assets/ui/strings.en.json` to `app/src/main/assets/ui/strings.<language-tag>.json`, for example `strings.de.json` or `strings.pt-BR.json`.
+2. Change the `"language"` value to the same BCP 47 tag and translate the values. Keep every key and every `{{placeholder}}` unchanged.
+3. No route change is needed. The server tries the full locale (`pt-BR`), then the bare language (`pt`), then `strings.en.json`.
+
+The page uses `data-i18n`, `data-i18n-title`, `data-i18n-aria-label` and `data-i18n-placeholder` attributes in `index.html`. When adding a new web string, add its key to both `strings.en.json` and `index.html`; JavaScript renders runtime text with the `t(key, params)` helper.
+
+### Checking a translation
+
+* Build with the Docker builder (`... debug`) and switch the Android system language, or the per-app language when the device offers it.
+* Open the web control panel and confirm the text changes. `GET /ui/strings.json` should return the translated object with its `"language"` field set.
+* Compare the translated files against `strings.xml` and `strings.en.json` so no keys or placeholders are missed.
+
+Translation keys are kept in alphabetical order in both files. Run `python3 .github/scripts/check-lint.py --translations-only` after editing; CI also enforces the same check.
+
+</details>

@@ -195,7 +195,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, SPONSOR_URL.toUri()))
             } catch (e: ActivityNotFoundException) {
-                Toast.makeText(this, "No web browser found", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.no_web_browser_found), Toast.LENGTH_SHORT).show()
             }
         }
         updateSponsorButtonVisibility()
@@ -369,7 +369,7 @@ class MainActivity : AppCompatActivity() {
                 setup = !status.busy
             }
             !status.registered -> {
-                text = "Tap to setup optional remote access"
+                text = getString(R.string.open_tunnel_setup_hint)
                 setup = true
             }
             else -> {
@@ -396,9 +396,9 @@ class MainActivity : AppCompatActivity() {
                         putExtra(Intent.EXTRA_TEXT, urlToOpen)
                     }
                     try {
-                        startActivity(Intent.createChooser(send, "Share tunnel URL"))
+                        startActivity(Intent.createChooser(send, getString(R.string.share_tunnel_url)))
                     } catch (e: Exception) {
-                        Toast.makeText(this, "Could not share $urlToOpen", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, getString(R.string.could_not_share_url, urlToOpen), Toast.LENGTH_SHORT).show()
                     }
                 } else View.OnClickListener { onOpenTunnelTapped() }
             )
@@ -419,7 +419,7 @@ class MainActivity : AppCompatActivity() {
         if (!OpenTunnelController.isAvailable) {
             Toast.makeText(
                 this,
-                OpenTunnelController.unavailableReason ?: "OpenTunnel is unavailable on this build",
+                OpenTunnelController.unavailableReason ?: getString(R.string.open_tunnel_unavailable),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -453,7 +453,7 @@ class MainActivity : AppCompatActivity() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             val channel = manager.getNotificationChannel("streaming_service_channel")
             if (channel != null && channel.importance == android.app.NotificationManager.IMPORTANCE_NONE) {
-                Toast.makeText(this, "Notification permissions are required for the camera server to function", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, getString(R.string.notification_permission_required), Toast.LENGTH_LONG).show()
                 exitApp()
             }
         }
@@ -520,17 +520,17 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == REQUEST_CODE_PERMISSIONS) {
             if (allPermissionsGranted()) {
                 if (!hasAudioPermission()) {
-                    Toast.makeText(this, "Microphone permission denied audio streaming disabled", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.microphone_permission_denied), Toast.LENGTH_LONG).show()
                 }
                 if (!hasLocationPermission()) {
-                    Toast.makeText(this, "Location permission denied automatic night mode disabled", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, getString(R.string.location_permission_denied), Toast.LENGTH_LONG).show()
                 }
                 startService()
             } else {
                 androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("Permissions Required")
-                    .setMessage("Camera and notification permissions are required for the camera server to function. Please enable them in App Settings.")
-                    .setPositiveButton("Settings") { _, _ ->
+                    .setTitle(R.string.permissions_required_title)
+                    .setMessage(R.string.permissions_required_message)
+                    .setPositiveButton(R.string.settings) { _, _ ->
                         val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = android.net.Uri.fromParts("package", packageName, null)
                         }
@@ -595,7 +595,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             runOnUiThread {
-                Toast.makeText(this, "Black screen, swipe back to exit", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.black_screen_hint), Toast.LENGTH_SHORT).show()
             }
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
