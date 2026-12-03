@@ -1312,6 +1312,7 @@ class StreamingServerHelper(
                 "exposure_$cameraId", "exposure_$physical",
                 "focus_$cameraId", "focus_$physical",
                 "focus_lock_$cameraId", "focus_lock_$physical",
+                "focus_lock_distance_$cameraId", "focus_lock_distance_$physical",
                 "camera_rotate_$cameraId", "camera_rotate_$physical",
                 "stream_scale_$cameraId", "stream_scale_$physical",
                 "camera_contrast_$cameraId", "camera_contrast_$physical",

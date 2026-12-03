@@ -109,6 +109,8 @@ class CameraXCapture(
     @Volatile private var manualFocus: Float? = null
     /** True while the lens is frozen at its current position by the focus-lock control. */
     @Volatile private var focusLocked = false
+    /** Dioptre position saved with the lock so it can be restored exactly after a camera restart. */
+    @Volatile private var lockedFocusDistance: Float? = null
     /** Latest reported lens focus distance in diopters; used to lock exactly where AF left the lens. */
     @Volatile private var lastFocusDistance: Float? = null
     private val main = ContextCompat.getMainExecutor(ctx)
@@ -324,7 +326,7 @@ class CameraXCapture(
         if (torchEnabled && hasFlashUnit) setTorch(true)
         zoomRatio?.let { applyZoomWithRetry(it) }
         exposureIndex?.let { try { cc?.setExposureCompensationIndex(it) } catch (_: Exception) {} }
-        if (focusLocked) setFocusLock(true)
+        if (focusLocked) applyFocusLock()
         else manualFocus?.let { setManualFocus(it) }
     }
 
@@ -466,6 +468,7 @@ class CameraXCapture(
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun triggerAutoFocus() {
         focusLocked = false
+        lockedFocusDistance = null
         try {
             val cam = camera ?: return
             // Drop any manual-focus override, else the lingering CONTROL_AF_MODE_OFF
@@ -487,6 +490,7 @@ class CameraXCapture(
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setManualFocus(distance: Float) {
         focusLocked = false
+        lockedFocusDistance = null
         val cam = camera ?: run { manualFocus = distance.takeIf { it >= 0f }; return }
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
@@ -511,27 +515,23 @@ class CameraXCapture(
         } catch (e: Exception) { Log.e(TAG, "manualFocus: ${e.message}") }
     }
 
+    override fun currentFocusDistance(): Float? = lastFocusDistance
+
     /**
-     * Freeze autofocus at the lens' current position. [CaptureRequest.LENS_FOCUS_DISTANCE] is
-     * taken from the latest capture result, so the AF algorithm stops without moving the lens and
-     * without starting a scan. Clearing the override resumes CameraX's continuous AF.
+     * Apply the cached lock position. [CaptureRequest.LENS_FOCUS_DISTANCE] comes from the saved
+     * lock (or the latest capture result), so restoring a lock after a camera restart puts the
+     * lens back where it was instead of freezing it at the reboot default.
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
-    override fun setFocusLock(locked: Boolean) {
-        focusLocked = locked
+    private fun applyFocusLock() {
         val cam = camera ?: return
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
-            if (!locked) {
-                c2.clearCaptureRequestOptions()
-                return
-            }
-            manualFocus = null
             val builder = CaptureRequestOptions.Builder()
-            val frozen = lastFocusDistance
+            val frozen = lockedFocusDistance ?: lastFocusDistance
             if (frozen != null) {
-                // AF OFF plus the last reported value is an exact freeze. Do not set a guessed
-                // distance when the result is unavailable: AUTO holds the lens until a trigger.
+                // AF OFF plus the saved value is an exact freeze. Do not set a guessed distance
+                // when unavailable: AUTO holds the lens at its current position until a trigger.
                 builder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
                 builder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, frozen)
@@ -542,6 +542,33 @@ class CameraXCapture(
             c2.captureRequestOptions = builder.build()
             Log.i(TAG, "focus locked at ${frozen ?: "current position"}")
         } catch (e: Exception) { Log.e(TAG, "focusLock: ${e.message}") }
+    }
+
+    /**
+     * Freeze autofocus at the lens' current position. The latest reported distance is cached so
+     * the same position can be restored after the camera is reinitialised (viewer connect, a
+     * resolution change, or an On-demand camera waking up).
+     */
+    @AndroidXOptIn(ExperimentalCamera2Interop::class)
+    override fun setFocusLock(locked: Boolean) {
+        focusLocked = locked
+        if (!locked) {
+            lockedFocusDistance = null
+            val cam = camera ?: return
+            try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            return
+        }
+        manualFocus = null
+        lockedFocusDistance = lastFocusDistance
+        applyFocusLock()
+    }
+
+    @AndroidXOptIn(ExperimentalCamera2Interop::class)
+    override fun restoreFocusLock(distance: Float?) {
+        focusLocked = true
+        manualFocus = null
+        lockedFocusDistance = distance ?: lastFocusDistance
+        applyFocusLock()
     }
 
     /** The advertised AE range that best matches the configured stream FPS. Preferring the tightest
