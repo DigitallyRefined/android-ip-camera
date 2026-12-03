@@ -17,4 +17,142 @@
     <string name="sponsor">Sponsor</string>
     <!-- protocol://ip:port followed by any additional RTSP/ONVIF lines -->
     <string name="stream_urls" translatable="false">%1$s://%2$s:%3$d%4$s</string>
+
+    <!-- Main screen -->
+    <string name="no_web_browser_found">No web browser found</string>
+    <string name="open_tunnel_setup_hint">Tap to setup optional remote access</string>
+    <string name="share_tunnel_url">Share tunnel URL</string>
+    <string name="could_not_share_url">Could not share %1$s</string>
+    <string name="open_tunnel_unavailable">OpenTunnel is unavailable on this build</string>
+    <string name="notification_permission_required">Notification permissions are required for the camera server to function</string>
+    <string name="microphone_permission_denied">Microphone permission denied audio streaming disabled</string>
+    <string name="location_permission_denied">Location permission denied automatic night mode disabled</string>
+    <string name="permissions_required_title">Permissions Required</string>
+    <string name="permissions_required_message">Camera and notification permissions are required for the camera server to function. Please enable them in App Settings.</string>
+    <string name="black_screen_hint">Black screen, swipe back to exit</string>
+
+    <!-- Settings screen -->
+    <string name="pref_auth_category">Authentication</string>
+    <string name="pref_enable_auth">Enable Authentication</string>
+    <string name="pref_enable_auth_summary">Require username/password to access the stream</string>
+    <string name="pref_username">Username</string>
+    <string name="pref_not_set">Not set</string>
+    <string name="pref_password">Password</string>
+
+    <string name="pref_opentunnel_category">Remote Access (OpenTunnel)</string>
+    <string name="pref_opentunnel_enable">Enable OpenTunnel</string>
+    <string name="pref_opentunnel_enable_summary">Allow remote access through an OpenTunnel server</string>
+    <string name="pref_opentunnel_server">OpenTunnel Server</string>
+    <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
+    <string name="pref_tunnel_status">Tunnel Status</string>
+    <string name="pref_tunnel_status_summary">Not registered</string>
+    <string name="pref_register">Register</string>
+    <string name="pref_register_summary">Create a public tunnel and connect</string>
+    <string name="pref_disconnect_associate">Disconnect &amp; disassociate</string>
+    <string name="pref_disconnect_associate_summary">Disconnect and delete public URL</string>
+
+    <string name="pref_rtsp_category">RTSP / ONVIF</string>
+    <string name="pref_enable_rtsp">Enable RTSP</string>
+    <string name="pref_rtsp_port">RTSP Port</string>
+    <string name="pref_rtsp_port_summary">Port for the RTSP server (default: 8554)</string>
+    <string name="pref_onvif_name">ONVIF Camera Name</string>
+    <string name="pref_onvif_name_summary">Name shown to ONVIF clients (default: device model)</string>
+    <string name="pref_onvif_port">ONVIF Port</string>
+    <string name="pref_onvif_port_summary">Port for the ONVIF service (default: 8000)</string>
+    <string name="pref_rtsp_summary">Serve the camera at %1$s://[ip_address]:[port]/live (H.264 video, AAC audio) and enable ONVIF discovery/control for VLC, Frigate, NVRs and Home Assistant, using the same username and password</string>
+
+    <string name="pref_recording_category">Recording</string>
+    <string name="pref_recording_storage">Recording Storage Location</string>
+    <string name="pref_recording_storage_summary">Recordings are saved to Movies/AndroidIPCamera on the internal storage. Tap to pick a different folder, for example on an SD card.</string>
+    <string name="pref_reset_recording_storage">Reset to Default Location</string>
+    <string name="pref_reset_recording_storage_summary">Save recordings back to Movies/AndroidIPCamera</string>
+
+    <string name="pref_startup_category">Startup</string>
+    <string name="pref_streaming_port">Streaming Port</string>
+    <string name="pref_streaming_port_summary">Port for the streaming server (default: 4444)</string>
+    <string name="pref_listen_interface">Listen Interface</string>
+    <string name="pref_listen_interface_summary">Interface all servers listen on (default: all interfaces)</string>
+    <string name="pref_start_on_boot">Start on Boot</string>
+    <string name="pref_start_on_boot_summary">Auto start on Android 13 and older. On Android 14+ a notification will be shown</string>
+    <string name="pref_start_on_boot_warning">⚠️ Warning: Android 14+ does not let the camera or microphone start automatically after boot. A notification will be shown to open the app so streaming can start.</string>
+
+    <string name="pref_certificate_category">Certificate Settings</string>
+    <string name="pref_enable_tls">Enable TLS/HTTPS</string>
+    <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
+    <string name="pref_tls_version">TLS Version</string>
+    <string name="pref_tls_version_summary">Automatically use the newest platform TLS or force TLS 1.2</string>
+    <string name="pref_custom_certificate">Custom TLS Certificate</string>
+    <string name="pref_custom_certificate_summary">Select your own certificate</string>
+    <string name="pref_certificate_password">Certificate Password</string>
+    <string name="pref_certificate_password_summary">Optional password for the TLS certificate</string>
+    <string name="pref_test_certificate">Test Certificate Setup</string>
+    <string name="pref_test_certificate_summary">Validate your certificate configuration</string>
+
+    <string name="pref_sponsor_category">Sponsor</string>
+    <string name="pref_hide_sponsor">Hide Sponsor</string>
+    <string name="pref_hide_sponsor_summary">I\'ve donated</string>
+
+    <!-- Settings validation and status messages -->
+    <string name="settings_select_tls_certificate">Select TLS Certificate</string>
+    <string name="settings_username_invalid">Username must be 1-50 characters, letters/numbers/hyphens/underscores only</string>
+    <string name="settings_enter_new_password">Enter new password</string>
+    <string name="settings_password_invalid">Password must be 8-128 characters with uppercase, lowercase, and number</string>
+    <string name="settings_port_invalid">Port must be between 1 and 65535</string>
+    <string name="settings_port_used_by_rtsp">Port is already used by the RTSP server</string>
+    <string name="settings_port_used_by_onvif">Port is already used by the ONVIF server</string>
+    <string name="settings_port_value">Port %1$d</string>
+    <string name="settings_all_interfaces">All interfaces</string>
+    <string name="settings_rtsp_port_differs_streaming">RTSP port must differ from the streaming port</string>
+    <string name="settings_rtsp_port_differs_onvif">RTSP port must differ from the ONVIF port</string>
+    <string name="settings_onvif_port_differs_streaming">ONVIF port must differ from the streaming port</string>
+    <string name="settings_onvif_port_differs_rtsp">ONVIF port must differ from the RTSP port</string>
+    <string name="settings_enter_certificate_password">Enter certificate password</string>
+    <string name="settings_certificate_password_too_long">Certificate password too long (max 256 characters)</string>
+    <string name="settings_certificate_password_required">Certificate password is required</string>
+    <string name="settings_certificate_password_saved">Certificate password saved, use \'Test Certificate Setup\' to validate</string>
+    <string name="settings_select_recording_folder">Select recording folder</string>
+    <string name="settings_recordings_saved_to">Recordings will be saved to %1$s</string>
+    <string name="settings_certificate_password_missing">Certificate password not configured, set it above first</string>
+    <string name="settings_certificate_valid">✅ Certificate configuration is valid</string>
+    <string name="settings_certificate_invalid">❌ Certificate validation failed, check password and certificate file</string>
+    <string name="settings_thank_you_donation">Thank you for your donation!</string>
+    <string name="settings_opentunnel_disconnected">OpenTunnel disconnected</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_cancel">Cancel</string>
+    <string name="settings_registered_server_message">Use Disconnect &amp; disassociate before switching servers.</string>
+    <string name="settings_opentunnel_url_invalid">Enter an http(s) server URL such as https://opentunnel.xyz</string>
+    <string name="settings_opentunnel_connecting">Connecting OpenTunnel…</string>
+    <string name="settings_opentunnel_registering">Registering OpenTunnel…</string>
+    <string name="settings_opentunnel_disconnect_title">Disconnect &amp; disassociate?</string>
+    <string name="settings_opentunnel_disconnect_message">Once the tunnel is removed its public URL cannot be recovered.</string>
+    <string name="settings_opentunnel_disconnecting">Disconnecting and deleting OpenTunnel files…</string>
+    <string name="settings_opentunnel_unavailable">Unavailable</string>
+    <string name="settings_opentunnel_connected">Connected</string>
+    <string name="settings_opentunnel_incomplete">Registration incomplete · not connected</string>
+    <string name="settings_opentunnel_not_registered">Not registered</string>
+    <string name="settings_opentunnel_registered_not_connected">Registered · not connected</string>
+    <string name="settings_opentunnel_connect">Connect</string>
+    <string name="settings_opentunnel_connect_summary">Connect this camera\'s registered tunnel</string>
+    <string name="settings_certificate_invalid_file">Invalid certificate file, must be a valid .p12 or .pfx file under 10MB</string>
+    <string name="settings_certificate_store_failed">Could not store the certificate: %1$s</string>
+    <string name="settings_certificate_configured">Certificate configured, restart the app for changes to take effect</string>
+    <string name="settings_certificate_selected">Certificate selected. Set its password in Certificate Password, then use Test Certificate Setup.</string>
+    <string name="settings_recording_location_updated">Recording location updated</string>
+    <string name="settings_recording_folder_failed">Could not use that folder: %1$s</string>
+    <string name="settings_recording_default_summary">Default: %1$s</string>
+    <string name="settings_recording_custom_summary">Custom folder: %1$s</string>
+    <string name="settings_server_restarting">Server restarting...</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_streaming">Streaming Service</string>
+    <string name="notification_camera_streaming">Android IP Camera Streaming</string>
+    <string name="notification_app_name">Android IP Camera</string>
+    <string name="notification_camera_running">Camera server is running in background</string>
+    <string name="notification_tap_to_start">Tap to start streaming</string>
+    <string name="notification_motion_channel">Motion events</string>
+    <string name="notification_motion_title">Motion detected</string>
+    <string name="notification_motion_text">Android IP Camera saw movement</string>
+    <string name="notification_start_on_boot_channel">Start on boot</string>
+    <string name="notification_start_on_boot_description">Shown after a restart so streaming can be started</string>
+    <string name="notification_start_on_boot_bigtext">Android requires the app to be opened before the camera and microphone can start. Tap to start streaming.</string>
 </resources>

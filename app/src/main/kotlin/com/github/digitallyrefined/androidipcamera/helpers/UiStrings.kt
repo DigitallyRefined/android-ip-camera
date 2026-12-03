@@ -1,0 +1,49 @@
+package com.github.digitallyrefined.androidipcamera.helpers
+
+import android.content.Context
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+
+/**
+ * Serves the web control panel's strings from `assets/ui/strings-<language>.json`.
+ *
+ * The language comes from the app's resources, so it follows the Android language settings
+ * (including a per-app language when one is selected). Translation files use BCP 47 tags,
+ * for example `strings-en.json` or `strings-pt-BR.json`; the bare language file is used
+ * when a regional variant is not available, and English is the final fallback.
+ */
+object UiStrings {
+    private const val ASSET_PREFIX = "ui/strings-"
+    private const val FALLBACK_LANGUAGE = "en"
+
+    fun currentLocale(context: Context): Locale {
+        val locales = context.resources.configuration.locales
+        return if (locales.isEmpty) Locale.getDefault() else locales[0]
+    }
+
+    fun language(context: Context): String =
+        currentLocale(context).language.ifBlank { FALLBACK_LANGUAGE }
+
+    /** Returns the localized strings object, or a minimal English fallback if no asset exists. */
+    fun json(context: Context): String {
+        val locale = currentLocale(context)
+        val language = language(context)
+        val candidates = buildList {
+            val tag = locale.toLanguageTag().replace(Regex("[^A-Za-z0-9-]"), "")
+            if (tag.isNotEmpty()) add("$ASSET_PREFIX$tag.json")
+            if (language.isNotEmpty()) add("$ASSET_PREFIX$language.json")
+            add("$ASSET_PREFIX$FALLBACK_LANGUAGE.json")
+        }.distinct()
+
+        for (name in candidates) {
+            readAsset(context, name)?.let { return it }
+        }
+        return """{"language":"$FALLBACK_LANGUAGE"}"""
+    }
+
+    private fun readAsset(context: Context, name: String): String? = try {
+        context.assets.open(name).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+    } catch (_: Exception) {
+        null
+    }
+}

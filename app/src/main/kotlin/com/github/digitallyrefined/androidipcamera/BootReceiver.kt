@@ -85,10 +85,10 @@ class BootReceiver : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Start on boot",
+                context.getString(R.string.notification_start_on_boot_channel),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Shown after a restart so streaming can be started"
+                description = context.getString(R.string.notification_start_on_boot_description)
             }
             context.getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
@@ -105,11 +105,11 @@ class BootReceiver : BroadcastReceiver() {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Android IP Camera")
-            .setContentText("Tap to start streaming")
+            .setContentTitle(context.getString(R.string.notification_app_name))
+            .setContentText(context.getString(R.string.notification_tap_to_start))
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "Android requires the app to be opened before the camera and microphone can start. Tap to start streaming."
+                    context.getString(R.string.notification_start_on_boot_bigtext)
                 )
             )
             .setContentIntent(contentIntent)

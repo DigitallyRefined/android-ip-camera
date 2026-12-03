@@ -148,6 +148,13 @@ const SECTION_META: Record<string, SectionMeta> = {
     description:
       'Build release APKs in the Docker builder and verify them against the published F-Droid release.',
   },
+  Translations: {
+    slug: 'translations',
+    title: 'Translations',
+    category: CATEGORIES.development,
+    description:
+      'Add or update Android string resources and the web control panel JSON strings for a new language.',
+  },
   'Why open source': {
     slug: 'why-open-source',
     title: 'Why Open Source',
