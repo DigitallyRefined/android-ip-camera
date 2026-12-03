@@ -13,6 +13,10 @@ const obtainiumUrl =
 const fDroidUrl =
   'https://f-droid.org/en/packages/com.github.digitallyrefined.androidipcamera/';
 
+// Only show the locale picker when there is more than one language to choose.
+const i18nLocales: [string, ...string[]] = ['en'];
+const showLocaleDropdown = i18nLocales.length > 1;
+
 const config: Config = {
   title: 'Android IP Camera',
   tagline: 'Turn your Android device into a remote security camera',
@@ -41,7 +45,10 @@ const config: Config = {
 
   i18n: {
     defaultLocale: 'en',
-    locales: ['en'],
+    locales: i18nLocales,
+    localeConfigs: {
+      en: {label: 'English'},
+    },
   },
 
   presets: [
@@ -89,6 +96,14 @@ const config: Config = {
         src: 'icon.png',
       },
       items: [
+        ...(showLocaleDropdown
+          ? [
+              {
+                type: 'localeDropdown' as const,
+                position: 'right' as const,
+              },
+            ]
+          : []),
         {
           type: 'docSidebar',
           sidebarId: 'docs',

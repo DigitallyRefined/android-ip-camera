@@ -114,8 +114,10 @@ To add a locale:
    `npm run write-translations -- --locale <locale>`.
 4. Translate the messages in `i18n/<locale>/code.json` and the navbar/footer
    strings under `i18n/<locale>/docusaurus-theme-classic`.
-5. Optionally add a `localeDropdown` navbar item so visitors can switch
-   languages.
+
+The navbar shows a language dropdown automatically when more than one locale is
+configured. With only one locale it is omitted entirely. Add readable names in
+`i18n.localeConfigs` if the inferred locale labels are not what you want.
 
 Keys left out of a locale's `code.json` fall back to the English source string,
 so translations can be added incrementally.
