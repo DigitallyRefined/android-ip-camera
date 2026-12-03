@@ -4,7 +4,8 @@ import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
-import {Icon, type IconName} from '@site/src/components/Icons';
+import {Icon} from '@site/src/components/Icons';
+import {homeContent} from './_index.en';
 import styles from './index.module.css';
 
 const repoUrl = 'https://github.com/DigitallyRefined/android-ip-camera';
@@ -12,73 +13,9 @@ const releasesUrl = `${repoUrl}/releases`;
 const fDroidUrl =
   'https://f-droid.org/en/packages/com.github.digitallyrefined.androidipcamera/';
 
-type Feature = {
-  icon: IconName;
-  title: string;
-  description: string;
-  href: string;
-  linkLabel: string;
-};
-
-const features: Feature[] = [
-  {
-    icon: 'camera',
-    title: 'Live in any browser',
-    description:
-      'The phone runs its own web server. Watch H.264/MJPEG in any browser, listen to live audio and use push-to-talk - no viewer app required.',
-    href: '/docs/getting-started#features',
-    linkLabel: 'See the feature list',
-  },
-  {
-    icon: 'broadcast',
-    title: 'RTSP & ONVIF',
-    description:
-      'Serve a standards-based H.264/AAC stream and ONVIF camera profiles to Frigate, UniFi Protect, Home Assistant and NVRs.',
-    href: '/docs/remote-access',
-    linkLabel: 'Streaming options',
-  },
-  {
-    icon: 'motion',
-    title: 'Motion detection',
-    description:
-      'On-demand or always-on camera, automatic motion clips or continuous recording, with SD card storage and automatic cleanup of old footage.',
-    href: '/docs/server-api',
-    linkLabel: 'Recording API',
-  },
-  {
-    icon: 'sliders',
-    title: 'Remote controls',
-    description:
-      'Zoom, rotate, crop, switch lenses, toggle the torch and tune resolution, exposure, contrast and frame rate from the web UI or HTTP API.',
-    href: '/docs/server-api',
-    linkLabel: 'Control reference',
-  },
-  {
-    icon: 'shield',
-    title: 'Encrypted & authenticated',
-    description:
-      'Username and password protection, plus automatic or custom TLS shared by the web, RTSP and ONVIF endpoints.',
-    href: '/docs/tls-certificates',
-    linkLabel: 'TLS setup',
-  },
-  {
-    icon: 'globe',
-    title: 'Remote access',
-    description:
-      'Optionally publish the camera through a hosted or self-hosted OpenTunnel server, without opening a port on your router.',
-    href: '/docs/remote-access',
-    linkLabel: 'How OpenTunnel works',
-  },
-];
-
-const protocols = [
-  {icon: 'camera' as IconName, label: 'MJPEG + H.264'},
-  {icon: 'broadcast' as IconName, label: 'RTSP / RTSPS'},
-  {icon: 'motion' as IconName, label: 'ONVIF Profile S'},
-  {icon: 'globe' as IconName, label: 'OpenTunnel ready'},
-];
-
 function Hero(): ReactNode {
+  const {hero} = homeContent;
+
   return (
     <header className={styles.hero}>
       <div className={styles.heroGrid} aria-hidden="true" />
@@ -89,52 +26,46 @@ function Hero(): ReactNode {
           <img
             className={styles.heroLogo}
             src={useBaseUrl('/icon.png')}
-            alt="Android IP Camera app icon"
+            alt={hero.iconAlt}
             width={84}
             height={84}
           />
-          <p className={styles.heroEyebrow}>
-            Open source · Android · Self-hosted
-          </p>
+          <p className={styles.heroEyebrow}>{hero.eyebrow}</p>
           <Heading as="h1" className={styles.heroTitle}>
-            Your phone,
+            {hero.titleLine1}
             <br />
-            <span className={styles.heroTitleAccent}>as an IP camera.</span>
+            <span className={styles.heroTitleAccent}>{hero.titleLine2}</span>
           </Heading>
-          <p className={styles.heroSubtitle}>
-            Turn any Android device into a remote security camera with a
-            built-in web server, RTSP and ONVIF support, motion recording and
-            optional remote access.
-          </p>
+          <p className={styles.heroSubtitle}>{hero.subtitle}</p>
           <div className={styles.heroActions}>
             <Link
               className={clsx('button button--primary button--lg', styles.ctaButton)}
               to="/docs/getting-started">
-              Get started
+              {hero.getStarted}
             </Link>
             <Link
               className={clsx('button button--lg', styles.secondaryButton)}
               href={releasesUrl}>
-              Download
+              {hero.download}
             </Link>
             <Link
               className={clsx('button button--lg', styles.ghostButton)}
               href={fDroidUrl}>
-              F-Droid
+              {hero.fdroid}
             </Link>
           </div>
           <ul className={styles.heroChecks}>
             <li>
               <Icon name="check" />
-              No account
+              {hero.checks.noAccount}
             </li>
             <li>
               <Icon name="check" />
-              Video stays on your network
+              {hero.checks.localVideo}
             </li>
             <li>
               <Icon name="check" />
-              Reproducible builds
+              {hero.checks.reproducibleBuilds}
             </li>
           </ul>
         </div>
@@ -149,13 +80,13 @@ function Hero(): ReactNode {
               </span>
               <span className={styles.liveBadge}>
                 <span className={styles.liveDot} />
-                Live
+                {hero.live}
               </span>
             </div>
             <img
               className={styles.heroScreenshot}
               src={useBaseUrl('/screenshot.webp')}
-              alt="Android IP Camera live stream and browser controls"
+              alt={hero.screenshotAlt}
               width={2125}
               height={1169}
               loading="eager"
@@ -164,9 +95,9 @@ function Hero(): ReactNode {
           <div className={styles.heroBadge}>
             <Icon name="shield" />
             <div>
-              <strong>Secure by default</strong>
-              <span>TLS password protected:</span>
-              <span>Web · RTSP · ONVIF streams</span>
+              <strong>{hero.badge.title}</strong>
+              <span>{hero.badge.tls}</span>
+              <span>{hero.badge.streams}</span>
             </div>
           </div>
         </div>
@@ -176,11 +107,13 @@ function Hero(): ReactNode {
 }
 
 function ProtocolStrip(): ReactNode {
+  const {protocols} = homeContent;
+
   return (
-    <section className={styles.protocolStrip} aria-label="Supported protocols">
+    <section className={styles.protocolStrip} aria-label={protocols.ariaLabel}>
       <div className={clsx('container', styles.protocolInner)}>
-        {protocols.map((protocol) => (
-          <div className={styles.protocolItem} key={protocol.label}>
+        {protocols.items.map((protocol) => (
+          <div className={styles.protocolItem} key={protocol.icon}>
             <Icon name={protocol.icon} />
             <span>{protocol.label}</span>
           </div>
@@ -191,30 +124,30 @@ function ProtocolStrip(): ReactNode {
 }
 
 function Features(): ReactNode {
+  const {features} = homeContent;
+
   return (
     <section className={styles.featuresSection}>
       <div className="container">
         <div className={styles.sectionHeading}>
-          <p className={styles.eyebrow}>Everything in one app</p>
-          <Heading as="h2">A complete camera stack in your pocket</Heading>
-          <p className={styles.sectionLead}>
-            Streaming, recording, integrations and remote access run on the
-            phone. Nothing is uploaded to a cloud service unless you choose to
-            enable it.
-          </p>
+          <p className={styles.eyebrow}>{features.eyebrow}</p>
+          <Heading as="h2">{features.heading}</Heading>
+          <p className={styles.sectionLead}>{features.lead}</p>
         </div>
         <div className={styles.featureGrid}>
-          {features.map((feature) => (
+          {features.items.map((feature) => (
             <Link
               className={styles.featureCard}
               to={feature.href}
-              key={feature.title}>
+              key={feature.id}>
               <span className={styles.featureIcon}>
                 <Icon name={feature.icon} />
               </span>
               <Heading as="h3">{feature.title}</Heading>
               <p>{feature.description}</p>
-              <span className={styles.featureLink}>{feature.linkLabel} →</span>
+              <span className={styles.featureLink}>
+                {feature.linkLabel} →
+              </span>
             </Link>
           ))}
         </div>
@@ -224,34 +157,32 @@ function Features(): ReactNode {
 }
 
 function Showcase(): ReactNode {
+  const {watch, control} = homeContent.showcase;
+
   return (
     <section className={styles.showcaseSection}>
       <div className="container">
         <div className={styles.showcaseRow}>
           <div className={styles.showcaseCopy}>
-            <p className={styles.eyebrow}>Watch from anywhere</p>
-            <Heading as="h2">Any browser. Any screen.</Heading>
-            <p>
-              The camera serves a responsive control panel and a live MJPEG or
-              H.264 stream directly from the phone. Watch it on a laptop,
-              tablet or TV, or point your existing NVR at the RTSP endpoint.
-            </p>
+            <p className={styles.eyebrow}>{watch.eyebrow}</p>
+            <Heading as="h2">{watch.heading}</Heading>
+            <p>{watch.body}</p>
             <ul className={styles.checkList}>
               <li>
                 <Icon name="check" />
-                Live preview, snapshots and recordings in one page
+                {watch.checks.preview}
               </li>
               <li>
                 <Icon name="check" />
-                Push-to-talk, audio and torch controls
+                {watch.checks.audio}
               </li>
               <li>
                 <Icon name="check" />
-                Works with Frigate, Home Assistant, UniFi Protect and mpv
+                {watch.checks.integrations}
               </li>
             </ul>
             <Link className="button button--primary" to="/docs/getting-started">
-              Explore the documentation
+              {watch.linkLabel}
             </Link>
           </div>
           <div className={styles.phoneStage}>
@@ -259,7 +190,7 @@ function Showcase(): ReactNode {
               <img
                 className={styles.phoneScreenshot}
                 src={useBaseUrl('/phoneScreenshots/1.png')}
-                alt="Android IP Camera live preview on a phone"
+                alt={watch.screenshotAlt}
                 width={540}
                 height={1200}
                 loading="lazy"
@@ -274,7 +205,7 @@ function Showcase(): ReactNode {
               <img
                 className={styles.desktopScreenshot}
                 src={useBaseUrl('/phoneScreenshots/3.png')}
-                alt="Android IP Camera web control panel on a desktop browser"
+                alt={control.screenshotAlt}
                 width={1045}
                 height={1169}
                 loading="lazy"
@@ -282,29 +213,25 @@ function Showcase(): ReactNode {
             </div>
           </div>
           <div className={styles.showcaseCopy}>
-            <p className={styles.eyebrow}>Full remote control</p>
-            <Heading as="h2">Tune the shot without touching the phone.</Heading>
-            <p>
-              Switch between the main and selfie camera, crop the live image,
-              adjust zoom and exposure, rotate or mirror the stream and record
-              a clip - all from the browser.
-            </p>
+            <p className={styles.eyebrow}>{control.eyebrow}</p>
+            <Heading as="h2">{control.heading}</Heading>
+            <p>{control.body}</p>
             <ul className={styles.checkList}>
               <li>
                 <Icon name="check" />
-                Resolution, frame rate and bitrate controls
+                {control.checks.resolution}
               </li>
               <li>
                 <Icon name="check" />
-                Night-sight and automatic night mode on supported cameras
+                {control.checks.nightMode}
               </li>
               <li>
                 <Icon name="check" />
-                Automatic or custom TLS for HTTPS, RTSPS and ONVIF
+                {control.checks.tls}
               </li>
             </ul>
             <Link className="button button--primary" to="/docs/server-api">
-              View the control reference
+              {control.linkLabel}
             </Link>
           </div>
         </div>
@@ -314,6 +241,8 @@ function Showcase(): ReactNode {
 }
 
 function WarningCallout(): ReactNode {
+  const {warning} = homeContent;
+
   return (
     <section className={styles.calloutSection}>
       <div className={clsx('container', styles.callout)}>
@@ -321,17 +250,11 @@ function WarningCallout(): ReactNode {
           <Icon name="battery" />
         </span>
         <div className={styles.calloutCopy}>
-          <Heading as="h2">Built for 24/7</Heading>
-          <p>
-            Leaving a phone plugged in at 100% for months can damage the
-            battery. Use the 80% charge limit where available, keep an eye on
-            temperature and use the automatic pause at a battery temperature
-            threshold (45 °C by default). The documentation covers background
-            operation and automatic updates.
-          </p>
+          <Heading as="h2">{warning.heading}</Heading>
+          <p>{warning.body}</p>
         </div>
         <Link className="button button--secondary" to="/docs/getting-started#warning">
-          Read the warning
+          {warning.linkLabel}
         </Link>
       </div>
     </section>
@@ -339,6 +262,8 @@ function WarningCallout(): ReactNode {
 }
 
 function FinalCta(): ReactNode {
+  const {finalCta} = homeContent;
+
   return (
     <section className={styles.finalCta}>
       <div className={styles.finalCtaGlow} aria-hidden="true" />
@@ -350,21 +275,18 @@ function FinalCta(): ReactNode {
           height={56}
           className={styles.finalCtaLogo}
         />
-        <Heading as="h2">Ready to put an old phone to work?</Heading>
-        <p>
-          Install Android IP Camera from F-Droid, Obtainium or GitHub Releases,
-          then open the address shown on the phone in your browser.
-        </p>
+        <Heading as="h2">{finalCta.heading}</Heading>
+        <p>{finalCta.body}</p>
         <div className={styles.finalCtaActions}>
           <Link
             className={clsx('button button--primary button--lg', styles.ctaButton)}
             to="/docs/getting-started#install">
-            Installation guide
+            {finalCta.installGuide}
           </Link>
           <Link
             className={clsx('button button--lg', styles.secondaryButton)}
             href={repoUrl}>
-            View on GitHub
+            {finalCta.viewOnGitHub}
           </Link>
         </div>
       </div>
@@ -374,8 +296,7 @@ function FinalCta(): ReactNode {
 
 export default function Home(): ReactNode {
   return (
-    <Layout
-      description="Turn your Android device into a remote security camera with a built-in web server, RTSP, ONVIF, motion recording and optional remote access.">
+    <Layout description={homeContent.meta.description}>
       <Hero />
       <main>
         <ProtocolStrip />
