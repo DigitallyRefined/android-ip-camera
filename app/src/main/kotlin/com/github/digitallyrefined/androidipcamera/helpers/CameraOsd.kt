@@ -165,35 +165,34 @@ class CameraOverlayRenderer(
         val result = ArrayList<String>(3)
         if (settings.cameraNameEnabled) {
             val name = settings.cameraName.ifBlank { fallbackName }
-            if (name.isNotBlank()) result.add("📷 $name")
+            if (name.isNotBlank()) result.add(name)
         }
 
         val status = ArrayList<String>(3)
         if (settings.battery) {
             val battery = DeviceStatus.batteryPercent(context)
             if (battery >= 0) {
-                val emoji = if (battery < 15) "🪫" else "🔋"
-                status.add("$emoji $battery%")
+                status.add("BAT $battery%")
             }
         }
         if (settings.wifi) {
             val wifi = DeviceStatus.wifiStrength(context)
-            if (wifi >= 0) status.add("📶 $wifi%")
+            if (wifi >= 0) status.add("WIFI $wifi%")
         }
         if (settings.temperature) {
             val temperature = DeviceStatus.temperatureC(context)
-            if (temperature != null) status.add("🌡️ ${temperature.roundToInt()}°C")
+            if (temperature != null) status.add("${temperature.roundToInt()}°C")
         }
         if (status.isNotEmpty()) result.add(status.joinToString("  "))
 
         val timeDate = ArrayList<String>(2)
         if (settings.time) {
             val format = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-            timeDate.add("🕒 " + format.format(date))
+            timeDate.add(format.format(date))
         }
         if (settings.date) {
             val format = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-            timeDate.add("📅 " + format.format(date))
+            timeDate.add(format.format(date))
         }
         if (timeDate.isNotEmpty()) result.add(timeDate.joinToString("  "))
 

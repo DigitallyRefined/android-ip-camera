@@ -42,6 +42,13 @@ import java.io.File
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportActionBar?.elevation = 0f
+        val isNight = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isNight
+            isAppearanceLightNavigationBars = !isNight
+        }
         supportFragmentManager
             .beginTransaction()
             .replace(android.R.id.content, SettingsFragment())
@@ -96,6 +103,38 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
 
+        override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+            super.onViewCreated(view, savedInstanceState)
+            setDivider(null)
+            setDividerHeight(0)
+            listView?.apply {
+                clipToPadding = false
+                val density = resources.displayMetrics.density
+                val bottomPad = (24 * density).toInt()
+                setPadding(paddingLeft, paddingTop, paddingRight, bottomPad)
+                val dividerPaint = android.graphics.Paint().apply {
+                    color = androidx.core.content.ContextCompat.getColor(requireContext(), R.color.ui_divider)
+                    strokeWidth = (1f * density).coerceAtLeast(1f)
+                }
+                val horizontalMargin = 16f * density
+                addItemDecoration(object : androidx.recyclerview.widget.RecyclerView.ItemDecoration() {
+                    override fun onDrawOver(
+                        c: android.graphics.Canvas,
+                        parent: androidx.recyclerview.widget.RecyclerView,
+                        state: androidx.recyclerview.widget.RecyclerView.State
+                    ) {
+                        for (i in 0 until parent.childCount) {
+                            val child = parent.getChildAt(i)
+                            if (child.id == R.id.preferenceCategoryRoot && parent.getChildAdapterPosition(child) > 0) {
+                                val y = child.top.toFloat()
+                                c.drawLine(horizontalMargin, y, parent.width - horizontalMargin, y, dividerPaint)
+                            }
+                        }
+                    }
+                })
+            }
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.preferences, rootKey)
 
@@ -126,8 +165,8 @@ class SettingsActivity : AppCompatActivity() {
             // Starting the camera/microphone foreground service from BOOT_COMPLETED is only
             // blocked on Android 14+, where the app posts a notification instead. Only warn while
             // the option is enabled.
-            findPreference<androidx.preference.CheckBoxPreference>("start_on_boot")?.apply {
-                summaryProvider = Preference.SummaryProvider<androidx.preference.CheckBoxPreference> {
+            findPreference<androidx.preference.TwoStatePreference>("start_on_boot")?.apply {
+                summaryProvider = Preference.SummaryProvider<androidx.preference.TwoStatePreference> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && it.isChecked) {
                         getString(R.string.pref_start_on_boot_warning)
                     } else {
@@ -161,7 +200,7 @@ class SettingsActivity : AppCompatActivity() {
             val secureStorage = SecureStorage(requireContext())
 
             // Configure authentication enable/disable checkbox
-            findPreference<androidx.preference.CheckBoxPreference>("enable_auth")?.apply {
+            findPreference<androidx.preference.TwoStatePreference>("enable_auth")?.apply {
                 // Initialize visibility based on current value
                 val enabled = isChecked
                 findPreference<EditTextPreference>("username")?.isVisible = enabled
@@ -179,7 +218,7 @@ class SettingsActivity : AppCompatActivity() {
             }
 
             // Configure TLS checkbox and version to hide/show certificate options
-            val tlsCheckbox = findPreference<androidx.preference.CheckBoxPreference>("tls_enabled")
+            val tlsCheckbox = findPreference<androidx.preference.TwoStatePreference>("tls_enabled")
             fun updateTlsVisibility(enabled: Boolean) {
                 findPreference<androidx.preference.ListPreference>("tls_version")?.isVisible = enabled
                 findPreference<Preference>("certificate_path")?.isVisible = enabled
@@ -328,10 +367,10 @@ class SettingsActivity : AppCompatActivity() {
 
             // Optional RTSP/ONVIF server: shares the camera, encoder and credentials with the HTTP
             // server. ONVIF is part of this switch.
-            findPreference<androidx.preference.CheckBoxPreference>(RtspServer.PREF_ENABLED)?.apply {
+            findPreference<androidx.preference.TwoStatePreference>(RtspServer.PREF_ENABLED)?.apply {
                 setRtspOptionsVisible(isChecked)
                 setOnvifOptionsVisible(isChecked)
-                summaryProvider = Preference.SummaryProvider<androidx.preference.CheckBoxPreference> {
+                summaryProvider = Preference.SummaryProvider<androidx.preference.TwoStatePreference> {
                     getString(R.string.pref_rtsp_summary, if (TlsHelper.isEnabled(requireContext())) "rtsps" else "rtsp")
                 }
 
@@ -549,7 +588,7 @@ class SettingsActivity : AppCompatActivity() {
             setupOpenTunnelPreferences()
 
             // Hiding the sponsor button is the app's way of thanking donors.
-            findPreference<androidx.preference.CheckBoxPreference>("hide_sponsor")?.apply {
+            findPreference<androidx.preference.TwoStatePreference>("hide_sponsor")?.apply {
                 setOnPreferenceChangeListener { _, newValue ->
                     if (newValue == true) {
                         Toast.makeText(
@@ -575,7 +614,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         private fun setupOpenTunnelPreferences() {
-            findPreference<androidx.preference.CheckBoxPreference>(OpenTunnelConfig.PREF_ENABLED)?.apply {
+            findPreference<androidx.preference.TwoStatePreference>(OpenTunnelConfig.PREF_ENABLED)?.apply {
                 setOpenTunnelOptionsVisible(isChecked)
                 setOnPreferenceChangeListener { _, newValue ->
                     val enabled = newValue as Boolean

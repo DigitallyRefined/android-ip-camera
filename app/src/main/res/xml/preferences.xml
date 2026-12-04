@@ -2,153 +2,191 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <PreferenceCategory
-        android:title="@string/pref_language_category">
+        android:title="@string/pref_language_category"
+        app:iconSpaceReserved="false">
         <ListPreference
             android:key="app_language"
             android:title="@string/pref_language"
             android:summary="@string/pref_language_summary"
             android:defaultValue="system"
             android:entries="@array/app_language_entries"
-            android:entryValues="@array/app_language_values" />
+            android:entryValues="@array/app_language_values"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory
-        android:title="@string/pref_auth_category">
-        <CheckBoxPreference
+        android:title="@string/pref_auth_category"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
             android:key="enable_auth"
             android:title="@string/pref_enable_auth"
             android:summary="@string/pref_enable_auth_summary"
-            android:defaultValue="true" />
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="username"
             android:title="@string/pref_username"
             android:summary="@string/pref_not_set"
-            android:defaultValue="" />
+            android:defaultValue=""
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.PasswordEditTextPreference
             android:key="password"
             android:title="@string/pref_password"
             android:summary="@string/pref_not_set"
-            android:defaultValue="" />
+            android:defaultValue=""
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory
         android:key="opentunnel_category"
         android:title="@string/pref_opentunnel_category"
-        android:persistent="false">
-        <CheckBoxPreference
+        android:persistent="false"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
             android:key="opentunnel_enabled"
             android:title="@string/pref_opentunnel_enable"
             android:summary="@string/pref_opentunnel_enable_summary"
-            android:defaultValue="true" />
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.ReadOnlyEditTextPreference
             android:key="opentunnel_api_url"
             android:title="@string/pref_opentunnel_server"
             android:summary="@string/pref_opentunnel_server_summary"
-            android:defaultValue="https://opentunnel.xyz" />
+            android:defaultValue="https://opentunnel.xyz"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="opentunnel_status"
             android:title="@string/pref_tunnel_status"
             android:summary="@string/pref_tunnel_status_summary"
-            android:persistent="false" />
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="opentunnel_action"
             android:title="@string/pref_register"
             android:summary="@string/pref_register_summary"
-            android:persistent="false" />
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="opentunnel_disconnect"
             android:title="@string/pref_disconnect_associate"
             android:summary="@string/pref_disconnect_associate_summary"
-            android:persistent="false" />
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/pref_rtsp_category">
-        <CheckBoxPreference
+    <PreferenceCategory
+        android:title="@string/pref_rtsp_category"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
             android:key="rtsp_enabled"
             android:title="@string/pref_enable_rtsp"
-            android:defaultValue="false" />
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="rtsp_port"
             android:title="@string/pref_rtsp_port"
             android:summary="@string/pref_rtsp_port_summary"
-            android:defaultValue="8554" />
+            android:defaultValue="8554"
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="onvif_name"
             android:title="@string/pref_onvif_name"
             android:summary="@string/pref_onvif_name_summary"
-            android:defaultValue="" />
+            android:defaultValue=""
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="onvif_port"
             android:title="@string/pref_onvif_port"
             android:summary="@string/pref_onvif_port_summary"
-            android:defaultValue="8000" />
+            android:defaultValue="8000"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/pref_recording_category">
+    <PreferenceCategory
+        android:title="@string/pref_recording_category"
+        app:iconSpaceReserved="false">
         <Preference
             android:key="recording_storage_uri"
             android:title="@string/pref_recording_storage"
             android:summary="@string/pref_recording_storage_summary"
-            android:persistent="true" />
+            android:persistent="true"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="reset_recording_storage"
             android:title="@string/pref_reset_recording_storage"
             android:summary="@string/pref_reset_recording_storage_summary"
-            android:persistent="false" />
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory
-        android:title="@string/pref_startup_category">
+        android:title="@string/pref_startup_category"
+        app:iconSpaceReserved="false">
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="server_port"
             android:title="@string/pref_streaming_port"
             android:summary="@string/pref_streaming_port_summary"
-            android:defaultValue="4444" />
+            android:defaultValue="4444"
+            app:iconSpaceReserved="false" />
         <ListPreference
             android:key="listen_interface"
             android:title="@string/pref_listen_interface"
             android:summary="@string/pref_listen_interface_summary"
-            android:defaultValue="0.0.0.0" />
-        <CheckBoxPreference
+            android:defaultValue="0.0.0.0"
+            app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat
             android:key="start_on_boot"
             android:title="@string/pref_start_on_boot"
             android:summary="@string/pref_start_on_boot_summary"
-            android:defaultValue="false" />
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/pref_certificate_category">
-        <CheckBoxPreference
+    <PreferenceCategory
+        android:title="@string/pref_certificate_category"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
             android:key="tls_enabled"
             android:title="@string/pref_enable_tls"
             android:summary="@string/pref_enable_tls_summary"
-            android:defaultValue="true" />
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
         <ListPreference
             android:key="tls_version"
             android:title="@string/pref_tls_version"
             android:summary="@string/pref_tls_version_summary"
             android:defaultValue="1.3"
             android:entries="@array/tls_version_entries"
-            android:entryValues="@array/tls_version_values" />
+            android:entryValues="@array/tls_version_values"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="certificate_path"
-            android:title="@string/pref_custom_certificate" android:summary="@string/pref_custom_certificate_summary" android:persistent="true" />
+            android:title="@string/pref_custom_certificate"
+            android:summary="@string/pref_custom_certificate_summary"
+            android:persistent="true"
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.PasswordEditTextPreference
             android:key="certificate_password"
             android:title="@string/pref_certificate_password"
             android:summary="@string/pref_certificate_password_summary"
-            android:persistent="true" />
+            android:persistent="true"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="test_certificate"
             android:title="@string/pref_test_certificate"
             android:summary="@string/pref_test_certificate_summary"
-            android:persistent="false" />
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
-    <PreferenceCategory android:title="@string/pref_sponsor_category">
-        <CheckBoxPreference
+    <PreferenceCategory
+        android:title="@string/pref_sponsor_category"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
             android:key="hide_sponsor"
             android:title="@string/pref_hide_sponsor"
             android:summary="@string/pref_hide_sponsor_summary"
-            android:defaultValue="false" />
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>

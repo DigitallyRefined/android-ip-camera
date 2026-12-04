@@ -711,6 +711,10 @@ class MainActivity : AppCompatActivity() {
             viewFinder.visibility = if (hasClients) View.INVISIBLE else View.VISIBLE
             noClientMessage.visibility = if (hasClients) View.VISIBLE else View.GONE
             noClientMessage.text = if (hasClients) getString(R.string.streaming_active) else ""
+            noClientMessage.compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
+            noClientMessage.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                if (hasClients) R.drawable.ic_streaming_dot else 0, 0, 0, 0
+            )
             rootView.setBackgroundColor(if (hasClients) android.graphics.Color.BLACK else android.graphics.Color.TRANSPARENT)
 
             userHiddenPreview = false
@@ -746,6 +750,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             switchCameraButton.visibility = View.GONE
             noClientMessage.text = getString(R.string.streaming_active)
+            noClientMessage.compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
+            noClientMessage.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_streaming_dot, 0, 0, 0)
             noClientMessage.visibility = if (!userHiddenPreview) View.VISIBLE else View.GONE
             viewBinding.viewFinder.visibility = View.INVISIBLE
             rootView.setBackgroundColor(android.graphics.Color.BLACK)

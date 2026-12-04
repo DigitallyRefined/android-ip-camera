@@ -2,11 +2,49 @@
 <resources>
     <!-- Bridge theme: keeps the existing AppCompat styling while enabling Material components. -->
     <style name="Theme.AndroidIPCamera" parent="Theme.MaterialComponents.Light.DarkActionBar.Bridge">
+        <item name="colorPrimary">@color/ui_accent</item>
+        <item name="colorPrimaryDark">@color/ui_accent_dark</item>
+        <item name="colorAccent">@color/ui_accent</item>
         <!-- Black window behind the full-screen preview, so the layout does not paint it twice. -->
         <item name="android:windowBackground">@android:color/black</item>
     </style>
 
-    <!-- Settings follows the system light/dark setting (DayNight), while the rest of the
-         app keeps its fixed light theme. -->
-    <style name="Theme.AndroidIPCamera.Settings" parent="Theme.MaterialComponents.DayNight.DarkActionBar.Bridge" />
+    <!-- Clean, modern settings theme: pure white in light mode, near-black in dark mode. -->
+    <style name="Theme.AndroidIPCamera.Settings" parent="Theme.MaterialComponents.DayNight.Bridge">
+        <item name="colorPrimary">@color/ui_surface</item>
+        <item name="colorPrimaryDark">@color/ui_surface</item>
+        <item name="colorAccent">@color/ui_accent</item>
+        <item name="colorSecondary">@color/ui_accent</item>
+        <item name="colorControlActivated">@color/ui_accent</item>
+        <item name="android:windowBackground">@color/ui_background</item>
+        <item name="android:colorBackground">@color/ui_background</item>
+        <item name="android:textColorPrimary">@color/ui_text_primary</item>
+        <item name="android:textColorSecondary">@color/ui_text_secondary</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="actionBarStyle">@style/Widget.AndroidIPCamera.SettingsActionBar</item>
+        <item name="preferenceTheme">@style/ThemeOverlay.AndroidIPCamera.Preference</item>
+    </style>
+
+    <style name="Widget.AndroidIPCamera.SettingsActionBar" parent="Widget.AppCompat.ActionBar.Solid">
+        <item name="background">@color/ui_surface</item>
+        <item name="titleTextStyle">@style/TextAppearance.AndroidIPCamera.SettingsActionBarTitle</item>
+        <item name="elevation">0dp</item>
+    </style>
+
+    <style name="TextAppearance.AndroidIPCamera.SettingsActionBarTitle" parent="TextAppearance.AppCompat.Widget.ActionBar.Title">
+        <item name="android:textColor">@color/ui_text_primary</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">18sp</item>
+    </style>
+
+    <style name="ThemeOverlay.AndroidIPCamera.Preference" parent="PreferenceThemeOverlay">
+        <item name="preferenceCategoryStyle">@style/Widget.AndroidIPCamera.PreferenceCategory</item>
+        <item name="preferenceCategoryTitleTextColor">@color/ui_accent</item>
+    </style>
+
+    <style name="Widget.AndroidIPCamera.PreferenceCategory" parent="Preference.Category.Material">
+        <item name="android:layout">@layout/preference_category_modern</item>
+        <item name="allowDividerAbove">false</item>
+        <item name="allowDividerBelow">false</item>
+    </style>
 </resources>
