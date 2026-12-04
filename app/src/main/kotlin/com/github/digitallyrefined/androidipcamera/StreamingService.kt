@@ -716,6 +716,58 @@ class StreamingService : LifecycleService() {
     }
     fun isCameraRunning() = captureRunning
     fun hasActiveClients() = encoders.any { it.hasClients() } || localRecorder?.isRecording == true || cameraAlwaysOn()
+
+    /** Returns `(currentZoom, minZoom, maxZoom)` for the active camera. */
+    fun getZoomState(): Triple<Float, Float, Float> {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val id = prefs.getString(PREF_CAMERA_ID, null) ?: camId()
+        val physicalId = id.substringAfter(':', id)
+        val (minZoom, maxZoom) = queryZoomRange(physicalId)
+        val stored = (prefs.getString("zoom_$id", null) ?: prefs.getString("zoom_$physicalId", null))
+            ?.toFloatOrNull()
+        val current = (stored ?: minZoom).coerceIn(minZoom, maxZoom)
+        return Triple(current, minZoom, maxZoom)
+    }
+
+    /** Updates camera zoom from the phone preview; pass [persist]=true when the gesture ends. */
+    fun setZoomFromPreview(ratio: Float, persist: Boolean = true): Float {
+        val (_, minZoom, maxZoom) = getZoomState()
+        val clamped = if (persist) {
+            (kotlin.math.round(ratio.coerceIn(minZoom, maxZoom) * 10f) / 10f).coerceIn(minZoom, maxZoom)
+        } else {
+            ratio.coerceIn(minZoom, maxZoom)
+        }
+        if (persist) {
+            handleRemoteControl("zoom", String.format(Locale.US, "%.1f", clamped))
+        } else {
+            backend?.setZoom(clamped)
+        }
+        return clamped
+    }
+
+    private fun queryZoomRange(cameraId: String): Pair<Float, Float> {
+        try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return 1.0f to 4.0f
+            val targetId = if (cameraId in cm.cameraIdList) {
+                cameraId
+            } else {
+                val wantFacing = if (frontFacing) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+                cm.cameraIdList.firstOrNull {
+                    cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == wantFacing
+                } ?: cm.cameraIdList.firstOrNull() ?: return 1.0f to 4.0f
+            }
+            val ch = cm.getCameraCharacteristics(targetId)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.let { range ->
+                    return range.lower to range.upper.coerceAtLeast(range.lower)
+                }
+            }
+            val maxDigital = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1.0f
+            return 1.0f to maxDigital.coerceAtLeast(1.0f)
+        } catch (_: Exception) {
+            return 1.0f to 4.0f
+        }
+    }
     fun switchCamera() {
         selectCamera(!frontFacing, null)
         PreferenceManager.getDefaultSharedPreferences(this).edit {
@@ -725,6 +777,21 @@ class StreamingService : LifecycleService() {
             awaitCameraSettled()
             if (captureRunning) debouncedStartCamera(force = true)
         }
+    }
+
+    /** Returns `(availableCameras, activeCameraId)` matching the web control panel's lens list. */
+    fun getCameraOptions(): Pair<List<Pair<String, String>>, String> {
+        val options = streamingServerHelper?.listCameraOptions().orEmpty()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val activeId = prefs.getString(PREF_CAMERA_ID, null) ?: camId()
+        return options to activeId
+    }
+
+    /** Switches to a specific camera lens while previewing (disabled while streaming). */
+    fun selectCameraById(cameraId: String): Boolean {
+        if (hasActiveClients()) return false
+        handleRemoteControl("camera", cameraId)
+        return true
     }
 
     fun getLocalIpAddress(): String {

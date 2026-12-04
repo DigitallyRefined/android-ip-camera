@@ -2442,6 +2442,14 @@ class StreamingServerHelper(
         return sources
     }
 
+    /** Returns `(cameraId, label)` pairs matching the web UI's lens selector. */
+    fun listCameraOptions(): List<Pair<String, String>> = try {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        cameraInfoSources(cm).map { source -> source.id to cameraLabel(source) }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     private fun cameraLabel(source: CameraInfoSource): String {
         val id = source.physicalId ?: source.logicalId
         val displayId = source.physicalId ?: source.logicalId

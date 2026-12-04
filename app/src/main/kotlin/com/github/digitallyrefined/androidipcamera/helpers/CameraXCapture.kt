@@ -330,6 +330,8 @@ class CameraXCapture(
         else manualFocus?.let { setManualFocus(it) }
     }
 
+    private var zoomGeneration = 0
+
     /**
      * Apply a zoom ratio, retrying briefly on failure. Right after a (re)bind, CameraX's reported
      * zoom range (from CONTROL_ZOOM_RATIO_RANGE) can momentarily reject an otherwise-valid ratio —
@@ -337,24 +339,28 @@ class CameraXCapture(
      * camera's default range and succeeds on the first try. Without this retry, a saved sub-1.0x
      * zoom would silently fail to restore on app startup.
      */
-    private fun applyZoomWithRetry(ratio: Float, attemptsLeft: Int = 10) {
+    private fun applyZoomWithRetry(ratio: Float, attemptsLeft: Int = 10, generation: Int = ++zoomGeneration) {
+        if (generation != zoomGeneration || released) return
         val cc = camera?.cameraControl ?: return
         try {
             val future = cc.setZoomRatio(ratio)
             future.addListener({
+                if (generation != zoomGeneration || released) return@addListener
                 try {
                     future.get()
                 } catch (e: Exception) {
+                    if (generation != zoomGeneration || released) return@addListener
                     if (attemptsLeft > 0) {
-                        mainHandler.postDelayed({ applyZoomWithRetry(ratio, attemptsLeft - 1) }, 150)
+                        mainHandler.postDelayed({ applyZoomWithRetry(ratio, attemptsLeft - 1, generation) }, 150)
                     } else {
                         Log.e(TAG, "zoom $ratio failed after retries: ${e.message}")
                     }
                 }
             }, main)
         } catch (e: Exception) {
+            if (generation != zoomGeneration || released) return
             if (attemptsLeft > 0) {
-                mainHandler.postDelayed({ applyZoomWithRetry(ratio, attemptsLeft - 1) }, 150)
+                mainHandler.postDelayed({ applyZoomWithRetry(ratio, attemptsLeft - 1, generation) }, 150)
             } else {
                 Log.e(TAG, "zoom $ratio rejected after retries: ${e.message}")
             }

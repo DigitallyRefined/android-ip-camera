@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageButton
@@ -60,6 +61,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var backGestureCallback: OnBackPressedCallback
     private lateinit var sponsorButton: ImageButton
     private var isFullscreen = false
+    private var hideZoomIndicatorJob: Job? = null
+    private var pinchZoomRatio = 1.0f
+    private var pinchMinZoom = 1.0f
+    private var pinchMaxZoom = 1.0f
+    private var lastAppliedZoom = Float.NaN
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
@@ -200,6 +206,10 @@ class MainActivity : AppCompatActivity() {
         }
         updateSponsorButtonVisibility()
 
+        findViewById<ImageButton>(R.id.switchCameraButton).setOnClickListener { anchor ->
+            showCameraPickerMenu(anchor)
+        }
+
         findViewById<ImageButton>(R.id.settingsButton).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -214,6 +224,89 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<ImageButton>(R.id.exitButton).setOnClickListener {
             exitApp()
+        }
+
+        setupPreviewPinchToZoom()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupPreviewPinchToZoom() {
+        val scaleDetector = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    if (userHiddenPreview) return false
+                    val service = streamingService ?: return false
+                    if (service.hasActiveClients()) return false
+                    val (current, min, max) = service.getZoomState()
+                    if (max <= min) return false
+                    pinchZoomRatio = current
+                    pinchMinZoom = min
+                    pinchMaxZoom = max
+                    lastAppliedZoom = current
+                    return true
+                }
+
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (userHiddenPreview) return false
+                    val service = streamingService ?: return false
+                    pinchZoomRatio = (pinchZoomRatio * detector.scaleFactor)
+                        .coerceIn(pinchMinZoom, pinchMaxZoom)
+                    if (kotlin.math.abs(pinchZoomRatio - lastAppliedZoom) >= 0.02f) {
+                        lastAppliedZoom = service.setZoomFromPreview(pinchZoomRatio, persist = false)
+                        showZoomIndicator(lastAppliedZoom)
+                    }
+                    return true
+                }
+
+                override fun onScaleEnd(detector: ScaleGestureDetector) {
+                    if (userHiddenPreview) return
+                    val service = streamingService ?: return
+                    lastAppliedZoom = service.setZoomFromPreview(pinchZoomRatio, persist = true)
+                    showZoomIndicator(lastAppliedZoom)
+                }
+            }
+        )
+
+        viewBinding.viewFinder.setOnTouchListener { _, event ->
+            if (!userHiddenPreview) {
+                scaleDetector.onTouchEvent(event)
+            }
+            true
+        }
+    }
+
+    private fun showCameraPickerMenu(anchor: View) {
+        val service = streamingService ?: return
+        if (service.hasActiveClients()) return
+        val (options, activeId) = service.getCameraOptions()
+        if (options.isEmpty()) {
+            service.switchCamera()
+            return
+        }
+        val menu = androidx.appcompat.widget.PopupMenu(this, anchor)
+        val activePhysical = activeId.substringAfter(':', activeId)
+        options.forEachIndexed { index, (id, label) ->
+            val isCurrent = id == activeId || id.substringAfter(':', id) == activePhysical
+            val title = if (isCurrent) "✓ $label" else label
+            menu.menu.add(0, index, index, title)
+        }
+        menu.setOnMenuItemClickListener { item ->
+            val selected = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+            service.selectCameraById(selected.first)
+            true
+        }
+        menu.show()
+    }
+
+    private fun showZoomIndicator(zoom: Float) {
+        val indicator = viewBinding.zoomIndicator
+        indicator.text = String.format(java.util.Locale.US, "%.1fx", zoom)
+        indicator.visibility = View.VISIBLE
+        hideZoomIndicatorJob?.cancel()
+        hideZoomIndicatorJob = lifecycleScope.launch {
+            delay(1200)
+            indicator.visibility = View.GONE
         }
     }
 
@@ -567,6 +660,7 @@ class MainActivity : AppCompatActivity() {
         val rootView = viewBinding.root
         val ipAddressText = findViewById<TextView>(R.id.ipAddressText)
         val urlBar = findViewById<View>(R.id.urlBar)
+        val switchCameraButton = findViewById<ImageButton>(R.id.switchCameraButton)
         val settingsButton = findViewById<ImageButton>(R.id.settingsButton)
         val hidePreviewButton = findViewById<ImageButton>(R.id.hidePreviewButton)
         val helpButton = findViewById<ImageButton>(R.id.helpButton)
@@ -581,6 +675,7 @@ class MainActivity : AppCompatActivity() {
             ipAddressText.visibility = View.GONE
             urlBar.visibility = View.GONE
             sponsorButton.visibility = View.GONE
+            switchCameraButton.visibility = View.GONE
             settingsButton.visibility = View.GONE
             noClientMessage.visibility = View.GONE
             hidePreviewButton.visibility = View.GONE
@@ -612,6 +707,7 @@ class MainActivity : AppCompatActivity() {
 
             val hasClients = streamingService?.hasActiveClients() == true
 
+            switchCameraButton.visibility = if (hasClients) View.GONE else View.VISIBLE
             viewFinder.visibility = if (hasClients) View.INVISIBLE else View.VISIBLE
             noClientMessage.visibility = if (hasClients) View.VISIBLE else View.GONE
             noClientMessage.text = if (hasClients) getString(R.string.streaming_active) else ""
@@ -633,9 +729,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showNoClientMessage(show: Boolean) {
         val rootView = viewBinding.root
+        val switchCameraButton = findViewById<ImageButton>(R.id.switchCameraButton)
         if (show) {
             noClientMessage.visibility = View.GONE
             if (!userHiddenPreview) {
+                switchCameraButton.visibility = View.VISIBLE
                 viewBinding.viewFinder.visibility = View.VISIBLE
                 rootView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
             }
@@ -646,6 +744,7 @@ class MainActivity : AppCompatActivity() {
                 streamingService?.setPreviewSurface(viewBinding.viewFinder.surfaceProvider)
             }
         } else {
+            switchCameraButton.visibility = View.GONE
             noClientMessage.text = getString(R.string.streaming_active)
             noClientMessage.visibility = if (!userHiddenPreview) View.VISIBLE else View.GONE
             viewBinding.viewFinder.visibility = View.INVISIBLE
