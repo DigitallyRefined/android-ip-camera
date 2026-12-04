@@ -47,6 +47,41 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Snapshot of the service state that the HTTP server cannot observe directly. */
+data class LiveStatus(
+    val cameraActive: Boolean = false,
+    val recording: Boolean = false,
+    val mode: String = "off",
+    val rtspClients: Int = 0,
+)
+
+/**
+ * Builds the body returned by every control route. `streaming` is the legacy name for the gate and
+ * is kept as an alias while clients migrate; `cameraActive` reports whether the camera is actually
+ * running, so On-demand with no viewers is enabled but not active.
+ */
+internal fun streamingStatusJson(
+    streamingEnabled: Boolean,
+    live: LiveStatus,
+    mjpegClients: Int,
+    h264Clients: Int,
+    audioClients: Int,
+): String = JSONObject().apply {
+    put("streamingEnabled", streamingEnabled)
+    // Deprecated: mirrors streamingEnabled until the legacy key is removed.
+    put("streaming", streamingEnabled)
+    put("cameraActive", live.cameraActive)
+    put("viewers", JSONObject().apply {
+        put("mjpeg", mjpegClients)
+        put("h264", h264Clients)
+        put("audio", audioClients)
+        put("rtsp", live.rtspClients)
+        put("total", mjpegClients + h264Clients + audioClients + live.rtspClients)
+    })
+    put("recording", live.recording)
+    put("mode", live.mode)
+}.toString()
+
 class StreamingServerHelper(
     private val context: Context,
     private val streamPort: Int = 4444,
@@ -70,6 +105,8 @@ class StreamingServerHelper(
     private val cameraBusy: () -> Boolean = { false },
     /** True while the night profile is intentionally served from the live video stream. */
     private val nightProfileLiveVideo: () -> Boolean = { false },
+    /** Live camera/recording state owned by the service; the HTTP viewer counts stay in this helper. */
+    private val liveStatus: () -> LiveStatus = { LiveStatus() },
     private val onStreamingEnabledChanged: (Boolean) -> Unit = {}
 ) {
     data class Client(
@@ -193,6 +230,19 @@ class StreamingServerHelper(
         if (!enabled) closeClientConnection()
         onStreamingEnabledChanged(enabled)
     }
+
+    /**
+     * Body shared by every control route. `streaming` is the legacy name for the gate and is
+     * kept as an alias while clients migrate; `cameraActive` reports whether the camera is actually
+     * running, so On-demand with no viewers is enabled but not active.
+     */
+    private fun statusJson(): String = streamingStatusJson(
+        streamingEnabled = isStreamingEnabled(),
+        live = liveStatus(),
+        mjpegClients = clients.size,
+        h264Clients = h264Clients.size,
+        audioClients = audioClients.size,
+    )
 
     /**
      * Brings the server back after the accept loop ended without anyone asking it to.
@@ -660,7 +710,7 @@ class StreamingServerHelper(
                 }
                 writeFixedResponse(
                     writer, outputStream, "200 OK", "application/json",
-                    "{\"streaming\":${isStreamingEnabled()}}"
+                    statusJson()
                 )
                 try { socket.close() } catch (_: Exception) {}
                 return

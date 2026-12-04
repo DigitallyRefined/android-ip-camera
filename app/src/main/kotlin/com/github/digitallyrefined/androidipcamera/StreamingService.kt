@@ -918,7 +918,15 @@ class StreamingService : LifecycleService() {
                         (nightProfileLiveVideoCamera == camId() || nightVideoFallbackCamera == camId())
                 },
                 // /control/stop must also drop RTSP viewers, which the HTTP server does not own.
-                onStreamingEnabledChanged = { enabled -> if (!enabled) rtspServer?.disconnectAll() }
+                onStreamingEnabledChanged = { enabled -> if (!enabled) rtspServer?.disconnectAll() },
+                liveStatus = {
+                    LiveStatus(
+                        cameraActive = captureRunning,
+                        recording = localRecorder?.isRecording == true,
+                        mode = MotionMonitor.modeFor(this),
+                        rtspClients = rtspServer?.videoClientCount() ?: 0,
+                    )
+                }
             )
             // Initialize encoders with the streaming server helper
             h264StreamingEncoder = H264StreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "H264: $it"); onLog?.invoke(it) }
