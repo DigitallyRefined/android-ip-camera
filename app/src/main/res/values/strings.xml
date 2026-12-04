@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Translation keys are kept in alphabetical order. -->
+    <string-array name="app_language_entries">
+        <item>Follow system</item>
+        <item>English</item>
+        <item>简体中文</item>
+    </string-array>
+    <string-array name="app_language_values" translatable="false">
+        <item>system</item>
+        <item>en</item>
+        <item>zh</item>
+    </string-array>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>
@@ -40,6 +50,9 @@
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
     <string name="pref_hide_sponsor">Hide Sponsor</string>
     <string name="pref_hide_sponsor_summary">I\'ve donated</string>
+    <string name="pref_language">Language</string>
+    <string name="pref_language_category">Language</string>
+    <string name="pref_language_summary">App and web control panel language</string>
     <string name="pref_listen_interface">Listen Interface</string>
     <string name="pref_listen_interface_summary">Interface all servers listen on (default: all interfaces)</string>
     <string name="pref_not_set">Not set</string>
@@ -67,7 +80,7 @@
     <string name="pref_sponsor_category">Sponsor</string>
     <string name="pref_start_on_boot">Start on Boot</string>
     <string name="pref_start_on_boot_summary">Auto start on Android 13 and older. On Android 14+ a notification will be shown</string>
-    <string name="pref_start_on_boot_warning">⚠️ Warning: Android 14+ does not let the camera or microphone start automatically after boot. A notification will be shown to open the app so streaming can start.</string>
+    <string name="pref_start_on_boot_warning">Warning: Android 14+ does not let the camera or microphone start automatically after boot. A notification will be shown to open the app so streaming can start.</string>
     <string name="pref_startup_category">Startup</string>
     <string name="pref_streaming_port">Streaming Port</string>
     <string name="pref_streaming_port_summary">Port for the streaming server (default: 4444)</string>
@@ -82,7 +95,7 @@
     <string name="settings_all_interfaces">All interfaces</string>
     <string name="settings_cancel">Cancel</string>
     <string name="settings_certificate_configured">Certificate configured, restart the app for changes to take effect</string>
-    <string name="settings_certificate_invalid">❌ Certificate validation failed, check password and certificate file</string>
+    <string name="settings_certificate_invalid">Certificate validation failed, check password and certificate file</string>
     <string name="settings_certificate_invalid_file">Invalid certificate file, must be a valid .p12 or .pfx file under 10MB</string>
     <string name="settings_certificate_password_missing">Certificate password not configured, set it above first</string>
     <string name="settings_certificate_password_required">Certificate password is required</string>
@@ -90,7 +103,7 @@
     <string name="settings_certificate_password_too_long">Certificate password too long (max 256 characters)</string>
     <string name="settings_certificate_selected">Certificate selected. Set its password in Certificate Password, then use Test Certificate Setup.</string>
     <string name="settings_certificate_store_failed">Could not store the certificate: %1$s</string>
-    <string name="settings_certificate_valid">✅ Certificate configuration is valid</string>
+    <string name="settings_certificate_valid">Certificate configuration is valid</string>
     <string name="settings_enter_certificate_password">Enter certificate password</string>
     <string name="settings_enter_new_password">Enter new password</string>
     <string name="settings_onvif_port_differs_rtsp">ONVIF port must differ from the RTSP port</string>
@@ -110,6 +123,7 @@
     <string name="settings_opentunnel_unavailable">Unavailable</string>
     <string name="settings_opentunnel_url_invalid">Enter an http(s) server URL such as https://opentunnel.xyz</string>
     <string name="settings_password_invalid">Password must be 8–128 characters with uppercase, lowercase, and number</string>
+    <string name="settings_port_blocked_by_browser">Port %1$d is blocked by web browsers (ERR_UNSAFE_PORT). Try another port such as 4444, 8080, or 8443.</string>
     <string name="settings_port_invalid">Port must be between 1 and 65535</string>
     <string name="settings_port_used_by_onvif">Port is already used by the ONVIF server</string>
     <string name="settings_port_used_by_rtsp">Port is already used by the RTSP server</string>
@@ -132,7 +146,7 @@
     <string name="sponsor">Sponsor</string>
     <!-- protocol://ip:port followed by any additional RTSP/ONVIF lines -->
     <string name="stream_urls" translatable="false">%1$s://%2$s:%3$d%4$s</string>
-    <string name="streaming_active">🔴 Streaming active</string>
+    <string name="streaming_active">Streaming active</string>
     <string-array name="tls_version_entries">
         <item>Automatic (TLS 1.3 on Android 10+, otherwise TLS 1.2)</item>
         <item>TLS 1.2</item>

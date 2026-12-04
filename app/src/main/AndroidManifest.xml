@@ -53,9 +53,18 @@
         </activity>
         <activity
             android:name=".activities.SettingsActivity"
-            android:label="Settings"
+            android:label="@string/settings"
             android:parentActivityName=".activities.MainActivity"
             android:theme="@style/Theme.AndroidIPCamera.Settings" />
+
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
 
         <service
             android:name=".StreamingService"

@@ -10,8 +10,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import androidx.core.os.LocaleListCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.documentfile.provider.DocumentFile
@@ -84,10 +86,42 @@ class SettingsActivity : AppCompatActivity() {
         companion object {
             private const val PREF_ONVIF_NAME = "onvif_name"
             private const val PREF_ONVIF_PORT = "onvif_port"
+            // Common ports blocked by Chromium/Firefox/Safari (WHATWG Fetch bad port list).
+            private val BROWSER_BLOCKED_PORTS = setOf(
+                1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87,
+                95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139,
+                143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548,
+                554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659,
+                4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080
+            )
         }
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.preferences, rootKey)
+
+            findPreference<androidx.preference.ListPreference>("app_language")?.apply {
+                val appLocales = AppCompatDelegate.getApplicationLocales()
+                val currentValue = when {
+                    appLocales.isEmpty -> "system"
+                    appLocales[0]?.language == "zh" -> "zh"
+                    appLocales[0]?.language == "en" -> "en"
+                    else -> "system"
+                }
+                if (value != currentValue) {
+                    value = currentValue
+                }
+                summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
+                setOnPreferenceChangeListener { _, newValue ->
+                    val selected = newValue as String
+                    val locales = if (selected == "system") {
+                        LocaleListCompat.getEmptyLocaleList()
+                    } else {
+                        LocaleListCompat.forLanguageTags(selected)
+                    }
+                    AppCompatDelegate.setApplicationLocales(locales)
+                    true
+                }
+            }
 
             // Starting the camera/microphone foreground service from BOOT_COMPLETED is only
             // blocked on Android 14+, where the app posts a notification instead. Only warn while
@@ -250,6 +284,14 @@ class SettingsActivity : AppCompatActivity() {
                         ).show()
                         return@setOnPreferenceChangeListener false
                     }
+                    if (port in BROWSER_BLOCKED_PORTS) {
+                        Toast.makeText(
+                            requireContext(),
+                            getString(R.string.settings_port_blocked_by_browser, port),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
                     if (isRtspEnabled() && port == configuredRtspPort()) {
                         Toast.makeText(requireContext(), getString(R.string.settings_port_used_by_rtsp), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
@@ -259,7 +301,7 @@ class SettingsActivity : AppCompatActivity() {
                         return@setOnPreferenceChangeListener false
                     }
                     summary = getString(R.string.settings_port_value, port)
-                    restartStreamingServer()
+                    view?.post { restartStreamingServer() } ?: restartStreamingServer()
                     true
                 }
             }
