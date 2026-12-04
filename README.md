@@ -392,13 +392,36 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
 * **Enable Streaming (`/control/start`, GET or POST)**
   * **Usage:** Re-enable the media routes after `/control/stop` (e.g. from a home-automation system). This only opens the streaming gate; it does not start the camera.
   * **On-demand behaviour:** when the app is in **On demand** mode (`recording_mode=off`) and no viewers are connected, `/control/start` leaves the server and its media routes available but keeps the camera and encoders released, so no video is captured or encoded until a viewer connects. The camera starts when the next HTTP or RTSP viewer connects and is released again about 300 ms after the last viewer disconnects. The on-phone preview, an active recording, a snapshot or a torch-held session still keeps the camera running. `/control/start` does not reconnect RTSP clients disconnected by `/control/stop`; they must reconnect themselves.
-  * **Format:** `application/json` - `{"streaming":true}`
+  * **Format:** `application/json` - the status object described under **Streaming Status** below, with `streamingEnabled` and the deprecated `streaming` alias set to `true`.
 * **Disable Streaming (`/control/stop`, GET or POST)**
   * **Usage:** Stop serving the media routes (`/video/*`, `/audio*`, and the RTSP stream when enabled) without closing the listening port, and force-close any MJPEG, H.264, audio or RTSP viewers that are currently connected. The `/control/*` endpoints remain reachable so streaming can be turned back on remotely. When disabled, media routes return `503 Service Unavailable` with a hint to POST `/control/start`, and RTSP requests are refused. In **On demand** mode the camera is released once the last HTTP or RTSP stream connection is force-closed; a viewer that reconnects while streaming is disabled is refused.
-  * **Format:** `application/json` - `{"streaming":false}`
+  * **Format:** `application/json` - the status object described under **Streaming Status** below, with `streamingEnabled` and the deprecated `streaming` alias set to `false`.
 * **Streaming Status (`/control/status`, GET)**
-  * **Usage:** Query whether streaming is currently enabled. `{"streaming":true}` only means the media routes accept connections; it does not mean the camera is currently capturing. In **On demand** mode with no viewers this is `true` while the camera is released.
-  * **Format:** `application/json` - `{"streaming":<bool>}`
+  * **Usage:** Query whether the media routes are enabled and what the camera is doing. `streamingEnabled` only means the routes accept connections; use `cameraActive` and `viewers` to see live activity. In **On demand** mode with no viewers, `streamingEnabled` is `true` while `cameraActive` is `false`.
+  * **Format:** `application/json`
+    ```json
+    {
+      "streamingEnabled": true,
+      "streaming": true,
+      "cameraActive": false,
+      "viewers": {
+        "mjpeg": 0,
+        "h264": 0,
+        "audio": 0,
+        "rtsp": 0,
+        "total": 0
+      },
+      "recording": false,
+      "mode": "off"
+    }
+    ```
+  * **Fields:**
+    * `streamingEnabled`: The `/control/start` vs `/control/stop` gate. It is also `false` while overheat protection has paused streaming. It does not mean the camera is currently capturing.
+    * `streaming`: **Deprecated** legacy alias that mirrors `streamingEnabled`. It will be removed in a future release; use `streamingEnabled` instead.
+    * `cameraActive`: The camera is open and producing frames, whether because of a viewer, the on-phone preview, a recording, a snapshot, the torch or an always-on mode. It is sampled when the request is handled, so it may briefly remain `true` after `/control/stop` while the camera closes.
+    * `viewers`: Connected consumers: `mjpeg`, `h264`, `audio` and `rtsp` counts, plus `total`. RTSP counts sessions that have requested video.
+    * `recording`: A local MP4 recording is currently active.
+    * `mode`: Camera/recording mode: `off` (On demand), `always_on`, `motion` or `continuous`.
 
 ### 🎛️ Remote Control Commands
 
