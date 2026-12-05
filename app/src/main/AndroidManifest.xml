@@ -20,8 +20,8 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Location: optional, used for the Wi-Fi signal badge on older Android versions and for
-         automatic night mode (sunrise/sunset) on every version. -->
+    <!-- Location: optional, requested only when GPS automatic night mode (sunrise/sunset) is
+         selected. Also used for the Wi-Fi signal badge on older Android versions when granted. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission
@@ -49,6 +49,7 @@
         android:theme="@style/Theme.AndroidIPCamera">
         <activity
             android:name=".activities.MainActivity"
+            android:launchMode="singleTop"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -290,6 +290,19 @@ class StreamingService : LifecycleService() {
         /** Alerts when motion is seen in the always-on and motion-clip modes. */
         private const val MOTION_NOTIFICATION_ID = 2
         private const val MOTION_CHANNEL_ID = "motion_events_channel"
+        /** Prompts for the location runtime permission when GPS night mode is selected. */
+        private const val LOCATION_NOTIFICATION_ID = 4
+        private const val LOCATION_CHANNEL_ID = "location_permission_channel"
+
+        /** Removes the GPS location permission prompt after it is no longer needed. */
+        fun cancelLocationPermissionNotification(context: Context) {
+            try {
+                context.getSystemService(NotificationManager::class.java)
+                    .cancel(LOCATION_NOTIFICATION_ID)
+            } catch (_: Exception) {
+                // The notification service is unavailable; there is nothing to dismiss.
+            }
+        }
         private const val PREF_CAMERA_ID = "camera_id"
         private const val PREF_ONVIF_NAME = "onvif_name"
         private const val PREF_ONVIF_PORT = "onvif_port"
@@ -615,6 +628,14 @@ class StreamingService : LifecycleService() {
     }
 
     /**
+     * Re-evaluates the selected automatic night mode trigger. Called after a runtime permission
+     * was granted so GPS mode can start without waiting for the next polling tick.
+     */
+    fun recheckAutoNightMode() {
+        lifecycleScope.launch(Dispatchers.IO) { evaluateAutoNightMode() }
+    }
+
+    /**
      * The foreground types to claim. Each type is only included when the app holds its runtime
      * permission; otherwise startForeground() rejects the whole call and streaming falls back to
      * a type-less service that loses camera access in the background. Location also keeps
@@ -653,6 +674,60 @@ class StreamingService : LifecycleService() {
             .setDeleteIntent(restartPI)
             .setOngoing(true)
             .build()
+    }
+
+    /**
+     * Asks the user to grant location when GPS night mode is selected but the runtime permission
+     * is missing. A service cannot show a permission dialog itself, so the notification opens
+     * [com.github.digitallyrefined.androidipcamera.activities.MainActivity] with an extra that
+     * requests it there. Uses its own channel so it can be hidden independently.
+     */
+    private fun postLocationPermissionNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel(
+                        LOCATION_CHANNEL_ID,
+                        getString(R.string.notification_location_channel),
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = getString(R.string.notification_location_description)
+                    }
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Location permission notification channel: ${e.message}")
+            }
+        }
+        val contentPI = PendingIntent.getActivity(this, 4,
+            Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java).apply {
+                putExtra(
+                    com.github.digitallyrefined.androidipcamera.activities.MainActivity
+                        .EXTRA_REQUEST_LOCATION_PERMISSION,
+                    true
+                )
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(this, LOCATION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_location_title))
+            .setContentText(getString(R.string.notification_location_text))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
+            .setContentIntent(contentPI)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(LOCATION_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Location permission notification: ${e.message}")
+        }
     }
 
     /**
@@ -3474,10 +3549,7 @@ class StreamingService : LifecycleService() {
             "auto_night_mode" -> {
                 var mode = AutoNightMode.normalizeMode(value)
                 if (mode != AutoNightMode.MODE_OFF) {
-                    if (AutoNightMode.modeIncludesGps(mode) && !AutoNightMode.hasLocationPermission(this)) {
-                        Log.w(TAG, "Ignoring auto_night_mode=$mode: location permission is not granted")
-                        mode = AutoNightMode.MODE_OFF
-                    } else if (mode == AutoNightMode.MODE_LUX && !AutoNightMode.hasLightSensor(this)) {
+                    if (mode == AutoNightMode.MODE_LUX && !AutoNightMode.hasLightSensor(this)) {
                         Log.w(TAG, "Ignoring auto_night_mode=$mode: no ambient light sensor")
                         mode = AutoNightMode.MODE_OFF
                     } else if (mode == AutoNightMode.MODE_CAMERA_AE &&
@@ -3489,6 +3561,16 @@ class StreamingService : LifecycleService() {
                     } else if (!NightMode.supports(this, camId())) {
                         Log.w(TAG, "Ignoring auto_night_mode=$mode: ${camId()} has no night-mode still pipeline")
                         mode = AutoNightMode.MODE_OFF
+                    }
+                    val needsLocation = AutoNightMode.modeIncludesGps(mode) &&
+                        !AutoNightMode.hasLocationPermission(this)
+                    if (needsLocation) {
+                        // Keep the selection and ask from an activity. A service cannot show the
+                        // runtime permission dialog, so the notification opens MainActivity.
+                        Log.w(TAG, "auto_night_mode=$mode is waiting for location permission")
+                        postLocationPermissionNotification()
+                    } else {
+                        cancelLocationPermissionNotification(this)
                     }
                 }
                 // A different trigger is a new automation context; drop any temporary grayscale
