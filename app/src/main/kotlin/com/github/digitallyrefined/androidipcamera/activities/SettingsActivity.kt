@@ -139,25 +139,26 @@ class SettingsActivity : AppCompatActivity() {
             setPreferencesFromResource(R.xml.preferences, rootKey)
 
             findPreference<androidx.preference.ListPreference>("app_language")?.apply {
+                // The locale itself is stored by AppCompat. Keeping this preference
+                // non-persistent lets an untouched install keep following the system
+                // language instead of pinning the language that was active at first launch.
+                isPersistent = false
                 val appLocales = AppCompatDelegate.getApplicationLocales()
-                val currentValue = when {
-                    appLocales.isEmpty -> "system"
-                    appLocales[0]?.language == "zh" -> "zh"
-                    appLocales[0]?.language == "en" -> "en"
-                    else -> "system"
+                val systemLocales = resources.configuration.locales
+                val systemLanguage = if (systemLocales.isEmpty) {
+                    java.util.Locale.getDefault().language
+                } else {
+                    systemLocales[0].language
                 }
+                val effectiveLanguage = if (appLocales.isEmpty) systemLanguage else appLocales[0]?.language
+                val currentValue = if (effectiveLanguage == "zh") "zh" else "en"
                 if (value != currentValue) {
                     value = currentValue
                 }
                 summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
                 setOnPreferenceChangeListener { _, newValue ->
                     val selected = newValue as String
-                    val locales = if (selected == "system") {
-                        LocaleListCompat.getEmptyLocaleList()
-                    } else {
-                        LocaleListCompat.forLanguageTags(selected)
-                    }
-                    AppCompatDelegate.setApplicationLocales(locales)
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(selected))
                     true
                 }
             }

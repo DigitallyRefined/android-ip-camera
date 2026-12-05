@@ -8,7 +8,8 @@
             android:key="app_language"
             android:title="@string/pref_language"
             android:summary="@string/pref_language_summary"
-            android:defaultValue="system"
+            android:defaultValue="en"
+            android:persistent="false"
             android:entries="@array/app_language_entries"
             android:entryValues="@array/app_language_values"
             app:iconSpaceReserved="false" />

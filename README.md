@@ -645,17 +645,22 @@ Outputs are written to `fastlane/metadata/android/en-US/images/phoneScreenshots/
 
 The Android UI, web control panel and documentation website can be translated. A new language needs the matching Android string resources, an optional web strings file and a localized README.
 
+The app follows the device language by default. A language chosen in **Settings → Language** is stored as a per-app language and is also used by the web control panel. There is no separate "system language" entry: leave the selector untouched to keep following the device language.
+
 ### Android app
 
 1. Copy `app/src/main/res/values/strings.xml` into a new resource folder with the Android language qualifier, for example `app/src/main/res/values-de/strings.xml` for German or `app/src/main/res/values-pt-rBR/strings.xml` for Brazilian Portuguese.
 2. Translate the text but keep every `name` attribute and formatting placeholder (`%1$s`, `%2$d`, and so on) unchanged. Strings marked `translatable="false"` do not need translating.
-3. No code change is needed: Android selects the matching `values-<qualifier>` folder from the app's current language.
+3. Register the language in the in-app selector:
+   - Add its BCP 47 tag to `app_language_values` in `app/src/main/res/values/strings.xml`.
+   - Add its display name to `app_language_entries` in the same file, and translate that entry in each `values-<qualifier>/strings.xml`.
+   Android then selects the matching `values-<qualifier>` folder from the app's current language.
 
 To update an existing translation, edit only the matching `values-<qualifier>/strings.xml` file.
 
 ### Web control panel
 
-The English web strings live in `app/src/main/assets/ui/strings.en.json`. The `/ui/strings.json` endpoint selects the file that matches the app's current locale and falls back to English.
+The English web strings live in `app/src/main/assets/ui/strings.en.json`. The `/ui/strings.json` endpoint selects the file that matches the app's current locale — including a language chosen in **Settings → Language** — and falls back to English.
 
 1. Copy `app/src/main/assets/ui/strings.en.json` to `app/src/main/assets/ui/strings.<language-tag>.json`, for example `strings.de.json` or `strings.pt-BR.json`.
 2. Change the `"language"` value to the same BCP 47 tag and translate the values. Keep every key and every `{{placeholder}}` unchanged.
@@ -682,7 +687,8 @@ To update an existing translation, edit `README.<locale>.md` and the matching fi
 
 ### Checking a translation
 
-* Build with the Docker builder (`... debug`) and switch the Android system language, or the per-app language when the device offers it.
+* Build with the Docker builder (`... debug`). The app follows the Android system language by default. To test an explicit language, use **Settings → Language** in the app or, on Android 13 (API 33) and later, Android's per-app language setting (**Settings → Apps → Android IP Camera → Language**) — you do not need to change the device's overall system language. The web control panel follows the same setting.
+* To test the system-language default again, clear the app's per-app language in the Android settings or reinstall the app.
 * Open the web control panel and confirm the text changes. `GET /ui/strings.json` should return the translated object with its `"language"` field set.
 * For the website, run `cd website && npm start -- --locale <locale>` and check the home page and docs, or run `npm run build` to build every configured locale.
 * Compare the translated files against `strings.xml` and `strings.en.json` so no keys or placeholders are missed.
