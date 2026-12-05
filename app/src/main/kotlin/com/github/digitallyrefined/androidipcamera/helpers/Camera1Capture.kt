@@ -66,6 +66,8 @@ class Camera1Capture private constructor(
     /** A restart lock is re-acquiring focus; snapshots must wait for that scan before capturing. */
     @Volatile private var focusRestorePending = false
     @Volatile private var focusRestoreAttempts = 0
+    /** Snapshot completions waiting for the restart focus scan to finish. Main thread only. */
+    private val focusRestoreWaiters = mutableListOf<() -> Unit>()
     /** This lens can only drive the flash if the HAL advertises FLASH_MODE_TORCH. */
     override val hasFlashUnit: Boolean
 
@@ -184,7 +186,7 @@ class Camera1Capture private constructor(
         if (stopped) { onJpeg(null); return }
         // One completion is guaranteed: either the picture callback fires, takePicture throws, or a
         // watchdog bails out — so the caller can never hang and the preview is always resumed.
-        val fired = AtomicBoolean(false)   // guards the AF-callback vs 1200ms-fallback double shoot
+        val fired = AtomicBoolean(false)   // guards the AF-callback vs fallback double shoot
         val done = AtomicBoolean(false)    // guards single completion (picture, error, or timeout)
         val handler = Handler(Looper.getMainLooper())
         fun finish(result: ByteArray?) {
@@ -221,15 +223,24 @@ class Camera1Capture private constructor(
         // scan finishes, otherwise the snapshot would be taken while the lens is still moving.
         if (focusLocked) {
             if (focusRestorePending) {
-                try {
-                    camera.cancelAutoFocus()
-                    camera.autoFocus { _, _ ->
-                        focusRestorePending = false
-                        focusRestoreAttempts = 0
+                val waiter = { shoot() }
+                focusRestoreWaiters.add(waiter)
+                // If the restart scan never completes, stop waiting, run one final AF and capture
+                // after it; a slow focus recovery must not return a permanently blurry snapshot.
+                handler.postDelayed({
+                    focusRestoreWaiters.remove(waiter)
+                    if (!focusRestorePending || stopped) {
                         shoot()
+                        return@postDelayed
                     }
-                    handler.postDelayed({ shoot() }, 1500)                    // fallback if AF never calls back
-                } catch (e: Exception) { shoot() }
+                    focusRestorePending = false
+                    focusRestoreAttempts = 0
+                    try {
+                        camera.cancelAutoFocus()
+                        camera.autoFocus { _, _ -> shoot() }
+                        handler.postDelayed({ shoot() }, 3000)
+                    } catch (e: Exception) { shoot() }
+                }, 5000)
             } else {
                 shoot()
             }
@@ -239,7 +250,7 @@ class Camera1Capture private constructor(
             try {
                 camera.cancelAutoFocus()
                 camera.autoFocus { _, _ -> shoot() }                          // capture the instant AF locks
-                handler.postDelayed({ shoot() }, 1200)                        // fallback if AF never calls back
+                handler.postDelayed({ shoot() }, 3000)                        // fallback if AF never calls back
             } catch (e: Exception) { shoot() }
         }
     }
@@ -339,6 +350,7 @@ class Camera1Capture private constructor(
         manualFocusDistance = null
         focusRestorePending = false
         focusRestoreAttempts = 0
+        notifyFocusWaiters()
         try {
             val p = camera.parameters
             if (p.supportedFocusModes?.contains(Camera.Parameters.FOCUS_MODE_AUTO) == true) {
@@ -366,6 +378,7 @@ class Camera1Capture private constructor(
         focusRestorePending = false
         focusRestoreAttempts = 0
         manualFocusDistance = distance.takeIf { it >= 0f }
+        notifyFocusWaiters()
         val modes = p.supportedFocusModes
         if (distance < 0f) {
             listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)
@@ -395,6 +408,7 @@ class Camera1Capture private constructor(
         focusRestorePending = false
         focusRestoreAttempts = 0
         if (locked) manualFocusDistance = null
+        notifyFocusWaiters()
         val modes = p.supportedFocusModes
         if (locked) {
             listOf(
@@ -442,6 +456,7 @@ class Camera1Capture private constructor(
     private fun startFocusRestore() {
         if (stopped || !focusLocked) {
             focusRestorePending = false
+            notifyFocusWaiters()
             return
         }
         focusRestorePending = true
@@ -472,6 +487,7 @@ class Camera1Capture private constructor(
                 camera.parameters = p
                 focusRestorePending = false
                 Log.i(TAG, "focus restore using fixed mode ${p.focusMode}")
+                notifyFocusWaiters()
             }
         } catch (e: Exception) {
             Log.w(TAG, "focus restore: ${e.message}")
@@ -482,24 +498,38 @@ class Camera1Capture private constructor(
     private fun onFocusRestoreResult(success: Boolean) {
         if (stopped || !focusLocked) {
             focusRestorePending = false
+            notifyFocusWaiters()
             return
         }
         if (success) {
             focusRestorePending = false
             focusRestoreAttempts = 0
             Log.i(TAG, "focus restore AF locked")
+            notifyFocusWaiters()
             return
         }
         if (focusRestoreAttempts >= 2) {
             focusRestorePending = false
             Log.w(TAG, "focus restore AF failed after retries")
+            notifyFocusWaiters()
             return
         }
         focusRestoreAttempts++
         Handler(Looper.getMainLooper()).postDelayed({
-            if (focusLocked && !stopped) startFocusRestore()
-            else focusRestorePending = false
+            if (focusLocked && focusRestorePending && !stopped) startFocusRestore()
+            else {
+                focusRestorePending = false
+                notifyFocusWaiters()
+            }
         }, 700)
+    }
+
+    /** Release snapshots waiting on a restart focus scan. Main thread only. */
+    private fun notifyFocusWaiters() {
+        if (focusRestoreWaiters.isEmpty()) return
+        val waiters = focusRestoreWaiters.toList()
+        focusRestoreWaiters.clear()
+        waiters.forEach { runCatching { it() } }
     }
 
     private fun live(block: (Camera.Parameters) -> Unit) {

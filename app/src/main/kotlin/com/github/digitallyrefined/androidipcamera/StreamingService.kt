@@ -3053,7 +3053,17 @@ class StreamingService : LifecycleService() {
         // has to be re-applied every time an on-demand/idle camera is restarted. The saved dioptre
         // position is what makes the restored lock sharp rather than freezing the new session's
         // default; Camera1 falls back to a one-shot autofocus when it cannot apply a distance.
-        if (focusLock == "true") {
+        //
+        // The idle on-phone preview is the exception: it is only for framing, and applying a saved
+        // lock/manual distance there can leave it permanently blurry (the distance may come from
+        // the other backend on legacy phones, or the scene may have moved). A preview-only session
+        // therefore keeps continuous autofocus; the saved focus is applied as soon as a viewer,
+        // snapshot or recording actually needs frames.
+        val previewOnly = !cameraDemand().frames
+        if (previewOnly && b is CameraXCapture) {
+            b.setManualFocus(-1f)
+            Log.i(TAG, "idle preview: continuous autofocus (saved focus applies when frames are needed)")
+        } else if (focusLock == "true") {
             val distance = when {
                 p.contains("focus_lock_distance_$id") -> p.getString("focus_lock_distance_$id", null)
                 p.contains("focus_lock_distance_$phys") -> p.getString("focus_lock_distance_$phys", null)
