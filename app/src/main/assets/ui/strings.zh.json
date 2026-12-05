@@ -1,5 +1,5 @@
 {
-  "language": "zh",
+  "language": "zh-Hans",
   "app.title": "Android IP 摄像头",
   "audio.micDenied": "未授予麦克风权限，音频已禁用。",
   "audio.unsupported": "当前浏览器不支持音频播放。",

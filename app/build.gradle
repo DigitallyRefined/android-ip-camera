@@ -49,6 +49,14 @@ android {
         }
     }
 
+    // The app switches languages at runtime, so every language must be in the base
+    // bundle. Play Core language splits are not used.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     signingConfigs {
         release {
           if (skipSigning) {

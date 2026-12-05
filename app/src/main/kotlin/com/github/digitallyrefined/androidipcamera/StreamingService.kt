@@ -74,6 +74,10 @@ private typealias RecordingResponse = Triple<Boolean, String, String>
  */
 @Suppress("DEPRECATION")
 class StreamingService : LifecycleService() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleFallback.wrap(newBase))
+    }
+
 
     private val binder = LocalBinder()
     var streamingServerHelper: StreamingServerHelper? = null

@@ -1,6 +1,7 @@
 package com.github.digitallyrefined.androidipcamera.activities
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,7 @@ import com.github.digitallyrefined.androidipcamera.R
 import com.github.digitallyrefined.androidipcamera.StreamingService
 import com.github.digitallyrefined.androidipcamera.helpers.InputValidator
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
+import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 import com.github.digitallyrefined.androidipcamera.helpers.RecordingsHelper
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
 import com.github.digitallyrefined.androidipcamera.helpers.SecureStorage
@@ -40,6 +42,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class SettingsActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleFallback.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportActionBar?.elevation = 0f
@@ -145,13 +151,15 @@ class SettingsActivity : AppCompatActivity() {
                 isPersistent = false
                 val appLocales = AppCompatDelegate.getApplicationLocales()
                 val systemLocales = resources.configuration.locales
-                val systemLanguage = if (systemLocales.isEmpty) {
-                    java.util.Locale.getDefault().language
-                } else {
-                    systemLocales[0].language
+                val effectiveLocale = when {
+                    !appLocales.isEmpty -> appLocales[0]
+                    systemLocales.isEmpty -> java.util.Locale.getDefault()
+                    else -> systemLocales[0]
                 }
-                val effectiveLanguage = if (appLocales.isEmpty) systemLanguage else appLocales[0]?.language
-                val currentValue = if (effectiveLanguage == "zh") "zh" else "en"
+                // The app ships Simplified Chinese only. LocaleFallback maps any zh-*
+                // context to zh-Hans, so report all Chinese locales as zh-Hans.
+                val isChinese = effectiveLocale?.language == "zh"
+                val currentValue = if (isChinese) "zh-Hans" else "en"
                 if (value != currentValue) {
                     value = currentValue
                 }

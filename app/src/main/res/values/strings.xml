@@ -6,9 +6,8 @@
         <item>简体中文</item>
     </string-array>
     <string-array name="app_language_values" translatable="false">
-        <item>system</item>
         <item>en</item>
-        <item>zh</item>
+        <item>zh-Hans</item>
     </string-array>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
