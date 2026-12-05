@@ -61,6 +61,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** (success, httpStatusLine, jsonBody) */
 private typealias RecordingResponse = Triple<Boolean, String, String>
@@ -2770,6 +2772,7 @@ class StreamingService : LifecycleService() {
         }
         return out[0]?.let {
             val target = nightCaptureSize
+            val q = quantizedRotation(readRotatePref())
             transformSnapshot(
                 it.jpeg,
                 readRotatePref(),
@@ -2778,6 +2781,8 @@ class StreamingService : LifecycleService() {
                 it.rotationDegrees,
                 target?.width ?: 0,
                 target?.height ?: 0,
+                cropAspectWidth = target?.let { t -> if (q % 180 == 0) t.width else t.height } ?: 0,
+                cropAspectHeight = target?.let { t -> if (q % 180 == 0) t.height else t.width } ?: 0,
             )
         }
     }
@@ -3224,6 +3229,7 @@ class StreamingService : LifecycleService() {
                 val targetCameraId = target.second
                 val key = if (targetFront) "front" else "back"
                 val hadViewers = hasActiveClients() || currentSurfaceProvider != null
+                val snapshotRes = snapshotResolutionFor(targetCameraId)
 
                 // Switch to the target camera, capture, then restore the original stream / stop.
                 fun captureViaRebind(): ByteArray? {
@@ -3231,7 +3237,9 @@ class StreamingService : LifecycleService() {
                     val origCameraId = selectedCameraId
                     selectCamera(targetFront, targetCameraId)
                     switchAndWait(force = true, deadline)   // starts the camera even with no live viewers
-                    val jpeg = backend?.let { captureFrom(it, key, deadline) }
+                    val jpeg = backend?.let {
+                        captureFrom(it, key, deadline, scaleToStream = snapshotRes == "stream")
+                    }
                     frontFacing = orig
                     selectedCameraId = origCameraId
                     launchMain {
@@ -3249,7 +3257,7 @@ class StreamingService : LifecycleService() {
                     // "stream": reuse the last streamed frame (no camera rebind); "max": full-res capture.
                     val prefs = PreferenceManager.getDefaultSharedPreferences(this)
                     val idForPref = targetCameraId ?: key
-                    val res = prefs.getString("snapshot_res_$idForPref", "max")
+                    val res = snapshotRes
                     if (res == "stream") {
                         // Only trust the cached stream frame while it's actually fresh — with no live
                         // MJPEG viewers no frames are being encoded, so it could be minutes old.
@@ -3272,7 +3280,12 @@ class StreamingService : LifecycleService() {
                             waited += 100
                         }
                         if (live.hasProducedFrame) {
-                            return captureFrom(live, key, deadline) ?: freshCached(key)
+                            return captureFrom(
+                                live,
+                                key,
+                                deadline,
+                                scaleToStream = snapshotRes == "stream",
+                            ) ?: freshCached(key)
                         }
                         // Only a settled session says something about Camera2: not one replaced during the
                         // wait (a viewer restart), not one a start in flight is still measuring (it records
@@ -3282,13 +3295,56 @@ class StreamingService : LifecycleService() {
                         }
                         return captureViaRebind()
                     }
-                    return captureFrom(live, key, deadline) ?: freshCached(key)
+                    return captureFrom(
+                        live,
+                        key,
+                        deadline,
+                        scaleToStream = snapshotRes == "stream",
+                    ) ?: freshCached(key)
                 }
                 return captureViaRebind()
             } finally {
                 snapshotInProgress = false
             }
         }
+    }
+
+    /**
+     * Snapshot resolution for a camera, checking the stored/token/physical preference keys the web
+     * panel and the snapshot path can each use. Without this, the dropdown can show "stream" while
+     * the capture reads a different key and falls back to "max".
+     */
+    private fun snapshotResolutionFor(cameraId: String?): String {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val bases = linkedSetOf<String>()
+        fun sameCamera(a: String?, b: String?): Boolean {
+            if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+            return a == b || a.substringAfter(':') == b.substringAfter(':')
+        }
+        fun addBasis(id: String?) {
+            if (id.isNullOrBlank()) return
+            bases.add(id)
+            val phys = id.substringAfter(':', id)
+            if (phys.isNotBlank()) bases.add(phys)
+        }
+        // Only aliases that refer to the requested camera: a snapshot of another lens must not
+        // inherit this lens's stored mode.
+        addBasis(cameraId)
+        if (cameraId == null) {
+            addBasis(selectedCameraId)
+            addBasis(prefs.getString(PREF_CAMERA_ID, null))
+            addBasis(camId())
+        } else {
+            if (sameCamera(cameraId, selectedCameraId)) addBasis(selectedCameraId)
+            val stored = prefs.getString(PREF_CAMERA_ID, null)
+            if (sameCamera(cameraId, stored)) addBasis(stored)
+            if (sameCamera(cameraId, camId())) addBasis(camId())
+        }
+        for (base in bases) {
+            val value = prefs.getString("snapshot_res_$base", null)
+            if (value == "max" || value == "stream") return value
+        }
+        return "max"
     }
 
     /** Last good capture for [key], but only if it is still fresh enough to count as "now". */
@@ -3360,11 +3416,25 @@ class StreamingService : LifecycleService() {
     }
 
     /** Take one still from [b] (the backend autofocuses internally). Blocks the caller on a latch. */
-    private fun captureFrom(b: CaptureBackend, key: String, deadlineMs: Long): ByteArray? {
+    private fun captureFrom(
+        b: CaptureBackend,
+        key: String,
+        deadlineMs: Long,
+        scaleToStream: Boolean = false,
+    ): ByteArray? {
         // A capture can fail transiently (camera mid-restart, another still's restore rebind still
         // running, HAL briefly busy). Retry cheaply until the deadline rather than giving up on the
         // first miss, and always capture from the CURRENT backend — a restart/fallback can swap it
         // mid-snapshot, and a stale released instance can only fail.
+        val rotate = readRotatePref()
+        val quantized = quantizedRotation(rotate)
+        val stream = desiredSize()
+        val (preCropW, preCropH) = CameraGlPipe.frameSize(stream.width, stream.height, quantized)
+        val crop = readCropPref()
+        val mirror = readMirrorPref()
+        val scaleBounds = if (scaleToStream) crop?.outputSize(preCropW, preCropH) else null
+        val scaleWidth = if (scaleToStream) scaleBounds?.width ?: preCropW else 0
+        val scaleHeight = if (scaleToStream) scaleBounds?.height ?: preCropH else 0
         var result: ByteArray? = null
         while (System.currentTimeMillis() < deadlineMs) {
             val target = backend ?: b
@@ -3373,7 +3443,18 @@ class StreamingService : LifecycleService() {
             launchMain { target.captureStill { out[0] = it; latch.countDown() } }
             val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(100L)
             try { latch.await(remaining, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
-            result = out[0]?.let { transformSnapshot(it, readRotatePref(), readMirrorPref(), readCropPref()) }
+            result = out[0]?.let {
+                transformSnapshot(
+                    it,
+                    rotate,
+                    mirror,
+                    crop,
+                    cropAspectWidth = preCropW,
+                    cropAspectHeight = preCropH,
+                    scaleWidth = scaleWidth,
+                    scaleHeight = scaleHeight,
+                )
+            }
             if (result != null) break
             try { Thread.sleep(150) } catch (_: Exception) {}
         }
@@ -3401,9 +3482,14 @@ class StreamingService : LifecycleService() {
         sensorRotationDegrees: Int = 0,
         targetWidth: Int = 0,
         targetHeight: Int = 0,
+        cropAspectWidth: Int = 0,
+        cropAspectHeight: Int = 0,
+        scaleWidth: Int = 0,
+        scaleHeight: Int = 0,
     ): ByteArray {
         val angle = ((degrees % 360) + 360) % 360
-        if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0) return jpeg
+        val scaling = scaleWidth > 0 && scaleHeight > 0
+        if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0 && !scaling) return jpeg
         return try {
             val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
             val allocated = LinkedHashSet<Bitmap>()
@@ -3430,6 +3516,41 @@ class StreamingService : LifecycleService() {
                         current = transformed
                     }
                 }
+                if (crop != null && cropAspectWidth > 0 && cropAspectHeight > 0) {
+                    // The crop rectangle was selected on the live stream. A max-resolution still
+                    // often has a different aspect ratio (e.g. 4:3 sensor vs 16:9 stream), so the
+                    // same normalised rectangle would cover a larger scene area. Center-crop the
+                    // still to the stream's pre-crop shape first so the selected crop matches what
+                    // the preview showed.
+                    val targetAspect = cropAspectWidth.toFloat() / cropAspectHeight
+                    val sourceAspect = current.width.toFloat() / current.height
+                    if (targetAspect > 0f && abs(sourceAspect - targetAspect) > 0.005f) {
+                        val srcW = current.width
+                        val srcH = current.height
+                        val newW: Int
+                        val newH: Int
+                        if (sourceAspect > targetAspect) {
+                            newH = srcH
+                            newW = (srcH * targetAspect).roundToInt().coerceIn(2, srcW)
+                        } else {
+                            newW = srcW
+                            newH = (srcW / targetAspect).roundToInt().coerceIn(2, srcH)
+                        }
+                        if (newW < srcW || newH < srcH) {
+                            val centered = Bitmap.createBitmap(
+                                current,
+                                (srcW - newW) / 2,
+                                (srcH - newH) / 2,
+                                newW,
+                                newH,
+                            )
+                            if (centered !== current) {
+                                allocated.add(centered)
+                                current = centered
+                            }
+                        }
+                    }
+                }
                 if (crop != null) {
                     val bounds = crop.pixelBounds(current.width, current.height)
                     if (bounds.width < current.width || bounds.height < current.height) {
@@ -3438,6 +3559,13 @@ class StreamingService : LifecycleService() {
                             allocated.add(cropped)
                             current = cropped
                         }
+                    }
+                }
+                if (scaling && (current.width != scaleWidth || current.height != scaleHeight)) {
+                    val scaled = Bitmap.createScaledBitmap(current, scaleWidth, scaleHeight, true)
+                    if (scaled !== current) {
+                        allocated.add(scaled)
+                        current = scaled
                     }
                 }
                 if (current === decoded) return jpeg
@@ -3849,10 +3977,23 @@ class StreamingService : LifecycleService() {
             "snapshot_res" -> {
                 if (value == "max" || value == "stream") {
                     val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-                    val sid = camId()
-                    prefs.edit { putString("snapshot_res_$sid", value) }
-                    val phys = sid.substringAfter(':', sid)
-                    if (phys.isNotBlank() && phys != sid) prefs.edit { putString("snapshot_res_$phys", value) }
+                    // The selected camera can be stored as a logical token ("0:2") while the
+                    // snapshot path uses the openable id ("2"), so write every alias. Otherwise
+                    // the dropdown can show one mode while /video/snapshot reads another key and
+                    // silently falls back to "max".
+                    val bases = linkedSetOf<String>()
+                    fun addBasis(id: String?) {
+                        if (id.isNullOrBlank()) return
+                        bases.add(id)
+                        val phys = id.substringAfter(':', id)
+                        if (phys.isNotBlank()) bases.add(phys)
+                    }
+                    addBasis(id)
+                    addBasis(camId())
+                    prefs.edit { bases.forEach { putString("snapshot_res_$it", value) } }
+                    // A cached image may be the other resolution; force the next request to capture
+                    // with the mode the dropdown now shows.
+                    snapCache.clear()
                 }
             }
             "camera" -> {
@@ -4108,6 +4249,9 @@ class StreamingService : LifecycleService() {
                 CropRegion.write(prefs, id, region)
                 glPipe?.crop = region
                 cameraXGlPipe?.crop = region
+                // A cached snapshot still has the previous crop/aspect; do not serve it after the
+                // user changes the selection.
+                snapCache.clear()
                 // The surface encoder frame follows the crop's aspect ratio, so it needs rebuilding;
                 // MJPEG and the byte-buffer H.264 path pick the new region up on the next frame.
                 // Never restart while recording — that would end the clip.
