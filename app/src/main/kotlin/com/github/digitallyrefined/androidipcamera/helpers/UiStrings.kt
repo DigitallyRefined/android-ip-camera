@@ -1,6 +1,7 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
 import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
@@ -17,6 +18,10 @@ object UiStrings {
     private const val FALLBACK_LANGUAGE = "en"
 
     fun currentLocale(context: Context): Locale {
+        val appLocales = AppCompatDelegate.getApplicationLocales()
+        if (!appLocales.isEmpty) {
+            appLocales[0]?.let { return it }
+        }
         val locales = context.resources.configuration.locales
         return if (locales.isEmpty) Locale.getDefault() else locales[0]
     }

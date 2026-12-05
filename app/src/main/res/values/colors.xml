@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ui_background">#FFFFFF</color>
+    <color name="ui_surface">#FFFFFF</color>
+    <color name="ui_accent">#2563EB</color>
+    <color name="ui_accent_dark">#1D4ED8</color>
+    <color name="ui_text_primary">#111827</color>
+    <color name="ui_text_secondary">#6B7280</color>
+    <color name="ui_divider">#E5E7EB</color>
+    <color name="ui_overlay_fill">#99111827</color>
+    <color name="ui_overlay_stroke">#33FFFFFF</color>
+    <color name="ui_overlay_ripple">#40FFFFFF</color>
+</resources>

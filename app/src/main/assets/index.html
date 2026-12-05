@@ -47,7 +47,7 @@
     }
 
     /* Sponsor button in the top-right corner, matching the website's pill. */
-    .sponsor-link {
+    .support-link {
       display: inline-flex;
       align-items: center;
       gap: 5px;
@@ -62,14 +62,14 @@
       transition: background 0.2s, color 0.2s, border-color 0.2s;
     }
 
-    .sponsor-link:hover {
+    .support-link:hover {
       background: #8fb8ff;
       border-color: #8fb8ff;
       color: #0b1220;
       text-decoration: none;
     }
 
-    .sponsor-link:focus-visible {
+    .support-link:focus-visible {
       outline: 2px solid #a8ccff;
       outline-offset: 2px;
     }
@@ -601,7 +601,7 @@
         font-size: 13px;
       }
 
-      .header-actions .sponsor-link {
+      .header-actions .support-link {
         padding: 8px 10px;
         font-size: 13px;
       }
@@ -666,11 +666,20 @@
         white-space: nowrap;
       }
 
-      .header-actions .sponsor-link {
+      .header-actions .support-link {
         flex: none;
         padding: 8px 8px;
         font-size: 12px;
       }
+    }
+
+    .ui-icon {
+      width: 1em;
+      height: 1em;
+      vertical-align: -0.15em;
+      margin-right: 0.35em;
+      display: inline-block;
+      flex-shrink: 0;
     }
   </style>
 </head>
@@ -682,10 +691,9 @@
       <button id='fitBtn' class='btn active' onclick='setView("fit")' data-i18n="header.fit"></button>
       <button id='origBtn' class='btn' onclick='setView("original")' data-i18n="header.original"></button>
       <button id='fullscreenBtn' class='btn' onclick='toggleFullscreen()' data-i18n="header.fullscreen"></button>
-      <a id='sponsorBtn' class='sponsor-link' href='https://github.com/sponsors/DigitallyRefined'
+      <a id='supportBtn' class='support-link' href='https://github.com/sponsors/DigitallyRefined'
         target='_blank' rel='noopener noreferrer'
-        data-i18n-title="header.sponsorTitle" data-i18n="header.sponsor"
-        style='display: none;'></a>
+        data-i18n-title="header.sponsorTitle" data-i18n="header.sponsor"></a>
     </div>
   </div>
 
@@ -1272,10 +1280,87 @@
       return value.replace(/\{\{(\w+)\}\}/g, (_, name) => params[name] ?? `{{${name}}}`);
     }
 
+    const UI_ICONS = {
+      x: '<path d="M18 6 6 18M6 6l12 12"/>',
+      crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
+      zapOff: '<path d="M10.513 4.856 13.12 2.17a.5.5 0 0 1 .86.46l-1.377 4.317"/><path d="M15.656 10H20a1 1 0 0 1 .78 1.63l-1.72 1.773"/><path d="M16.273 16.273 10.88 21.83a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14H4a1 1 0 0 1-.78-1.63l4.507-4.643"/><path d="m2 2 20 20"/>',
+      zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+      mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
+      lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      volume2: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+      volumeX: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>',
+      moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      record: '<circle cx="12" cy="12" r="8" fill="#ef4444" stroke="#ef4444"/>',
+      stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
+      camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+      maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+      heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+      alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+      timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
+      battery: '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><line x1="6" x2="6" y1="11" y2="13"/><line x1="10" x2="10" y1="11" y2="13"/><line x1="14" x2="14" y1="11" y2="13"/>',
+      batteryLow: '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><line x1="6" x2="6" y1="11" y2="13" stroke="#ef4444"/>',
+      text: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+      calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+      thermometer: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
+      clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+      wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>'
+    };
+
+    const KEY_ICON_MAP = {
+      'camera.cancelCrop': 'x',
+      'camera.crop': 'crop',
+      'camera.flashOff': 'zapOff',
+      'camera.flashOn': 'zap',
+      'camera.holdToTalk': 'mic',
+      'camera.lockFocus': 'lock',
+      'camera.muteAudio': 'volume2',
+      'camera.nightSightMode': 'moon',
+      'camera.record': 'record',
+      'camera.takeSnapshot': 'camera',
+      'camera.talking': 'record',
+      'camera.unmuteAudio': 'volumeX',
+      'header.fullscreen': 'maximize',
+      'header.sponsor': 'heart',
+      'recording.stopContinuous': 'stop',
+      'recordings.alwaysOnHeatTitle': 'alert',
+      'recordings.closeSettings': 'settings',
+      'recordings.settings': 'settings',
+      'snapshot.countdown': 'timer',
+      'stream.osdBattery': 'battery',
+      'stream.osdBurn': 'text',
+      'stream.osdCameraName': 'camera',
+      'stream.osdDate': 'calendar',
+      'stream.osdTemperature': 'thermometer',
+      'stream.osdTime': 'clock',
+      'stream.osdWifi': 'wifi',
+      'stream.overheatWarningTitle': 'alert'
+    };
+
+    function iconSvg(name) {
+      const body = UI_ICONS[name];
+      if (!body) return '';
+      return `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+    }
+
+    function setIconText(el, iconName, text) {
+      if (!el) return;
+      if (iconName && UI_ICONS[iconName]) {
+        el.innerHTML = iconSvg(iconName);
+        el.appendChild(document.createTextNode(text));
+      } else {
+        el.textContent = text;
+      }
+    }
+
+    function setTranslatedIcon(el, key, params = {}) {
+      setIconText(el, KEY_ICON_MAP[key], t(key, params));
+    }
+
     function applyTranslations() {
       document.querySelectorAll('[data-i18n]').forEach(element => {
         const key = element.dataset.i18n;
-        if (key) element.textContent = t(key);
+        if (key) setTranslatedIcon(element, key);
       });
       document.querySelectorAll('[data-i18n-title]').forEach(element => {
         element.title = t(element.dataset.i18nTitle);
@@ -1363,7 +1448,7 @@
       const open = forceOpen !== undefined ? !!forceOpen : panel.style.display === 'none';
       panel.style.display = open ? '' : 'none';
       if (button) {
-        button.textContent = open ? t('recordings.closeSettings') : t('recordings.settings');
+        setTranslatedIcon(button, open ? 'recordings.closeSettings' : 'recordings.settings');
         button.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
     }
@@ -1526,7 +1611,7 @@
       streamContainer.classList.toggle('cropping', cropMode);
       const btn = getElById('cropBtn');
       if (btn) {
-        btn.textContent = cropMode ? t('camera.cancelCrop') : t('camera.crop');
+        setTranslatedIcon(btn, cropMode ? 'camera.cancelCrop' : 'camera.crop');
         btn.classList.toggle('active', cropMode);
       }
       syncCropOverlay();
@@ -1721,9 +1806,7 @@
     }
 
     function updateMuteButton() {
-      muteBtn.textContent = audioOn
-        ? t('camera.muteAudio')
-        : t('camera.unmuteAudio');
+      setTranslatedIcon(muteBtn, audioOn ? 'camera.muteAudio' : 'camera.unmuteAudio');
 
       audioControls.style.display = audioOn
         ? 'block'
@@ -1745,9 +1828,7 @@
       const visible = hasFlash || deviceHasFlash || torchState === 'on';
       flashBtn.style.display = visible ? 'inline-block' : 'none';
       if (visible) {
-        flashBtn.textContent = (torchState === 'on')
-          ? t('camera.flashOff')
-          : t('camera.flashOn');
+        setTranslatedIcon(flashBtn, (torchState === 'on') ? 'camera.flashOff' : 'camera.flashOn');
       }
     }
 
@@ -3276,12 +3357,14 @@
       overheatPauseInput.addEventListener('change', updateHeatWarnings);
     }
 
-    // The sponsor button is opt-out through the app's "Hide Sponsor" setting.
+    // The sponsor button is opt-out through the app's "Hide Sponsor" setting. It stays visible
+    // when the setting is absent or false, and is hidden only when explicitly enabled.
     function applySponsorVisibility(settings) {
-      if (!settings) return;
-      const sponsor = getElById('sponsorBtn');
-      if (!sponsor) return;
-      sponsor.style.display = settings.hideSponsor ? 'none' : '';
+      const support = getElById('supportBtn');
+      if (!support) return;
+      const value = settings ? settings.hideSponsor : undefined;
+      const hidden = value === true || value === 'true' || value === 1 || value === '1';
+      support.style.display = hidden ? 'none' : '';
     }
 
     // MJPEG's estimate (and the Auto summary) depends on the frame rate: rebuild both on change.
@@ -4331,11 +4414,7 @@
           batteryEl.style.display = 'none';
         } else {
           batteryEl.style.display = 'flex';
-          let batteryEmoji = '🔋';
-          if (data.batteryPercent < 15) {
-            batteryEmoji = '🪫';
-          }
-          batteryEl.innerHTML = `${batteryEmoji} ${data.batteryPercent}%`;
+          setIconText(batteryEl, data.batteryPercent < 15 ? 'batteryLow' : 'battery', `${data.batteryPercent}%`);
         }
       }
 
@@ -4344,15 +4423,14 @@
           wifiEl.style.display = 'none';
         } else {
           wifiEl.style.display = 'flex';
-          let wifiEmoji = '📶';
-          wifiEl.innerHTML = `${wifiEmoji} ${data.wifiStrength}%`;
+          setIconText(wifiEl, 'wifi', `${data.wifiStrength}%`);
         }
       }
 
       if (tempEl) {
         if (typeof data.temperatureC === 'number' && isFinite(data.temperatureC)) {
           tempEl.style.display = 'flex';
-          tempEl.innerHTML = `🌡️ ${Math.round(data.temperatureC)}°C`;
+          setIconText(tempEl, 'thermometer', `${Math.round(data.temperatureC)}°C`);
         } else {
           tempEl.style.display = 'none';
         }
@@ -4443,7 +4521,8 @@
           const mins = Math.floor(secs / 60);
           const remSecs = secs % 60;
           const timeStr = `${mins}:${remSecs < 10 ? '0' : ''}${remSecs}`;
-          toggleBtn.textContent = isRecording ? `⏹️ ${timeStr}` : t('recording.stopContinuous');
+          if (isRecording) setIconText(toggleBtn, 'stop', timeStr);
+          else setTranslatedIcon(toggleBtn, 'recording.stopContinuous');
           toggleBtn.title = t('recording.stopTitle');
           toggleBtn.style.background = '#d32f2f';
           toggleBtn.style.borderColor = '#b71c1c';
@@ -4454,14 +4533,14 @@
         const remSecs = secs % 60;
         const timeStr = `${mins}:${remSecs < 10 ? '0' : ''}${remSecs}`;
         if (toggleBtn) {
-          toggleBtn.textContent = `⏹️ ${timeStr}`;
+          setIconText(toggleBtn, 'stop', timeStr);
           toggleBtn.title = '';
           toggleBtn.style.background = '#d32f2f';
           toggleBtn.style.borderColor = '#b71c1c';
         }
       } else {
         if (toggleBtn) {
-          toggleBtn.textContent = t('camera.record');
+          setTranslatedIcon(toggleBtn, 'camera.record');
           toggleBtn.title = '';
           toggleBtn.style.background = '';
           toggleBtn.style.borderColor = '';
@@ -4534,7 +4613,7 @@
         try { localStorage.setItem('snapTimerSecs', String(secs)); } catch (_) {}
         let remaining = secs;
         const btn = getElById('snapBtn');
-        btn.textContent = t('snapshot.countdown', { seconds: remaining });
+        setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
         btn.style.background = '#d32f2f';
         btn.style.borderColor = '#b71c1c';
         snapWin = window.open('', '_blank');
@@ -4551,7 +4630,7 @@
             }
             resetSnapButton();
           } else {
-            btn.textContent = t('snapshot.countdown', { seconds: remaining });
+            setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
           }
         }, 1000);
       } else {
@@ -4561,7 +4640,7 @@
 
     function resetSnapButton() {
       const btn = getElById('snapBtn');
-      btn.textContent = t('camera.takeSnapshot');
+      setTranslatedIcon(btn, 'camera.takeSnapshot');
       btn.style.background = '';
       btn.style.borderColor = '';
     }
@@ -4603,7 +4682,7 @@
       const btn = getElById('pttBtn');
       if (!btn) return;
       btn.classList.toggle('ptt-active', active);
-      btn.textContent = active ? t('camera.talking') : t('camera.holdToTalk');
+      setTranslatedIcon(btn, active ? 'camera.talking' : 'camera.holdToTalk');
     }
 
     function startTalk() {
