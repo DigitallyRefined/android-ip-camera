@@ -2013,6 +2013,20 @@ class StreamingServerHelper(
                 AutoNightMode.formatScheduleTime(AutoNightMode.scheduleEndMinutes(context))
             else -> null
         }
+        // The stored camera id may be a logical token ("0:2") while the snapshot path uses the
+        // openable id ("2"). Check every alias so the panel and /video/snapshot agree on the mode.
+        val snapshotResBases = linkedSetOf<String>()
+        fun addSnapshotBasis(id: String?) {
+            if (id.isNullOrBlank()) return
+            snapshotResBases.add(id)
+            val phys = id.substringAfter(':', id)
+            if (phys.isNotBlank()) snapshotResBases.add(phys)
+        }
+        addSnapshotBasis(storedCameraId)
+        addSnapshotBasis(cameraId)
+        val snapshotRes = snapshotResBases.firstNotNullOfOrNull { base ->
+            prefs.getString("snapshot_res_$base", null)?.takeIf { it == "max" || it == "stream" }
+        } ?: "max"
         return StreamSettings(
             cameraId = cameraId,
             resolution = quality,
@@ -2021,7 +2035,7 @@ class StreamingServerHelper(
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),
             audioGain = prefs.getString("audio_gain", "1.0") ?: "1.0",
-            snapshotRes = prefs.getString("snapshot_res_$cameraId", "max") ?: "max",
+            snapshotRes = snapshotRes,
             motionDetectionEnabled = MotionMonitor.motionDetectionEnabled(context),
             notifyOnMotion = MotionMonitor.notifyEnabled(context),
             motionSensitivity = prefs.getString(MotionMonitor.PREF_SENSITIVITY, MotionMonitor.DEFAULT_SENSITIVITY.toString())
