@@ -36,8 +36,12 @@
     <!-- Hardware NVRs subscribe to ONVIF events with a plain-HTTP ConsumerReference on the
          LAN, so outbound wsnt:Notify POSTs must be allowed to use cleartext. The camera's
          own endpoints remain plain HTTP unless TLS is enabled in Settings. -->
+    <!-- localeConfig populates the Android 13+ per-app language list. Older versions ignore
+         it and use AppCompat's autoStoreLocales instead. -->
     <application
         android:usesCleartextTraffic="true"
+        android:localeConfig="@xml/locales_config"
+        tools:ignore="UnusedAttribute"
         android:label="Android IP Camera"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
