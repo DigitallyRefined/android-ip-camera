@@ -2,7 +2,6 @@
 <resources>
     <color name="ui_background">#FFFFFF</color>
     <color name="ui_surface">#FFFFFF</color>
-    <color name="ui_surface_subtle">#F8FAFC</color>
     <color name="ui_accent">#2563EB</color>
     <color name="ui_accent_dark">#1D4ED8</color>
     <color name="ui_text_primary">#111827</color>

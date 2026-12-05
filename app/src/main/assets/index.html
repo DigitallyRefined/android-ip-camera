@@ -47,7 +47,7 @@
     }
 
     /* Sponsor button in the top-right corner, matching the website's pill. */
-    .sponsor-link {
+    .support-link {
       display: inline-flex;
       align-items: center;
       gap: 5px;
@@ -62,14 +62,14 @@
       transition: background 0.2s, color 0.2s, border-color 0.2s;
     }
 
-    .sponsor-link:hover {
+    .support-link:hover {
       background: #8fb8ff;
       border-color: #8fb8ff;
       color: #0b1220;
       text-decoration: none;
     }
 
-    .sponsor-link:focus-visible {
+    .support-link:focus-visible {
       outline: 2px solid #a8ccff;
       outline-offset: 2px;
     }
@@ -601,7 +601,7 @@
         font-size: 13px;
       }
 
-      .header-actions .sponsor-link {
+      .header-actions .support-link {
         padding: 8px 10px;
         font-size: 13px;
       }
@@ -666,7 +666,7 @@
         white-space: nowrap;
       }
 
-      .header-actions .sponsor-link {
+      .header-actions .support-link {
         flex: none;
         padding: 8px 8px;
         font-size: 12px;
@@ -691,10 +691,9 @@
       <button id='fitBtn' class='btn active' onclick='setView("fit")' data-i18n="header.fit"></button>
       <button id='origBtn' class='btn' onclick='setView("original")' data-i18n="header.original"></button>
       <button id='fullscreenBtn' class='btn' onclick='toggleFullscreen()' data-i18n="header.fullscreen"></button>
-      <a id='sponsorBtn' class='sponsor-link' href='https://github.com/sponsors/DigitallyRefined'
+      <a id='supportBtn' class='support-link' href='https://github.com/sponsors/DigitallyRefined'
         target='_blank' rel='noopener noreferrer'
-        data-i18n-title="header.sponsorTitle" data-i18n="header.sponsor"
-        style='display: none;'></a>
+        data-i18n-title="header.sponsorTitle" data-i18n="header.sponsor"></a>
     </div>
   </div>
 
@@ -1354,14 +1353,14 @@
       }
     }
 
-    function setTranslated(el, key, params = {}) {
+    function setTranslatedIcon(el, key, params = {}) {
       setIconText(el, KEY_ICON_MAP[key], t(key, params));
     }
 
     function applyTranslations() {
       document.querySelectorAll('[data-i18n]').forEach(element => {
         const key = element.dataset.i18n;
-        if (key) setTranslated(element, key);
+        if (key) setTranslatedIcon(element, key);
       });
       document.querySelectorAll('[data-i18n-title]').forEach(element => {
         element.title = t(element.dataset.i18nTitle);
@@ -1449,7 +1448,7 @@
       const open = forceOpen !== undefined ? !!forceOpen : panel.style.display === 'none';
       panel.style.display = open ? '' : 'none';
       if (button) {
-        setTranslated(button, open ? 'recordings.closeSettings' : 'recordings.settings');
+        setTranslatedIcon(button, open ? 'recordings.closeSettings' : 'recordings.settings');
         button.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
     }
@@ -1612,7 +1611,7 @@
       streamContainer.classList.toggle('cropping', cropMode);
       const btn = getElById('cropBtn');
       if (btn) {
-        setTranslated(btn, cropMode ? 'camera.cancelCrop' : 'camera.crop');
+        setTranslatedIcon(btn, cropMode ? 'camera.cancelCrop' : 'camera.crop');
         btn.classList.toggle('active', cropMode);
       }
       syncCropOverlay();
@@ -1807,7 +1806,7 @@
     }
 
     function updateMuteButton() {
-      setTranslated(muteBtn, audioOn ? 'camera.muteAudio' : 'camera.unmuteAudio');
+      setTranslatedIcon(muteBtn, audioOn ? 'camera.muteAudio' : 'camera.unmuteAudio');
 
       audioControls.style.display = audioOn
         ? 'block'
@@ -1829,7 +1828,7 @@
       const visible = hasFlash || deviceHasFlash || torchState === 'on';
       flashBtn.style.display = visible ? 'inline-block' : 'none';
       if (visible) {
-        setTranslated(flashBtn, (torchState === 'on') ? 'camera.flashOff' : 'camera.flashOn');
+        setTranslatedIcon(flashBtn, (torchState === 'on') ? 'camera.flashOff' : 'camera.flashOn');
       }
     }
 
@@ -3358,12 +3357,14 @@
       overheatPauseInput.addEventListener('change', updateHeatWarnings);
     }
 
-    // The sponsor button is opt-out through the app's "Hide Sponsor" setting.
+    // The sponsor button is opt-out through the app's "Hide Sponsor" setting. It stays visible
+    // when the setting is absent or false, and is hidden only when explicitly enabled.
     function applySponsorVisibility(settings) {
-      if (!settings) return;
-      const sponsor = getElById('sponsorBtn');
-      if (!sponsor) return;
-      sponsor.style.display = settings.hideSponsor ? 'none' : '';
+      const support = getElById('supportBtn');
+      if (!support) return;
+      const value = settings ? settings.hideSponsor : undefined;
+      const hidden = value === true || value === 'true' || value === 1 || value === '1';
+      support.style.display = hidden ? 'none' : '';
     }
 
     // MJPEG's estimate (and the Auto summary) depends on the frame rate: rebuild both on change.
@@ -4521,7 +4522,7 @@
           const remSecs = secs % 60;
           const timeStr = `${mins}:${remSecs < 10 ? '0' : ''}${remSecs}`;
           if (isRecording) setIconText(toggleBtn, 'stop', timeStr);
-          else setTranslated(toggleBtn, 'recording.stopContinuous');
+          else setTranslatedIcon(toggleBtn, 'recording.stopContinuous');
           toggleBtn.title = t('recording.stopTitle');
           toggleBtn.style.background = '#d32f2f';
           toggleBtn.style.borderColor = '#b71c1c';
@@ -4539,7 +4540,7 @@
         }
       } else {
         if (toggleBtn) {
-          setTranslated(toggleBtn, 'camera.record');
+          setTranslatedIcon(toggleBtn, 'camera.record');
           toggleBtn.title = '';
           toggleBtn.style.background = '';
           toggleBtn.style.borderColor = '';
@@ -4612,7 +4613,7 @@
         try { localStorage.setItem('snapTimerSecs', String(secs)); } catch (_) {}
         let remaining = secs;
         const btn = getElById('snapBtn');
-        setTranslated(btn, 'snapshot.countdown', { seconds: remaining });
+        setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
         btn.style.background = '#d32f2f';
         btn.style.borderColor = '#b71c1c';
         snapWin = window.open('', '_blank');
@@ -4629,7 +4630,7 @@
             }
             resetSnapButton();
           } else {
-            setTranslated(btn, 'snapshot.countdown', { seconds: remaining });
+            setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
           }
         }, 1000);
       } else {
@@ -4639,7 +4640,7 @@
 
     function resetSnapButton() {
       const btn = getElById('snapBtn');
-      setTranslated(btn, 'camera.takeSnapshot');
+      setTranslatedIcon(btn, 'camera.takeSnapshot');
       btn.style.background = '';
       btn.style.borderColor = '';
     }
@@ -4681,7 +4682,7 @@
       const btn = getElById('pttBtn');
       if (!btn) return;
       btn.classList.toggle('ptt-active', active);
-      setTranslated(btn, active ? 'camera.talking' : 'camera.holdToTalk');
+      setTranslatedIcon(btn, active ? 'camera.talking' : 'camera.holdToTalk');
     }
 
     function startTalk() {
