@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
+import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 
 /**
  * Offers to start the streaming service after the device boots, when the "start_on_boot"
@@ -74,6 +75,7 @@ class BootReceiver : BroadcastReceiver() {
 
     /** Notification shown after boot on Android 14+, where streaming must be started in the app. */
     private fun postStartNotification(context: Context) {
+        val localized = LocaleFallback.wrap(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -85,10 +87,10 @@ class BootReceiver : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                context.getString(R.string.notification_start_on_boot_channel),
+                localized.getString(R.string.notification_start_on_boot_channel),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = context.getString(R.string.notification_start_on_boot_description)
+                description = localized.getString(R.string.notification_start_on_boot_description)
             }
             context.getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(channel)
@@ -103,13 +105,13 @@ class BootReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(localized, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.notification_app_name))
-            .setContentText(context.getString(R.string.notification_tap_to_start))
+            .setContentTitle(localized.getString(R.string.notification_app_name))
+            .setContentText(localized.getString(R.string.notification_tap_to_start))
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    context.getString(R.string.notification_start_on_boot_bigtext)
+                    localized.getString(R.string.notification_start_on_boot_bigtext)
                 )
             )
             .setContentIntent(contentIntent)
