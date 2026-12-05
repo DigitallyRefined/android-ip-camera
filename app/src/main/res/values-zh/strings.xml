@@ -9,7 +9,7 @@
     <string name="could_not_share_url">无法分享 %1$s</string>
     <string name="exit_app">退出应用</string>
     <string name="help">帮助</string>
-    <string name="location_permission_denied">未授予位置权限，自动夜视模式已禁用</string>
+    <string name="location_permission_denied">未授予位置权限，GPS 自动夜视模式无法获取位置</string>
     <string name="microphone_permission_denied">未授予麦克风权限，音频推流已禁用</string>
     <string name="no_clients_message">当前无用户连接，请访问下方网址启动摄像头</string>
     <string name="no_web_browser_found">未找到浏览器应用</string>
@@ -17,6 +17,10 @@
     <string name="notification_camera_running">摄像头服务正在后台运行</string>
     <string name="notification_camera_streaming">Android IP 摄像头正在推流</string>
     <string name="notification_channel_streaming">推流服务</string>
+    <string name="notification_location_channel">位置权限</string>
+    <string name="notification_location_description">GPS 日出/日落自动夜视需要位置权限时显示</string>
+    <string name="notification_location_text">点击以允许 GPS 日出/日落自动夜视使用位置信息</string>
+    <string name="notification_location_title">需要位置权限</string>
     <string name="notification_motion_channel">移动侦测事件</string>
     <string name="notification_motion_text">Android IP 摄像头检测到画面移动</string>
     <string name="notification_motion_title">检测到移动</string>

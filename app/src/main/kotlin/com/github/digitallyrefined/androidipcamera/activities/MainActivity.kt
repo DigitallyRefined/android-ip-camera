@@ -35,6 +35,7 @@ import androidx.preference.PreferenceManager
 import com.github.digitallyrefined.androidipcamera.R
 import com.github.digitallyrefined.androidipcamera.StreamingService
 import com.github.digitallyrefined.androidipcamera.databinding.ActivityMainBinding
+import com.github.digitallyrefined.androidipcamera.helpers.AutoNightMode
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelConfig
@@ -52,6 +53,8 @@ class MainActivity : AppCompatActivity() {
     private var streamingService: StreamingService? = null
     private var isBound = false
     private var hasRequestedPermissions = false
+    private var locationPermissionRequested = false
+    private var pendingLocationPermissionRequest = false
     private var userHiddenPreview = false
     /** True only while the activity is resumed, so a client callback cannot reattach the preview while backgrounded. */
     private var activityResumed = false
@@ -190,6 +193,13 @@ class MainActivity : AppCompatActivity() {
             finish()
         }
 
+        // Opening the app from the GPS notification asks for location directly. A normal launch
+        // only asks when GPS night mode is already selected, so location is never requested just
+        // because the app started.
+        if (intent?.getBooleanExtra(EXTRA_REQUEST_LOCATION_PERMISSION, false) == true) {
+            requestLocationPermissionIfNeeded(force = true)
+        }
+
         ContextCompat.registerReceiver(this, cameraRestartReceiver, IntentFilter("com.github.digitallyrefined.androidipcamera.RESTART_CAMERA"), ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(this, closeAppReceiver, IntentFilter("com.github.digitallyrefined.androidipcamera.CLOSE_APP"), ContextCompat.RECEIVER_NOT_EXPORTED)
 
@@ -320,9 +330,22 @@ class MainActivity : AppCompatActivity() {
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_REQUEST_LOCATION_PERMISSION, false)) {
+            requestLocationPermissionIfNeeded(force = true)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        if (pendingLocationPermissionRequest) {
+            requestLocationPermissionIfNeeded(force = true)
+        } else {
+            requestLocationPermissionIfNeeded()
+        }
         if (isBound && !userHiddenPreview) {
             val hasClients = streamingService?.hasActiveClients() == true
             if (hasClients) {
@@ -615,10 +638,12 @@ class MainActivity : AppCompatActivity() {
                 if (!hasAudioPermission()) {
                     Toast.makeText(this, getString(R.string.microphone_permission_denied), Toast.LENGTH_LONG).show()
                 }
-                if (!hasLocationPermission()) {
-                    Toast.makeText(this, getString(R.string.location_permission_denied), Toast.LENGTH_LONG).show()
-                }
                 startService()
+                if (pendingLocationPermissionRequest) {
+                    requestLocationPermissionIfNeeded(force = true)
+                } else {
+                    requestLocationPermissionIfNeeded()
+                }
             } else {
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle(R.string.permissions_required_title)
@@ -634,9 +659,42 @@ class MainActivity : AppCompatActivity() {
                     }
                     .show()
             }
+        } else if (requestCode == REQUEST_CODE_LOCATION_PERMISSION) {
+            if (!hasLocationPermission()) {
+                Toast.makeText(this, getString(R.string.location_permission_denied), Toast.LENGTH_LONG).show()
+            } else {
+                // GPS night mode can now use the foreground location service type and resolve a fix
+                // immediately instead of waiting for the next polling tick.
+                streamingService?.ensureForegroundTypes(force = true)
+                streamingService?.recheckAutoNightMode()
+            }
         }
 
         checkNotificationChannelEnabled()
+    }
+
+    /**
+     * Asks for location only when a GPS night mode is selected, or when [force] is set by the
+     * notification posted for that mode. The initial launch request deliberately excludes location
+     * so apps that only use manual or non-GPS automation are never asked for it.
+     */
+    private fun requestLocationPermissionIfNeeded(force: Boolean = false) {
+        if (hasLocationPermission()) {
+            StreamingService.cancelLocationPermissionNotification(this)
+            return
+        }
+        if (!force) {
+            if (!AutoNightMode.modeIncludesGps(AutoNightMode.mode(this))) return
+            if (locationPermissionRequested) return
+        }
+        if (!allPermissionsGranted()) {
+            // The required camera/notification request is still in flight; retry after it succeeds.
+            pendingLocationPermissionRequest = true
+            return
+        }
+        locationPermissionRequested = true
+        pendingLocationPermissionRequest = false
+        ActivityCompat.requestPermissions(this, LOCATION_PERMISSIONS, REQUEST_CODE_LOCATION_PERMISSION)
     }
 
     private fun getLocalIpAddress(): String {
@@ -770,6 +828,10 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "MainActivity"
         private const val REQUEST_CODE_PERMISSIONS = 10
+        private const val REQUEST_CODE_LOCATION_PERMISSION = 11
+        /** Intent extra used by the GPS permission notification to open the permission dialog. */
+        const val EXTRA_REQUEST_LOCATION_PERMISSION =
+            "com.github.digitallyrefined.androidipcamera.REQUEST_LOCATION_PERMISSION"
         private const val PREF_HIDE_SPONSOR = "hide_sponsor"
         private const val SPONSOR_URL = "https://github.com/sponsors/DigitallyRefined"
         private val REQUIRED_PERMISSIONS = when {
@@ -792,16 +854,17 @@ class MainActivity : AppCompatActivity() {
         private val OPTIONAL_PERMISSIONS = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(
                 Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.NEARBY_WIFI_DEVICES,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
+                Manifest.permission.NEARBY_WIFI_DEVICES
             )
         } else {
             arrayOf(
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
+                Manifest.permission.RECORD_AUDIO
             )
         }
+        /** Location is requested on demand, only after a GPS night mode is selected. */
+        private val LOCATION_PERMISSIONS = arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
     }
 }

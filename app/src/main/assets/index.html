@@ -2455,11 +2455,14 @@
         const start = typeof night.autoStart === 'string' ? night.autoStart : '';
         const end = typeof night.autoEnd === 'string' ? night.autoEnd : '';
         const acquiring = nightModeTruthy(night.autoLocationAcquiring);
-        windowEl.textContent = start && end
-          ? t('night.window', { start, end })
-          : acquiring
-            ? t('night.windowAcquiring')
-            : t('night.windowUnknown');
+        const locationDenied = autoNightModeIncludesGps(mode) && !autoNightLocationGranted;
+        windowEl.textContent = locationDenied
+          ? t('night.windowLocationDenied')
+          : start && end
+            ? t('night.window', { start, end })
+            : acquiring
+              ? t('night.windowAcquiring')
+              : t('night.windowUnknown');
         windowEl.title = t('night.windowTitle');
       }
       const lux = getElById('autoNightLux');
@@ -2595,11 +2598,6 @@
     function setAutoNightMode(value) {
       const select = getElById('autoNightModeSelect');
       const mode = normalizeAutoNightMode(value);
-      if (mode !== 'off' && autoNightModeIncludesGps(mode) && !autoNightLocationGranted) {
-        if (select) select.value = autoNightModeValue;
-        alert(t('autoNight.gpsPermission'));
-        return;
-      }
       if (mode === 'lux' && !autoNightLuxAvailable) {
         if (select) select.value = autoNightModeValue;
         alert(t('autoNight.noLux'));
@@ -2610,11 +2608,17 @@
         alert(t('autoNight.cameraAeOnDemand'));
         return;
       }
+      const needsGpsPermission = mode !== 'off' &&
+        autoNightModeIncludesGps(mode) && !autoNightLocationGranted;
       autoNightModeValue = mode;
       if (select) select.value = mode;
       updateAutoNightRows(mode);
       updateTorchHint();
       sendControl('auto_night_mode', mode);
+      // The service posts a notification that opens the phone app, because a runtime permission
+      // dialog can only be shown by an activity. The selected mode stays active so it can start
+      // working as soon as the permission is granted.
+      if (needsGpsPermission) alert(t('autoNight.gpsPermission'));
       setTimeout(() => loadDeviceInfo(true), 800);
       if (autoNightModeIncludesGps(mode)) setTimeout(() => loadDeviceInfo(true), 12000);
     }

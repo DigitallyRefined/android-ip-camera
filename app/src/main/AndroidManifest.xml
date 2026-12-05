@@ -20,8 +20,8 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Location: optional, used for the Wi-Fi signal badge on older Android versions and for
-         automatic night mode (sunrise/sunset) on every version. -->
+    <!-- Location: optional, requested only when GPS automatic night mode (sunrise/sunset) is
+         selected. Also used for the Wi-Fi signal badge on older Android versions when granted. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission
@@ -36,8 +36,12 @@
     <!-- Hardware NVRs subscribe to ONVIF events with a plain-HTTP ConsumerReference on the
          LAN, so outbound wsnt:Notify POSTs must be allowed to use cleartext. The camera's
          own endpoints remain plain HTTP unless TLS is enabled in Settings. -->
+    <!-- localeConfig populates the Android 13+ per-app language list. Older versions ignore
+         it and use AppCompat's autoStoreLocales instead. -->
     <application
         android:usesCleartextTraffic="true"
+        android:localeConfig="@xml/locales_config"
+        tools:ignore="UnusedAttribute"
         android:label="Android IP Camera"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -45,6 +49,7 @@
         android:theme="@style/Theme.AndroidIPCamera">
         <activity
             android:name=".activities.MainActivity"
+            android:launchMode="singleTop"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
