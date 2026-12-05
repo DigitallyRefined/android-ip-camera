@@ -37,6 +37,7 @@ import androidx.camera.core.Preview
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.graphics.scale
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
@@ -3562,7 +3563,7 @@ class StreamingService : LifecycleService() {
                     }
                 }
                 if (scaling && (current.width != scaleWidth || current.height != scaleHeight)) {
-                    val scaled = Bitmap.createScaledBitmap(current, scaleWidth, scaleHeight, true)
+                    val scaled = current.scale(scaleWidth, scaleHeight)
                     if (scaled !== current) {
                         allocated.add(scaled)
                         current = scaled
