@@ -2432,6 +2432,15 @@ class StreamingService : LifecycleService() {
             h264.setEncoder(null)
         }
 
+        // A driver that rejected the mask-capable shader must not silently stream unmasked H.264.
+        if (PrivacyMaskState.active.isNotEmpty() && cameraXGlPipe?.maskShaderSupported == false) {
+            Log.w(TAG, "GL mask shader unavailable; switching H.264 to the software YUV path")
+            h264?.setEncoder(null)
+            cameraXGlPipe?.stop()
+            cameraXGlPipe = null
+            h264SurfaceProvider = null
+        }
+
         val showScreenPreview = demand.screenPreview
         backend = CameraXCapture(
             this, this, frontFacing, selectedCameraId, want, streamFps(),
