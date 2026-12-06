@@ -158,6 +158,7 @@ class H264StreamingEncoder(
             encConfig.bitrateMode,
         ) { d, k, pts -> broadcastH264(d, k, pts) }
         attachOverlay(enc)
+        enc.privacyZones = PrivacyMaskState.active
         h264HardwareEncoder = enc
         enc.requestKeyFrame()
         streamingServerHelper?.resetH264Wait()
@@ -167,6 +168,12 @@ class H264StreamingEncoder(
     /** Wire the shared OSD renderer into an encoder created here or by the camera backend. */
     fun attachOverlay(enc: H264HardwareEncoder) {
         enc.overlayProvider = { w, h -> overlayRenderer?.frame(w, h) }
+        enc.privacyZones = PrivacyMaskState.active
+    }
+
+    /** Re-read the privacy masks after a settings change. */
+    fun updatePrivacyZones() {
+        h264HardwareEncoder?.privacyZones = PrivacyMaskState.active
     }
 
     /**

@@ -1705,6 +1705,9 @@ class StreamingServerHelper(
         val osd: CameraOsd.Settings,
         /** Battery temperature in °C at which streaming pauses; 0 disables the guard. */
         val overheatPauseC: Int,
+        /** Privacy-mask master switch and the zones (normalised to the displayed picture). */
+        val maskingEnabled: Boolean,
+        val maskingZones: List<MaskZone>,
         /** The "Hide Sponsor" setting: hides the sponsor button in the app and the web UI. */
         val hideSponsor: Boolean,
     )
@@ -1878,6 +1881,8 @@ class StreamingServerHelper(
                     put("name", settings.osd.cameraName)
                 })
                 put("overheatPauseC", settings.overheatPauseC)
+                put("maskingEnabled", settings.maskingEnabled)
+                put("maskingZones", JSONArray(PrivacySettings.toJson(settings.maskingZones)))
                 // Donors can opt out of the sponsor button in the app and the web UI.
                 put("hideSponsor", settings.hideSponsor)
                 put("streamBitrateKbps", JSONObject().apply {
@@ -2170,6 +2175,8 @@ class StreamingServerHelper(
             nightAutoFlashSeconds = NightMode.autoFlashSeconds(context),
             osd = CameraOsd.read(prefs),
             overheatPauseC = OverheatProtection.stored(prefs),
+            maskingEnabled = prefs.getBoolean(PrivacySettings.PREF_ENABLED, false),
+            maskingZones = PrivacySettings.zones(prefs),
             hideSponsor = prefs.getBoolean("hide_sponsor", false),
         )
     }

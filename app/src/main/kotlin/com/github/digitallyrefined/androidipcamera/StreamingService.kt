@@ -486,6 +486,7 @@ class StreamingService : LifecycleService() {
         CameraLightMeter.reset()
         refreshFlashSuppression()
         nightModeEnabled = NightMode.isActive(this)
+        PrivacyMaskState.refresh(this)
         applyGrayscaleState()
         // Retry an unknown or expired GPS position right away when the app process starts instead
         // of inheriting the previous run's backoff. A fresh 24-hour fix is kept.
@@ -2191,6 +2192,7 @@ class StreamingService : LifecycleService() {
                     it.denoise = effectiveDenoise()
                     it.grayscale = readGrayscalePref()
                     it.crop = readCropPref()
+                    it.privacyMasks = PrivacyMaskState.active
                     it.overlayRenderer = osdRenderer
                     it.start()
                     cameraXGlPipe = it
@@ -2971,6 +2973,16 @@ class StreamingService : LifecycleService() {
         cameraXGlPipe?.denoise = strength
     }
 
+    /** Push the cached mask list into every live path without restarting the camera. */
+    private fun applyPrivacyMaskState() {
+        val zones = PrivacyMaskState.active
+        glPipe?.privacyMasks = zones
+        cameraXGlPipe?.privacyMasks = zones
+        h264StreamingEncoder?.updatePrivacyZones()
+        // Snapshots are cached; a mask change must invalidate them.
+        snapCache.clear()
+    }
+
     /**
      * Grayscale Night Mode applies to the GL video pipe as well as the night still loop. The legacy
      * live night profile always removes colour for noise reduction; the stored setting only controls
@@ -3051,6 +3063,7 @@ class StreamingService : LifecycleService() {
             it.denoise = effectiveDenoise()
             it.grayscale = readGrayscalePref()
             it.crop = readCropPref()
+            it.privacyMasks = PrivacyMaskState.active
             it.overlayRenderer = osdRenderer
             it.start()
             // Camera1 renders at [cameraSize]; the pipe turns that frame into [frame].
@@ -3555,7 +3568,10 @@ class StreamingService : LifecycleService() {
     ): ByteArray {
         val angle = ((degrees % 360) + 360) % 360
         val scaling = scaleWidth > 0 && scaleHeight > 0
-        if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0 && !scaling) return jpeg
+        val maskZones = PrivacyMaskState.active
+        if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0 && !scaling &&
+            maskZones.isEmpty()
+        ) return jpeg
         return try {
             val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
             val allocated = LinkedHashSet<Bitmap>()
@@ -3632,6 +3648,13 @@ class StreamingService : LifecycleService() {
                     if (scaled !== current) {
                         allocated.add(scaled)
                         current = scaled
+                    }
+                }
+                if (maskZones.isNotEmpty()) {
+                    val masked = PrivacyMasker.applyBitmap(current, maskZones)
+                    if (masked !== current) {
+                        allocated.add(masked)
+                        current = masked
                     }
                 }
                 if (current === decoded) return jpeg
@@ -4229,6 +4252,20 @@ class StreamingService : LifecycleService() {
             }
             "osd_camera_name" -> {
                 prefs.edit { putString(CameraOsd.PREF_CAMERA_NAME, CameraOsd.sanitizeName(value)) }
+            }
+            "masking_enabled" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(PrivacySettings.PREF_ENABLED, next) }
+                PrivacyMaskState.refresh(this)
+                applyPrivacyMaskState()
+            }
+            "masking_zones" -> {
+                val zones = PrivacySettings.parseZones(value)
+                PrivacySettings.writeZones(prefs, zones)
+                // A zones write always turns the feature on; the separate switch can still turn it off.
+                prefs.edit { putBoolean(PrivacySettings.PREF_ENABLED, true) }
+                PrivacyMaskState.refresh(this)
+                applyPrivacyMaskState()
             }
             "overheat_pause_c" -> {
                 val threshold = OverheatProtection.parse(value) ?: return

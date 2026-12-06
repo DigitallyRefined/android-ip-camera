@@ -61,6 +61,16 @@ class CameraGlPipe(
     private var program = 0
     private var aPos = 0; private var aTex = 0; private var uST = 0; private var uMirror = 0
     private var uDenoise = 0; private var uTexel = 0; private var uGrayscale = 0
+    private var uMaskCount = 0
+    private var uContent = 0
+    private var uTexSize = 0
+    private var uOutSize = 0
+    private val uMaskRect = IntArray(MASK_SLOTS)
+    private val uMaskType = IntArray(MASK_SLOTS)
+    private val uMaskParam = IntArray(MASK_SLOTS)
+    /** Set when the driver rejected the mask-capable shader; masks then need the CPU path. */
+    @Volatile var maskShaderSupported = true
+        private set
     /** Shared burned-in OSD renderer (null disables the overlay). */
     @Volatile var overlayRenderer: CameraOverlayRenderer? = null
     private var overlayProgram = 0
@@ -81,6 +91,8 @@ class CameraGlPipe(
     @Volatile var rotation: Int = 0
     /** Rectangle of the displayed (rotated, mirrored) picture to keep; null keeps the whole frame. */
     @Volatile var crop: CropRegion? = null
+    /** Privacy masks in displayed-picture space, applied before the OSD. */
+    @Volatile var privacyMasks: List<MaskZone> = emptyList()
     @Volatile var frameWidth: Int = 0
     @Volatile var frameHeight: Int = 0
     /** Elapsed realtime of the last camera frame, see CameraXCapture.lastFrameAtMs. */
@@ -316,6 +328,48 @@ class CameraGlPipe(
         val texW = if (frameWidth > 0) frameWidth else width
         val texH = if (frameHeight > 0) frameHeight else height
         GLES20.glUniform2f(uTexel, 1f / texW, 1f / texH)
+        // Mask geometry is picture-relative: the letterboxed content rect, or the whole surface
+        // when a crop has expanded the selected region to fill it.
+        val maskContentX = if (cropRegion != null) 0 else contentX
+        val maskContentY = if (cropRegion != null) 0 else contentY
+        val maskContentW = if (cropRegion != null) outW else contentW
+        val maskContentH = if (cropRegion != null) outH else contentH
+        if (uContent >= 0) {
+            GLES20.glUniform2f(uOutSize, outW.toFloat(), outH.toFloat())
+            GLES20.glUniform4f(
+                uContent,
+                maskContentX.toFloat() / outW,
+                maskContentY.toFloat() / outH,
+                maskContentW.toFloat() / outW,
+                maskContentH.toFloat() / outH,
+            )
+            GLES20.glUniform2f(uTexSize, texW.toFloat(), texH.toFloat())
+            val zones = if (maskShaderSupported) privacyMasks.take(MASK_SLOTS) else emptyList()
+            GLES20.glUniform1f(uMaskCount, zones.size.toFloat())
+            zones.forEachIndexed { i, zone ->
+                GLES20.glUniform4f(
+                    uMaskRect[i],
+                    zone.x,
+                    zone.y,
+                    (zone.x + zone.width).coerceAtMost(1f),
+                    (zone.y + zone.height).coerceAtMost(1f),
+                )
+                when (zone.type) {
+                    MaskType.BLACKOUT -> {
+                        GLES20.glUniform1f(uMaskType[i], 1f)
+                        GLES20.glUniform1f(uMaskParam[i], 0f)
+                    }
+                    MaskType.PIXELATE -> {
+                        GLES20.glUniform1f(uMaskType[i], 2f)
+                        GLES20.glUniform1f(uMaskParam[i], zone.pixelateSize.toFloat())
+                    }
+                    MaskType.BLUR -> {
+                        GLES20.glUniform1f(uMaskType[i], 3f)
+                        GLES20.glUniform1f(uMaskParam[i], zone.blurRadius.toFloat())
+                    }
+                }
+            }
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -443,8 +497,48 @@ class CameraGlPipe(
         return p
     }
 
-    private fun buildProgram(): Int {        val vs = "attribute vec4 aPos; attribute vec4 aTex; uniform mat4 uST; varying vec2 vTex;\n" +
-                 "void main(){ gl_Position = aPos; vTex = (uST * aTex).xy; }"
+    private fun buildProgram(): Int {        val vs = "attribute vec4 aPos; attribute vec4 aTex; uniform mat4 uST; varying vec2 vTex; varying vec2 vPos;\n" +
+                 "void main(){ gl_Position = aPos; vTex = (uST * aTex).xy; vPos = vec2((aPos.x + 1.0) * 0.5, (1.0 - aPos.y) * 0.5); }"
+        // Unrolled mask blocks: each uniform array element is indexed by a literal, which keeps
+        // GLSL ES 1.00 drivers happy (many reject a loop variable as a uniform-array index).
+        val maskLogic = buildString {
+            for (i in 0 until MASK_SLOTS) {
+                append(
+                    """
+                    if (!masked && uMaskCount > ${i}.5) {
+                        vec4 mr = uMaskRect[$i];
+                        if (pc.x >= mr.x && pc.x < mr.z && pc.y >= mr.y && pc.y < mr.w) {
+                            float mt = uMaskType[$i];
+                            float mp = uMaskParam[$i];
+                            vec2 contentPx = max(vec2(1.0), uContent.zw * uOutSize);
+                            if (mt < 1.5) {
+                                outRgb = vec3(0.0);
+                            } else if (mt < 2.5) {
+                                vec2 texBlock = vec2(max(mp, 2.0)) * uTexSize / contentPx;
+                                vec2 q = (floor(tc / max(texBlock, vec2(0.000001))) + 0.5) * max(texBlock, vec2(0.000001));
+                                outRgb = texture2D(sTex, q).rgb;
+                            } else {
+                                float scale = max(uTexSize.x / contentPx.x, uTexSize.y / contentPx.y);
+                                vec2 d = uTexel * max(mp, 1.0) * scale;
+                                vec3 s = texture2D(sTex, tc).rgb;
+                                s += texture2D(sTex, tc + vec2(-d.x, 0.0)).rgb;
+                                s += texture2D(sTex, tc + vec2( d.x, 0.0)).rgb;
+                                s += texture2D(sTex, tc + vec2(0.0, -d.y)).rgb;
+                                s += texture2D(sTex, tc + vec2(0.0,  d.y)).rgb;
+                                s += texture2D(sTex, tc + vec2(-d.x, -d.y)).rgb;
+                                s += texture2D(sTex, tc + vec2( d.x, -d.y)).rgb;
+                                s += texture2D(sTex, tc + vec2(-d.x,  d.y)).rgb;
+                                s += texture2D(sTex, tc + vec2( d.x,  d.y)).rgb;
+                                outRgb = s / 9.0;
+                            }
+                            masked = true;
+                        }
+                    }
+                    """.trimIndent(),
+                )
+                append('\n')
+            }
+        }
         // Optional edge-preserving (bilateral) filter. It only runs when uDenoise > 0, so the
         // default pipeline keeps its single texture fetch. The GL thread updates uDenoise and
         // uTexel per frame, letting the web slider change the radius without a camera restart.
@@ -456,11 +550,19 @@ class CameraGlPipe(
             #extension GL_OES_EGL_image_external : require
             precision highp float;
             varying vec2 vTex;
+            varying vec2 vPos;
             uniform samplerExternalOES sTex;
             uniform float uMirror;
             uniform float uDenoise;
             uniform float uGrayscale;
             uniform vec2 uTexel;
+            uniform vec2 uOutSize;
+            uniform vec4 uContent;
+            uniform vec2 uTexSize;
+            uniform float uMaskCount;
+            uniform vec4 uMaskRect[$MASK_SLOTS];
+            uniform float uMaskType[$MASK_SLOTS];
+            uniform float uMaskParam[$MASK_SLOTS];
 
             vec4 tap(vec2 uv, vec3 c, float k) {
                 vec3 s = texture2D(sTex, uv).rgb;
@@ -534,6 +636,11 @@ class CameraGlPipe(
                     float luma = dot(outRgb, vec3(0.299, 0.587, 0.114));
                     outRgb = vec3(luma);
                 }
+                vec2 pc = (vPos - uContent.xy) / max(uContent.zw, vec2(0.000001));
+                bool masked = false;
+                if (pc.x >= 0.0 && pc.x <= 1.0 && pc.y >= 0.0 && pc.y <= 1.0) {
+                    $maskLogic
+                }
                 gl_FragColor = vec4(outRgb, 1.0);
             }
         """.trimIndent()
@@ -560,6 +667,18 @@ class CameraGlPipe(
         uDenoise = GLES20.glGetUniformLocation(p, "uDenoise")
         uGrayscale = GLES20.glGetUniformLocation(p, "uGrayscale")
         uTexel = GLES20.glGetUniformLocation(p, "uTexel")
+        uMaskCount = GLES20.glGetUniformLocation(p, "uMaskCount")
+        uContent = GLES20.glGetUniformLocation(p, "uContent")
+        uTexSize = GLES20.glGetUniformLocation(p, "uTexSize")
+        uOutSize = GLES20.glGetUniformLocation(p, "uOutSize")
+        for (i in 0 until MASK_SLOTS) {
+            uMaskRect[i] = GLES20.glGetUniformLocation(p, "uMaskRect[$i]")
+            uMaskType[i] = GLES20.glGetUniformLocation(p, "uMaskType[$i]")
+            uMaskParam[i] = GLES20.glGetUniformLocation(p, "uMaskParam[$i]")
+        }
+        // The passthrough fallback has no mask uniforms. Remember that so the caller can force
+        // the CPU H.264 path when privacy masks are enabled.
+        maskShaderSupported = shaderKind != "passthrough"
         return p
     }
 
@@ -634,6 +753,9 @@ class CameraGlPipe(
 
     companion object {
         private const val TAG = "CameraGlPipe"
+
+        /** Privacy masks the shader can apply in one pass. */
+        private const val MASK_SLOTS = 8
 
         /**
          * From the EGL_ANDROID_recordable extension. The constant is only exposed as an

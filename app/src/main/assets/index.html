@@ -1130,6 +1130,18 @@
               </div>
             </div>
 
+            <div id="maskingSection">
+              <p class="group-title" data-i18n="stream.privacyMasks"></p>
+              <label style="margin:0 0 10px;">
+                <input type="checkbox" id="maskingEnabledCheckbox"
+                  onchange="setMaskingEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                <span style="vertical-align:middle;" data-i18n="stream.privacyMasksEnable"></span>
+              </label>
+              <div id="maskZonesList"></div>
+              <button class="btn" type="button" onclick="addMaskZone()" data-i18n="stream.privacyMasksAdd"></button>
+              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.privacyMasksHint"></div>
+            </div>
+
             <details id="substreamSection" class="advanced-stream" style="display:none">
               <summary data-i18n="stream.rtspSubstream"></summary>
 
@@ -3371,6 +3383,149 @@
       updateStatusOverlayVisibility();
     }
 
+    // ---- Privacy masks ----
+    let maskZones = [];
+
+    function maskZoneDefaults() {
+      return {
+        id: 'mask-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        label: '',
+        enabled: true,
+        type: 'blackout',
+        x: 0.1, y: 0.1, width: 0.25, height: 0.25,
+        pixelateSize: 16, blurRadius: 10,
+      };
+    }
+
+    function applyMaskSettings(settings) {
+      if (!settings) return;
+      const list = Array.isArray(settings.maskingZones) ? settings.maskingZones : [];
+      maskZones = list.map(z => ({
+        id: String(z.id || ('mask-' + Math.random())),
+        label: String(z.label || ''),
+        enabled: z.enabled !== false,
+        type: ['blackout', 'pixelate', 'blur'].includes(String(z.type)) ? String(z.type) : 'blackout',
+        x: Number(z.x) || 0,
+        y: Number(z.y) || 0,
+        width: Number(z.width) || 0.25,
+        height: Number(z.height) || 0.25,
+        pixelateSize: Number(z.pixelateSize) || 16,
+        blurRadius: Number(z.blurRadius) || 10,
+      }));
+      const checkbox = getElById('maskingEnabledCheckbox');
+      if (checkbox && settings.maskingEnabled !== undefined) {
+        checkbox.checked = settings.maskingEnabled === true || settings.maskingEnabled === 'true' ||
+          settings.maskingEnabled === 1 || settings.maskingEnabled === '1';
+      }
+      renderMaskZones();
+    }
+
+    function renderMaskZones() {
+      const host = getElById('maskZonesList');
+      if (!host) return;
+      host.innerHTML = '';
+      if (!maskZones.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.style.cssText = 'margin:0 0 10px; font-size:12px; color:#ccc';
+        empty.textContent = t('stream.privacyMasksEmpty');
+        host.appendChild(empty);
+        return;
+      }
+      maskZones.forEach((zone, index) => {
+        const card = document.createElement('div');
+        card.className = 'setting-group';
+        card.style.cssText = 'padding:10px; margin-bottom:10px; border:1px solid rgba(255,255,255,.12); border-radius:10px;';
+        const top = document.createElement('div');
+        top.style.cssText = 'display:flex; gap:8px; align-items:center; margin-bottom:8px;';
+        const enabled = document.createElement('input');
+        enabled.type = 'checkbox';
+        enabled.checked = zone.enabled;
+        enabled.onchange = () => { zone.enabled = enabled.checked; saveMaskZones(); };
+        const title = document.createElement('strong');
+        title.textContent = zone.label || t('stream.privacyMasksZone', { value: index + 1 });
+        title.style.flex = '1';
+        const del = document.createElement('button');
+        del.className = 'btn';
+        del.type = 'button';
+        del.textContent = t('stream.privacyMasksDelete');
+        del.onclick = () => { maskZones = maskZones.filter(z => z.id !== zone.id); saveMaskZones(); };
+        top.appendChild(enabled);
+        top.appendChild(title);
+        top.appendChild(del);
+        card.appendChild(top);
+
+        const typeRow = document.createElement('label');
+        typeRow.textContent = t('stream.privacyMasksType');
+        const type = document.createElement('select');
+        [['blackout', 'stream.privacyMasksBlackout'], ['pixelate', 'stream.privacyMasksPixelate'], ['blur', 'stream.privacyMasksBlur']].forEach(([value, key]) => {
+          const opt = document.createElement('option');
+          opt.value = value;
+          opt.textContent = t(key);
+          if (zone.type === value) opt.selected = true;
+          type.appendChild(opt);
+        });
+        type.onchange = () => { zone.type = type.value; saveMaskZones(); };
+        typeRow.appendChild(type);
+        card.appendChild(typeRow);
+
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;';
+        [['x', 'stream.privacyMasksX'], ['y', 'stream.privacyMasksY'], ['width', 'stream.privacyMasksWidth'], ['height', 'stream.privacyMasksHeight']].forEach(([key, labelKey]) => {
+          const label = document.createElement('label');
+          label.textContent = t(labelKey);
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = '0';
+          input.max = '1';
+          input.step = '0.01';
+          input.value = String(zone[key]);
+          input.onchange = () => {
+            zone[key] = Math.max(0, Math.min(1, parseFloat(input.value) || 0));
+            saveMaskZones();
+          };
+          label.appendChild(input);
+          grid.appendChild(label);
+        });
+        card.appendChild(grid);
+
+        const effectKey = zone.type === 'pixelate' ? 'pixelateSize' : (zone.type === 'blur' ? 'blurRadius' : null);
+        if (effectKey) {
+          const label = document.createElement('label');
+          label.textContent = t(effectKey === 'pixelateSize' ? 'stream.privacyMasksPixelSize' : 'stream.privacyMasksBlurRadius');
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = effectKey === 'pixelateSize' ? '4' : '1';
+          input.max = effectKey === 'pixelateSize' ? '64' : '50';
+          input.value = String(zone[effectKey]);
+          input.onchange = () => {
+            zone[effectKey] = parseInt(input.value, 10) || (effectKey === 'pixelateSize' ? 16 : 10);
+            saveMaskZones();
+          };
+          label.appendChild(input);
+          card.appendChild(label);
+        }
+        host.appendChild(card);
+      });
+    }
+
+    function saveMaskZones() {
+      const enabled = getElById('maskingEnabledCheckbox');
+      if (enabled) enabled.checked = true;
+      sendControl('masking_zones', JSON.stringify(maskZones));
+      renderMaskZones();
+    }
+
+    function addMaskZone() {
+      if (maskZones.length >= 8) return;
+      maskZones.push(maskZoneDefaults());
+      saveMaskZones();
+    }
+
+    function setMaskingEnabled(enabled) {
+      sendControl('masking_enabled', enabled ? 'true' : 'false');
+    }
+
     function applyOverheatSettings(settings) {
       if (!settings) return;
       const input = getElById('overheatPauseC');
@@ -4567,6 +4722,7 @@
           applyNightModeSettings(data.settings);
           applyNightExposureUi(data.settings);
           applyOsdSettings(data.settings);
+          applyMaskSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

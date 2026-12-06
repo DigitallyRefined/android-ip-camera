@@ -352,14 +352,15 @@ class MjpegStreamingEncoder(
         val crop = CropRegion.read(prefs, camId)
         val overlay = overlayRenderer
         val overlayActive = overlay?.isActive() == true
+        val maskZones = PrivacyMaskState.active
         val needsTransform = totalRotation != 0 || scaleFactor != 1.0f || contrastValue != 0 ||
             mirror || crop != null || grayscale || sensorRotationDegrees != 0 ||
-            (maxWidth > 0 && maxHeight > 0) || overlayActive
+            (maxWidth > 0 && maxHeight > 0) || overlayActive || maskZones.isNotEmpty()
         return if (needsTransform) {
             applyTransformations(
                 jpegBytes, totalRotation, scaleFactor, contrastValue, jpegQuality, mirror, crop,
                 maxWidth, maxHeight, grayscale, if (overlayActive) overlay else null,
-                sensorRotationDegrees,
+                sensorRotationDegrees, maskZones,
             )
         } else {
             jpegBytes
@@ -379,6 +380,7 @@ class MjpegStreamingEncoder(
         grayscale: Boolean = false,
         overlay: CameraOverlayRenderer? = null,
         sensorRotationDegrees: Int = 0,
+        maskZones: List<MaskZone> = emptyList(),
     ): ByteArray {
         var bitmap: Bitmap? = null
         try {
@@ -496,6 +498,16 @@ class MjpegStreamingEncoder(
 
                     bitmap.recycle()
                     bitmap = processedBitmap
+                }
+
+                // Privacy masks cover the picture before the OSD is drawn, so the OSD stays
+                // readable and the masked area matches the displayed preview.
+                if (maskZones.isNotEmpty()) {
+                    val masked = PrivacyMasker.applyBitmap(bitmap, maskZones)
+                    if (masked !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = masked
+                    }
                 }
 
                 // Burn the OSD into the final (rotated, cropped, scaled) picture. This runs for
