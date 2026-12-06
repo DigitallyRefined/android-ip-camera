@@ -166,7 +166,7 @@ class MotionMonitor(
 
     init {
         refreshZoneMask()
-        sessionTicker.scheduleAtFixedRate({
+        sessionTicker.scheduleWithFixedDelay({
             try {
                 if (sessionTracker.tick(System.currentTimeMillis(), cooldownSeconds * 1000L)) {
                     MotionSessionState.active = false

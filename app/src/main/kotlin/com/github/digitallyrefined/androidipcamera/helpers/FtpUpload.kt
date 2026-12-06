@@ -2,6 +2,7 @@ package com.github.digitallyrefined.androidipcamera.helpers
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -65,13 +66,11 @@ object FtpSettings {
         SecureStorage(context).getSecureString(SecureStorage.KEY_FTP_PASSWORD, "") ?: ""
 
     fun setStatus(context: Context, status: String, error: String? = null, uploaded: String? = null) {
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
-            .putString(PREF_STATUS, status)
-            .putString(PREF_ERROR, error)
-            .apply {
-                if (uploaded != null) putString(PREF_UPLOADED, uploaded)
-            }
-            .apply()
+        PreferenceManager.getDefaultSharedPreferences(context).edit {
+            putString(PREF_STATUS, status)
+            putString(PREF_ERROR, error)
+            if (uploaded != null) putString(PREF_UPLOADED, uploaded)
+        }
     }
 
     fun status(prefs: SharedPreferences): String = prefs.getString(PREF_STATUS, "idle") ?: "idle"

@@ -3471,7 +3471,7 @@ class StreamingService : LifecycleService() {
             val id = flashAnchorCameraId() ?: return false
             val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val level = if (on) effectiveTorchStrength() else null
-            if (level != null) {
+            if (level != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 cm.turnOnTorchWithStrengthLevel(id, level)
             } else {
                 cm.setTorchMode(id, on)

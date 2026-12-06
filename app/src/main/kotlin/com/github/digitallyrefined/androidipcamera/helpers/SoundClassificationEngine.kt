@@ -1,7 +1,6 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import com.google.mediapipe.tasks.audio.audioclassifier.AudioClassifier
 import com.google.mediapipe.tasks.audio.core.RunningMode
@@ -105,7 +104,6 @@ class SoundClassificationEngine(
     }
 
     private fun classifierOrNull(): AudioClassifier? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         if (initFailed) return null
         synchronized(lock) { classifier?.let { return it } }
         if (!initStarted.compareAndSet(false, true)) return null

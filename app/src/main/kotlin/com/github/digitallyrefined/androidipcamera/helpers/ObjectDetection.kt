@@ -7,7 +7,6 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
-import android.os.Build
 import android.util.Log
 import androidx.preference.PreferenceManager
 import com.google.mediapipe.framework.image.BitmapImageBuilder
@@ -144,7 +143,6 @@ class ObjectDetectionEngine(
     }
 
     private fun detectorOrNull(): ObjectDetector? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
         if (initFailed) return null
         synchronized(lock) { detector?.let { return it } }
         if (!initStarted.compareAndSet(false, true)) return null
