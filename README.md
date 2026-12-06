@@ -31,7 +31,15 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 * ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access outside your home network (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
 * 🤳 Switch between the main and selfie camera.
 * 🏃 Motion detection with notifications, record on motion, continuous recording and automatic cleanup of old recordings.
+* 🎯 Motion zones, arm schedules/day masks, event cooldowns and motion sessions (one alert per visit).
+* 🧠 Optional on-device ML object detection (person/animal/vehicle) gates motion alerts, with ONVIF object events.
+* 🔊 Optional sound detection with an adaptive noise floor and YAMNet sound classification, with ONVIF sound events.
+* 🚨 Web-controlled siren and API 33+ multi-level torch brightness.
+* 🕶️ Privacy masking zones (blackout, pixelate or blur) for streams, snapshots and recordings.
 * 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
+* ⏰ Scheduled recording mode with a daily time window and day-of-week mask.
+* ☁️ Optional FTP/FTPS upload of every finished recording, with background retries.
+* 🔋 Eco idle FPS drops the pipeline rate when unplugged and no viewer is connected.
 * 📡 Optional RTSP stream (H.264 + AAC) with a lighter sub stream for players and NVRs.
 * 🛰️ Optional ONVIF camera mode for UniFi Protect, Home Assistant and other NVRs.
 * 🔐 Username and password protection with automatic or custom TLS certificates for HTTPS and RTSPS.
@@ -76,6 +84,8 @@ Open `https://[ip_address]:4444` (or `http://` when TLS is disabled) and use the
 Choose the lens and adjust the picture, night mode and framing.
 
 * **Quick controls:** switch camera, torch, mute audio, push-to-talk, start a recording and take a snapshot.
+* **Siren:** trigger a web-controlled two-tone siren, optionally with an auto-stop duration.
+* **Torch brightness:** API 33+ multi-level flash brightness, with a binary fallback on older devices.
 * **Lens:** zoom, focus, exposure and contrast.
 * **Night Vision:** night-sight stills, night exposure/ISO and grayscale.
 * **Automatic night mode:** switch night-sight, grayscale and the torch automatically from GPS, ambient light, a schedule or the camera's own exposure.
@@ -89,15 +99,20 @@ Tune the live video, audio and device safety.
 * **Browser Playback:** choose H.264 or MJPEG for this browser.
 * **Main stream:** quality, bandwidth, keyframes and noise reduction.
 * **Text overlay:** burn time, date, battery, Wi-Fi, temperature and the camera name into the video.
+* **Privacy masks:** blackout, pixelate or blur up to 8 regions in the stream, snapshots and recordings.
 * **RTSP substream:** a lighter stream for slow links.
 * **Device Safety:** pause streaming when the battery gets too hot.
+* **Eco idle FPS:** drop to a low frame rate when unplugged and no viewer is connected.
 
 ### Recordings
 
 Choose when the camera runs and how clips are recorded.
 
-* **On demand**, **Camera always on**, **Motion clips** or **Continuous recording**.
-* Motion notifications, sensitivity, stop delay, clip length and automatic cleanup are configured here.
+* **On demand**, **Camera always on**, **Motion clips**, **Continuous recording** or **Scheduled recording**.
+* Motion notifications, sensitivity, zones, arm schedule, cooldown, stop delay, clip length and automatic cleanup are configured here.
+* **Object detection:** optional on-device EfficientDet-Lite0 gate with person/animal/vehicle groups.
+* **Sound detection:** optional RMS trigger, adaptive noise floor, YAMNet classification and ONVIF sound events.
+* **FTP upload:** send each finished clip to an FTP/FTPS server in the background.
 
 See **Web control panel settings** for defaults and the full technical behaviour, and **Server API Reference** for the remote-control API and every parameter.
 
@@ -275,6 +290,7 @@ ONVIF lets NVRs and home automation systems discover and control the camera as a
 * **Snapshot:** `https://[ip_address]:8000/onvif/snapshot.jpg` (or `http://` without TLS)
 * **RTSP:** `rtsps://[username]:[password]@[ip_address]:8554/live`, or `rtsps://` on the same port when TLS is enabled
 * **Motion events:** **Notify on motion** publishes ONVIF motion events through both PullPoint and WS-BaseNotification, so polling clients and hardware NVRs both see motion. It can be enabled with **Camera always on** or **Continuous recording** and is always enabled for **Motion clips**. When it is off, the motion detector does not run. **Camera always on** without notifications keeps the stream ready for NVRs without motion detection. Recording modes, event delivery and notification details are in **Server URL Paths & Remote Control API** below.
+* **Object and sound events:** when object detection or sound detection is enabled, the same ONVIF event service publishes `tns1:RuleEngine/ObjectDetector/ObjectDetected` (`ObjectType`, `Confidence`, `IsMotion`) and `tns1:RuleEngine/SoundDetector/SoundDetected` (`SoundType`, `Confidence`, `IsSound`, `Level`). Standard motion topics remain `tns1:RuleEngine/CellMotionDetector/Motion` and `tns1:VideoSource/MotionAlarm`. ONVIF starts when any detection feature is enabled, even if RTSP is off.
 
 #### UniFi Protect
 
@@ -313,6 +329,7 @@ Privacy is not a setting in this app; it is the default behaviour.
 * **Local by default.** By default, video stays on your local network. The phone serves the stream and the recordings directly to the clients you point at it, and recordings are written to the phone, not uploaded anywhere.
 * **Optional remote access.** Nothing leaves your network unless you enable the optional [OpenTunnel](https://opentunnel.xyz#privacy) service for remote access. It is a blind TLS tunnel, so the relay only forwards the encrypted stream and never sees your video.
 * **No tracking.** The app contains no analytics, telemetry, crash reporting, advertising or account system.
+* **Optional models.** Object detection and sound classification download EfficientDet-Lite0 and YAMNet from Google's TensorFlow model storage only when you ask, verify them with a pinned SHA-256 digest, and never upload video or audio. Detection runs entirely on the phone.
 * **Authenticated and encrypted.** Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three.
 * **Verifiable, not just claimed.** You can check how credentials, certificates and network access are handled in the source instead of trusting a privacy policy.
 
@@ -448,6 +465,22 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `notify_on_motion=<true|false>`: Enable motion detection, ONVIF motion events and phone motion notifications. It is forced on for `motion`, forced off for `off`, and otherwise independent of the recording mode. When off for `always_on` or `continuous`, the detector does not run and no motion events are sent; continuous recording still records.
   * `recording_segment_minutes=<1..120>`: Length of each continuous-recording clip (default 5).
   * `recording_storage_limit_percent=<50..99>`: Delete the oldest recordings once the drive reaches this usage (default 90).
+  * `recording_schedule_start=<HH:mm>` / `recording_schedule_end=<HH:mm>` / `recording_schedule_days=<0..127>`: Daily window for the `scheduled` recording mode. Days use bit 0 = Monday … bit 6 = Sunday (127 = every day); the window may cross midnight.
+  * `masking_enabled=<true|false>`: Master switch for privacy masks.
+  * `masking_zones=<url-encoded JSON>`: Up to 8 zones with `type` (`blackout`, `pixelate`, `blur`), normalised `x`, `y`, `width`, `height`, `pixelateSize` and `blurRadius`. Sent as one JSON array by the web UI.
+  * `siren=<on|off|toggle>` / `siren_duration_seconds=<0..3600>`: Control the software siren; a duration auto-stops it.
+  * `torch_strength=<0..8>`: API 33+ flash brightness (0 = device default), falling back to the binary torch.
+  * `motion_zones=<url-encoded JSON>`: Up to 8 normalised motion zones; with no zones the whole frame is watched.
+  * `motion_arm_schedule=<true|false>` / `motion_arm_start=<HH:mm>` / `motion_arm_end=<HH:mm>` / `motion_arm_days=<0..127>`: Arm detection only inside the window/day mask.
+  * `motion_cooldown_seconds=<0..3600>`: Quiet time that groups recurring motion into one session, one alert and one ONVIF ON/OFF pair.
+  * `ml_detection=<true|false>` / `ml_confidence=<0..100>` / `ml_people`, `ml_animals`, `ml_vehicles=<true|false>`: On-device object gate for motion alerts.
+  * `ml_model_download=true`: Download and verify the optional EfficientDet-Lite0 model.
+  * `sound_detection=<true|false>` / `sound_threshold=<0..100>` / `sound_adaptive_floor=<true|false>` / `sound_cooldown_seconds=<0..3600>`: RMS sound trigger settings.
+  * `sound_classification=<true|false>` / `sound_confidence=<0..100>`: YAMNet labels on sound events (annotate-only).
+  * `sound_model_download=true`: Download and verify the optional YAMNet model.
+  * `eco_idle=<true|false>`: Drop to a low frame rate when unplugged, idle and thermally normal.
+  * `ftp_enabled`, `ftp_host`, `ftp_port`, `ftp_user`, `ftp_password`, `ftp_remote_path`, `ftp_passive`, `ftp_tls`, `ftp_delete_after_upload`: Upload finished recordings to FTP/FTPS. The password is stored in encrypted preferences and never returned by `/info.json`.
+  * `ftp_test=true`: Test the FTP connection and report the result in `/info.json` (`ftpStatus`, `ftpLastError`).
   * `motion_sensitivity=<1..10>`: Motion detector sensitivity.
   * `motion_record_stop_delay=<0..300>`: Seconds to keep a motion clip after motion clears.
   * `rotate=<degrees>`: Rotate video stream/snapshot (persisted per-camera).
