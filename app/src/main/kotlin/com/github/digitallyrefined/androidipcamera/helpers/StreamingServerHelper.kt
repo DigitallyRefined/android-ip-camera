@@ -107,6 +107,8 @@ class StreamingServerHelper(
     private val cameraBusy: () -> Boolean = { false },
     /** True while the night profile is intentionally served from the live video stream. */
     private val nightProfileLiveVideo: () -> Boolean = { false },
+    /** API 33+ flash strength ceiling for the selected camera, or null when unsupported. */
+    private val torchStrengthMaxLevel: () -> Int? = { null },
     /** Live camera/recording state owned by the service; the HTTP viewer counts stay in this helper. */
     private val liveStatus: () -> LiveStatus = { LiveStatus() },
     private val onStreamingEnabledChanged: (Boolean) -> Unit = {}
@@ -1711,6 +1713,9 @@ class StreamingServerHelper(
         /** Software siren running state and the optional auto-stop duration. */
         val sirenActive: Boolean,
         val sirenDurationSeconds: Int,
+        /** Torch brightness override (0 = device default) and the API 33+ ceiling. */
+        val torchStrength: Int,
+        val torchStrengthMaxLevel: Int?,
         /** The "Hide Sponsor" setting: hides the sponsor button in the app and the web UI. */
         val hideSponsor: Boolean,
     )
@@ -1888,6 +1893,8 @@ class StreamingServerHelper(
                 put("maskingZones", JSONArray(PrivacySettings.toJson(settings.maskingZones)))
                 put("sirenActive", settings.sirenActive)
                 put("sirenDurationSeconds", settings.sirenDurationSeconds)
+                put("torchStrength", settings.torchStrength)
+                put("torchStrengthMaxLevel", settings.torchStrengthMaxLevel ?: JSONObject.NULL)
                 // Donors can opt out of the sponsor button in the app and the web UI.
                 put("hideSponsor", settings.hideSponsor)
                 put("streamBitrateKbps", JSONObject().apply {
@@ -2184,6 +2191,10 @@ class StreamingServerHelper(
             maskingZones = PrivacySettings.zones(prefs),
             sirenActive = SirenState.active,
             sirenDurationSeconds = prefs.getString("siren_duration_seconds", "0")?.toIntOrNull() ?: 0,
+            torchStrength = TorchStrengthPolicy.sanitize(
+                prefs.getString("torch_strength", "0")?.toIntOrNull(),
+            ),
+            torchStrengthMaxLevel = torchStrengthMaxLevel(),
             hideSponsor = prefs.getBoolean("hide_sponsor", false),
         )
     }

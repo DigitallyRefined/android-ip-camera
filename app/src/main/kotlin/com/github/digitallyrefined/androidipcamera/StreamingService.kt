@@ -152,6 +152,8 @@ class StreamingService : LifecycleService() {
      *  than the streaming camera's own session. Tracked so it can be released on shutdown — unlike
      *  session-bound torch, a setTorchMode torch survives process death. */
     @Volatile private var deviceTorchOn = false
+    /** API 33+ maximum level of the flash unit, or null when unsupported/unknown. */
+    @Volatile private var torchStrengthMaxLevel: Int? = null
     @Volatile private var localRecorder: LocalRecorder? = null
     /** One microphone capture shared by the RTSP audio track and local recordings. */
     private val microphoneAudio by lazy {
@@ -321,6 +323,7 @@ class StreamingService : LifecycleService() {
         /** "on"/"off". Already surfaced by /info.json, which until now reported a value nobody wrote. */
         private const val PREF_CAMERA_TORCH = "camera_torch"
         private const val PREF_SIREN_DURATION = "siren_duration_seconds"
+        private const val PREF_TORCH_STRENGTH = "torch_strength"
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -488,6 +491,7 @@ class StreamingService : LifecycleService() {
             NightMode.setTorchMode(this, NightMode.TORCH_MODE_OFF)
         }
         CameraLightMeter.reset()
+        refreshTorchStrengthMaxLevel()
         refreshFlashSuppression()
         nightModeEnabled = NightMode.isActive(this)
         PrivacyMaskState.refresh(this)
@@ -1123,6 +1127,7 @@ class StreamingService : LifecycleService() {
                     (nightModeSelected || nightModeEnabled) &&
                         (nightProfileLiveVideoCamera == camId() || nightVideoFallbackCamera == camId())
                 },
+                torchStrengthMaxLevel = { torchStrengthMaxLevel },
                 // /control/stop must also drop RTSP viewers, which the HTTP server does not own.
                 onStreamingEnabledChanged = { enabled -> if (!enabled) rtspServer?.disconnectAll() },
                 liveStatus = {
@@ -3173,6 +3178,24 @@ class StreamingService : LifecycleService() {
         }
     } catch (_: Exception) { null }
 
+    /** Query the API 33+ flash strength ceiling once per camera bind. */
+    private fun refreshTorchStrengthMaxLevel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            torchStrengthMaxLevel = null
+            return
+        }
+        torchStrengthMaxLevel = try {
+            val id = flashAnchorCameraId()
+            if (id == null) null else {
+                val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                cm.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Applies the torch through whichever camera path currently owns the device. While night
      * stills run there is no streaming backend, and [CameraManager.setTorchMode] is refused with
@@ -3186,6 +3209,9 @@ class StreamingService : LifecycleService() {
             if (deviceTorchOn) setDeviceTorch(false)
             return
         }
+        // The strength API is CameraManager-level. Try it first when a level is requested; if the
+        // platform refuses it (e.g. CAMERA_IN_USE), fall back to the binary backend torch.
+        if (on && effectiveTorchStrength() != null && setDeviceTorch(true)) return
         val active = backend?.takeIf { captureRunning }
         if (active != null && active.hasFlashUnit) active.setTorch(on)
         if (on) {
@@ -3193,6 +3219,17 @@ class StreamingService : LifecycleService() {
         } else {
             setDeviceTorch(false)
         }
+    }
+
+    /** The strength level the current settings ask for, or null for the binary/default path. */
+    private fun effectiveTorchStrength(): Int? {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val requested = prefs.getString(PREF_TORCH_STRENGTH, "0")?.toIntOrNull()
+        return TorchStrengthPolicy.effectiveLevel(
+            TorchStrengthPolicy.sanitize(requested),
+            torchStrengthMaxLevel,
+            Build.VERSION.SDK_INT,
+        )
     }
 
     /**
@@ -3203,7 +3240,13 @@ class StreamingService : LifecycleService() {
     private fun setDeviceTorch(on: Boolean): Boolean {
         deviceTorchOn = try {
             val id = flashAnchorCameraId() ?: return false
-            (getSystemService(Context.CAMERA_SERVICE) as CameraManager).setTorchMode(id, on)
+            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val level = if (on) effectiveTorchStrength() else null
+            if (level != null) {
+                cm.turnOnTorchWithStrengthLevel(id, level)
+            } else {
+                cm.setTorchMode(id, on)
+            }
             on
         } catch (e: Exception) {
             // Releasing the device torch while the camera session owns the flash
@@ -4006,6 +4049,13 @@ class StreamingService : LifecycleService() {
                     }
                 }
             }
+            "torch_strength" -> {
+                val level = TorchStrengthPolicy.sanitize(value.trim().toIntOrNull() ?: return)
+                prefs.edit { putString(PREF_TORCH_STRENGTH, level.toString()) }
+                // Re-apply immediately if the torch is already on; otherwise it takes effect next on.
+                val torchOn = deviceTorchOn || (backend?.getTorch() == true)
+                if (torchOn) launchMain { applyTorch(true) }
+            }
             "siren" -> {
                 val next = when (value.trim().lowercase()) {
                     "on", "true", "1", "start" -> true
@@ -4137,6 +4187,7 @@ class StreamingService : LifecycleService() {
                 NightMode.clearNightSightOverride()
                 NightMode.clearGrayscaleOverride()
                 selectCamera(target.first, target.second)
+                refreshTorchStrengthMaxLevel()
                 // Save the original value (e.g. "1:3") so the dropdown can match it;
                 // selectedCameraId may be the bare physical ID (e.g. "3") used by CameraX.
                 // Persist the canonical camera id (what camId() will return) so per-camera

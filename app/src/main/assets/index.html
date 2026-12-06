@@ -760,6 +760,10 @@
             <div style="display:flex; gap:8px; margin-top:8px; margin-bottom:0;">
               <button id="sirenBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleSiren()" data-i18n="camera.sirenOn"></button>
             </div>
+            <div id="torchStrengthRow" style="display:none; margin-top:10px;">
+              <label for="torchStrengthSelect"><span data-i18n="camera.torchStrength"></span> <span class="val-badge" id="torchStrengthVal">--</span></label>
+              <select id="torchStrengthSelect" onchange="setTorchStrength(this.value)"></select>
+            </div>
 
             <p class="group-title" data-i18n="camera.lens"></p>
 
@@ -1899,6 +1903,35 @@
       const next = !sirenActive;
       sendControl('siren', next ? 'on' : 'off');
       applySirenState(next);
+    }
+
+    function applyTorchStrengthUi(settings) {
+      if (!settings || settings.torchStrengthMaxLevel === undefined) return;
+      const row = getElById('torchStrengthRow');
+      const select = getElById('torchStrengthSelect');
+      const badge = getElById('torchStrengthVal');
+      if (!row || !select) return;
+      const max = parseInt(settings.torchStrengthMaxLevel, 10);
+      const supported = Number.isFinite(max) && max > 1;
+      row.style.display = supported ? '' : 'none';
+      if (!supported) return;
+      const current = parseInt(settings.torchStrength, 10) || 0;
+      const options = [0, ...Array.from({ length: max }, (_, i) => i + 1)];
+      select.innerHTML = '';
+      options.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = String(v);
+        opt.textContent = v === 0 ? t('camera.torchStrengthDefault') : String(v);
+        if (v === current) opt.selected = true;
+        select.appendChild(opt);
+      });
+      if (badge) badge.textContent = current === 0 ? t('camera.torchStrengthDefault') : String(current);
+    }
+
+    function setTorchStrength(value) {
+      const badge = getElById('torchStrengthVal');
+      if (badge) badge.textContent = String(value) === '0' ? t('camera.torchStrengthDefault') : String(value);
+      sendControl('torch_strength', String(value));
     }
 
     // The panel plays the PCM from /audio itself instead of feeding an <audio>
@@ -4551,6 +4584,7 @@
       if (settings.deviceHasFlash !== undefined) deviceHasFlash = !!settings.deviceHasFlash;
       if (settings.torch === 'on' || settings.torch === 'off') setTorchState(settings.torch);
       if (settings.sirenActive !== undefined) applySirenState(settings.sirenActive);
+      applyTorchStrengthUi(settings);
       if (settings.streamRes) desiredResolution = settings.streamRes;
       updateServerStreamInfo(settings);
       // Set the frame rate before rebuilding the resolution options: MJPEG estimates depend on it.
@@ -4742,6 +4776,7 @@
           applyOsdSettings(data.settings);
           applyMaskSettings(data.settings);
           applySirenState(data.settings?.sirenActive);
+          applyTorchStrengthUi(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

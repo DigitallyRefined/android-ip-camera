@@ -81,6 +81,8 @@
   "camera.torchHint": "天黑时检测到移动亮灯，或在天黑推流时常亮。亮灯期间夜景和黑白模式暂停。",
   "camera.torchMotion": "检测到移动时",
   "camera.torchOff": "关闭",
+  "camera.torchStrength": "手电筒亮度",
+  "camera.torchStrengthDefault": "默认",
   "camera.triggerInitial": "触发器：--",
   "camera.unmuteAudio": "取消静音",
   "camera.zoom": "变焦",

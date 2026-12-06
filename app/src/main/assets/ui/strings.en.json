@@ -81,6 +81,8 @@
   "camera.torchHint": "On motion after dark, or on while dark and streaming. Night-sight and grayscale pause while the torch is lit.",
   "camera.torchMotion": "On motion",
   "camera.torchOff": "Off",
+  "camera.torchStrength": "Torch strength",
+  "camera.torchStrengthDefault": "Default",
   "camera.triggerInitial": "Trigger: --",
   "camera.unmuteAudio": "Unmute Audio",
   "camera.zoom": "Zoom",
