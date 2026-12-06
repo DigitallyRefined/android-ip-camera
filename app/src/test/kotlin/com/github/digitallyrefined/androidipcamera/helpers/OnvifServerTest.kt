@@ -171,6 +171,10 @@ class OnvifServerTest {
         val props = call(s, "<tev:GetEventProperties/>", "/onvif/events_service").text
         assertTrue(props, props.contains("tns1:ObjectDetector"))
         assertTrue(props, props.contains("ObjectType"))
+        assertTrue(props, props.contains("tns1:PeopleDetect"))
+        assertTrue(props, props.contains("tns1:DogCatDetect"))
+        assertTrue(props, props.contains("tns1:VehicleDetect"))
+        assertTrue(props, props.contains("tns1:DetectedSound"))
     }
 
     @Test fun `object detection publishes a pull point message`() {
@@ -192,6 +196,8 @@ class OnvifServerTest {
         assertTrue(r.text, r.text.contains("tns1:RuleEngine/ObjectDetector/ObjectDetected"))
         assertTrue(r.text, r.text.contains("Name=\"ObjectType\" Value=\"person\""))
         assertTrue(r.text, r.text.contains("Name=\"Confidence\" Value=\"82\""))
+        assertTrue(r.text, r.text.contains("tns1:RuleEngine/MyRuleDetector/PeopleDetect"))
+        assertTrue(r.text, r.text.contains("tns1:RuleEngine/MyRuleDetector/DogCatDetect"))
     }
 
     @Test fun `sound detection publishes a pull point message`() {
@@ -212,6 +218,8 @@ class OnvifServerTest {
         assertTrue(r.text, r.text.contains("tns1:RuleEngine/SoundDetector/SoundDetected"))
         assertTrue(r.text, r.text.contains("Name=\"SoundType\" Value=\"Smoke detector, smoke alarm\""))
         assertTrue(r.text, r.text.contains("Name=\"Confidence\" Value=\"87\""))
+        assertTrue(r.text, r.text.contains("tns1:AudioAnalytics/Audio/DetectedSound"))
+        assertTrue(r.text, r.text.contains("Name=\"IsSound\" Value=\"true\""))
     }
 
     @Test fun `pull point flow delivers initial state then motion`() {
