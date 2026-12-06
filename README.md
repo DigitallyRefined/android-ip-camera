@@ -290,7 +290,7 @@ ONVIF lets NVRs and home automation systems discover and control the camera as a
 * **Snapshot:** `https://[ip_address]:8000/onvif/snapshot.jpg` (or `http://` without TLS)
 * **RTSP:** `rtsps://[username]:[password]@[ip_address]:8554/live`, or `rtsps://` on the same port when TLS is enabled
 * **Motion events:** **Notify on motion** publishes ONVIF motion events through both PullPoint and WS-BaseNotification, so polling clients and hardware NVRs both see motion. It can be enabled with **Camera always on** or **Continuous recording** and is always enabled for **Motion clips**. When it is off, the motion detector does not run. **Camera always on** without notifications keeps the stream ready for NVRs without motion detection. Recording modes, event delivery and notification details are in **Server URL Paths & Remote Control API** below.
-* **Object and sound events:** when object detection or sound detection is enabled, the same ONVIF event service publishes `tns1:RuleEngine/ObjectDetector/ObjectDetected` (`ObjectType`, `Confidence`, `IsMotion`) and `tns1:RuleEngine/SoundDetector/SoundDetected` (`SoundType`, `Confidence`, `IsSound`, `Level`). Standard motion topics remain `tns1:RuleEngine/CellMotionDetector/Motion` and `tns1:VideoSource/MotionAlarm`. ONVIF starts when any detection feature is enabled, even if RTSP is off.
+* **Object and sound events:** when object detection or sound detection is enabled, the same ONVIF event service publishes `tns1:RuleEngine/ObjectDetector/ObjectDetected` (`ObjectType`, `Confidence`, `IsMotion`) and `tns1:RuleEngine/SoundDetector/SoundDetected` (`SoundType`, `Confidence`, `IsSound`, `Level`). It also publishes the Home Assistant-compatible `tns1:RuleEngine/MyRuleDetector/PeopleDetect`, `DogCatDetect` and `VehicleDetect` topics, plus `tns1:AudioAnalytics/Audio/DetectedSound`. Standard motion topics remain `tns1:RuleEngine/CellMotionDetector/Motion` and `tns1:VideoSource/MotionAlarm`. ONVIF starts when any detection feature is enabled, even if RTSP is off. See **🎯 Detection events in Home Assistant &amp; Frigate** below for entity and automation examples.
 
 #### UniFi Protect
 
@@ -301,6 +301,159 @@ ONVIF lets NVRs and home automation systems discover and control the camera as a
 #### Home Assistant
 
 Add the phone with the **ONVIF** integration (host `https://[phone-ip]`, port `8000`), or adopt it in UniFi Protect and use the Protect integration. Both expose the camera and a motion binary sensor.
+
+</details>
+
+<details>
+<summary>🎯 Detection events in Home Assistant &amp; Frigate</summary>
+
+The app publishes detections as ONVIF events. Home Assistant's stock **ONVIF** integration consumes the relevant topics directly; no extra broker or integration is required. Events contain metadata only (no video or audio clip); use `/video/snapshot` when an automation needs a still image.
+
+| Detection | ONVIF topic | Home Assistant entity | Event data |
+|---|---|---|---|
+| Motion alarm | `tns1:VideoSource/MotionAlarm` | Motion Alarm (`binary_sensor`, motion) | `State` |
+| Cell motion | `tns1:RuleEngine/CellMotionDetector/Motion` | Cell Motion Detection (`binary_sensor`, motion) | `IsMotion` |
+| Person | `tns1:RuleEngine/MyRuleDetector/PeopleDetect` | Person Detection (`binary_sensor`, motion) | `IsMotion`, `ObjectType`, `Confidence` |
+| Pet | `tns1:RuleEngine/MyRuleDetector/DogCatDetect` | Pet Detection (`binary_sensor`, motion) | `IsMotion`, `ObjectType`, `Confidence` |
+| Vehicle | `tns1:RuleEngine/MyRuleDetector/VehicleDetect` | Vehicle Detection (`binary_sensor`, motion) | `IsMotion`, `ObjectType`, `Confidence` |
+| Sound | `tns1:AudioAnalytics/Audio/DetectedSound` | Detected Sound (`binary_sensor`, sound) | `IsSound`, `SoundType`, `Confidence`, `Level` |
+
+The app also publishes the generic `tns1:RuleEngine/ObjectDetector/ObjectDetected` and `tns1:RuleEngine/SoundDetector/SoundDetected` topics for other ONVIF clients. Home Assistant uses the class-specific topics above.
+
+> **Why `MyRuleDetector`?** It is the ONVIF event family that Home Assistant's stock ONVIF integration recognises for people, pets and vehicles. The name is a wire-level compatibility requirement, not the app's internal detection name. The app's internal constants are named by meaning (`TOPIC_PERSON`, `TOPIC_PET`, `TOPIC_VEHICLE`), and the generic `ObjectDetector/ObjectDetected` topic remains available for ONVIF clients that prefer a real-time object-detection topic.
+
+Object labels are the COCO names produced by the on-device model:
+
+* **People:** `person` → **Person Detection**
+* **Animals:** `cat`, `dog`, `bird`, `horse`, `sheep`, `cow` → **Pet Detection**
+* **Vehicles:** `bicycle`, `car`, `motorcycle`, `bus`, `truck` → **Vehicle Detection**
+
+`Confidence` is 0–100. Sound `SoundType` is a YAMNet label (for example `Dog`, `Bark`, `Glass`, `Shatter`, `Smoke detector, smoke alarm`, `Siren`, `Gunshot, gunfire`) when **Classify sounds** is enabled; otherwise it is `Sound`. Home Assistant's stock Detected Sound sensor is a single on/off sensor; the exact `SoundType` is in the ONVIF payload for clients that consume it.
+
+### Enable the events
+
+1. Set **Recordings → Camera mode** to **Camera always on**, **Motion clips**, **Continuous recording** or **Scheduled recording**. On-demand mode releases the camera when nobody is watching, so detection cannot run.
+2. Enable **Notify on motion**.
+3. Enable **Object detection** and choose the People/Animals/Vehicles groups you want. The ML gate is fail-open: if the model is missing or inference fails, the motion event is still sent.
+4. Optionally enable **Sound detection** and **Classify sounds**.
+5. ONVIF starts automatically when any detection feature is enabled, even if RTSP is off. Keep the ONVIF port (default `8000`) reachable from Home Assistant.
+
+A motion session sends one motion ON/OFF pair however many motion episodes it contains; the **Event cooldown** controls the quiet time that ends the session. Object and sound events are momentary: the app sends the `true` edge and a paired `false` edge about two seconds later, so Home Assistant binary sensors return to off.
+
+### Home Assistant
+
+Add the camera with the **ONVIF** integration (host `https://[phone-ip]`, port `8000`; use `http://` when TLS is disabled). Home Assistant discovers the supported entities automatically from the ONVIF event service. The exact entity IDs depend on the device name you chose; check **Settings → Devices &amp; services → ONVIF → Entities** and adjust the examples below.
+
+```yaml
+automation:
+  - alias: Person at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_person_detection
+        to: "on"
+    action:
+      - service: notify.mobile_app_phone
+        data:
+          title: Person detected
+          message: The Android camera detected a person
+
+  - alias: Pet at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_pet_detection
+        to: "on"
+    action:
+      - service: light.turn_on
+        target:
+          entity_id: light.yard
+
+  - alias: Vehicle at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_vehicle_detection
+        to: "on"
+    action:
+      - service: notify.mobile_app_phone
+        data:
+          message: A vehicle arrived
+
+  - alias: Sound at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_detected_sound
+        to: "on"
+    action:
+      - service: notify.mobile_app_phone
+        data:
+          message: The Android camera detected a sound
+
+  - alias: Android camera motion
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_motion_alarm
+        to: "on"
+    action:
+      - service: light.turn_on
+        target:
+          entity_id: light.porch
+```
+
+The class-specific sensors make it possible to run different automations for people, pets and vehicles without any extra broker. The Pet Detection sensor covers every animal class; if you need cat-versus-dog branching, the exact `ObjectType` is present in the raw ONVIF event payload.
+
+### Frigate
+
+Frigate does **not** subscribe to the phone's ONVIF analytics events; it watches the RTSP stream and runs its own object and audio detection. Point Frigate at the RTSP endpoints and enable only the Frigate detector/recorder features you need:
+
+```yaml
+go2rtc:
+  streams:
+    android-cam:
+      - "rtsps://[username]:[password]@[ip_address]:8554/live"
+    android-cam-sub:
+      - "rtsps://[username]:[password]@[ip_address]:8554/live/sub"
+
+cameras:
+  android_cam:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/android-cam
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+            - audio
+        - path: rtsp://127.0.0.1:8554/android-cam-sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+    objects:
+      track:
+        - person
+        - cat
+        - dog
+        - bird
+        - car
+        - truck
+        - bus
+        - motorcycle
+        - bicycle
+    record:
+      enabled: true
+    audio:
+      enabled: true
+      listen:
+        - audio
+```
+
+That gives Frigate its own person/animal/vehicle recording and events. The phone's ONVIF person/pet/vehicle/sound events remain available to Home Assistant and other ONVIF clients in parallel. If you want the phone to be the only detector, disable Frigate's `detect` role and use continuous recording; Frigate will not produce its own object events in that setup.
+
+### Notes
+
+* ONVIF events contain metadata only; a notification consumer never receives the video or audio itself.
+* The object gate only runs when a motion session opens. If the model is missing, still downloading, or fails, the alert is allowed through (fail-open), so object events are conservative rather than a guarantee of an empty scene.
+* The app's motion session cooldown groups repeated motion into one ON/OFF pair; Frigate has its own cooldown and event lifecycle.
+* Home Assistant's stock ONVIF integration exposes one Pet Detection sensor and one Detected Sound sensor. Use the raw ONVIF event data if you need to branch on the exact animal or sound class.
 
 </details>
 
