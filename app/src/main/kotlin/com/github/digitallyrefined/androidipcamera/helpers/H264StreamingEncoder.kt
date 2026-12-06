@@ -34,7 +34,7 @@ class H264StreamingEncoder(
         private set
     /** Shared OSD renderer; the surface path uses the GL pipe, the byte-buffer path blends here. */
     @Volatile var overlayRenderer: CameraOverlayRenderer? = null
-    @Volatile private var ecoFps: Int = 0
+    @Volatile private var ecoFps: Int = if (EcoIdleState.active) EcoIdleState.effectiveFps else 0
     private var lastEcoFrameMs = 0L
 
     fun setEcoFps(fps: Int) {

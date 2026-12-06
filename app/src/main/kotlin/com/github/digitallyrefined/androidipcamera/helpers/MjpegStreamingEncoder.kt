@@ -209,6 +209,7 @@ class MjpegStreamingEncoder(
                 val fps = value.toIntOrNull() ?: return false
                 if (fps in 1..60) {
                     prefs.edit { putString("stream_fps", value) }
+                    EcoIdleState.applyFps(fps)
                     true
                 } else {
                     false

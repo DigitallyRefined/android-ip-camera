@@ -906,6 +906,19 @@ class StreamingService : LifecycleService() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel(
+                        MOTION_CHANNEL_ID,
+                        getString(R.string.notification_motion_channel),
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Sound notification channel: ${e.message}")
+            }
+        }
         val contentText = if (!label.isNullOrBlank()) {
             getString(R.string.notification_sound_labels, label)
         } else {
@@ -2391,6 +2404,7 @@ class StreamingService : LifecycleService() {
                     it.privacyMasks = PrivacyMaskState.active
                     it.overlayRenderer = osdRenderer
                     it.start()
+                    if (EcoIdleState.active) it.setTargetFps(EcoIdleState.effectiveFps)
                     cameraXGlPipe = it
                 }
 
@@ -3324,6 +3338,7 @@ class StreamingService : LifecycleService() {
             it.privacyMasks = PrivacyMaskState.active
             it.overlayRenderer = osdRenderer
             it.start()
+            if (EcoIdleState.active) it.setTargetFps(EcoIdleState.effectiveFps)
             // Camera1 renders at [cameraSize]; the pipe turns that frame into [frame].
             it.setCameraBufferSize(cameraSize.width, cameraSize.height)
             glPipe = it
