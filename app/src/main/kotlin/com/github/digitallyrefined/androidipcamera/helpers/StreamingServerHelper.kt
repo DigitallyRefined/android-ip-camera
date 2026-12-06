@@ -1679,6 +1679,19 @@ class StreamingServerHelper(
         val ecoIdleEnabled: Boolean,
         val ecoIdleActive: Boolean,
         val ecoIdleFps: Int,
+        /** FTP upload settings and last status. The password is never serialized. */
+        val ftpEnabled: Boolean,
+        val ftpHost: String,
+        val ftpPort: Int,
+        val ftpUser: String,
+        val ftpRemotePath: String,
+        val ftpPassive: Boolean,
+        val ftpTls: Boolean,
+        val ftpDeleteAfterUpload: Boolean,
+        val ftpHasPassword: Boolean,
+        val ftpStatus: String,
+        val ftpLastError: String?,
+        val ftpLastUploaded: String?,
         val recordingMode: String,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
@@ -1868,6 +1881,18 @@ class StreamingServerHelper(
                 put("ecoIdleEnabled", settings.ecoIdleEnabled)
                 put("ecoIdleActive", settings.ecoIdleActive)
                 put("ecoIdleFps", settings.ecoIdleFps)
+                put("ftpEnabled", settings.ftpEnabled)
+                put("ftpHost", settings.ftpHost)
+                put("ftpPort", settings.ftpPort)
+                put("ftpUser", settings.ftpUser)
+                put("ftpRemotePath", settings.ftpRemotePath)
+                put("ftpPassive", settings.ftpPassive)
+                put("ftpTls", settings.ftpTls)
+                put("ftpDeleteAfterUpload", settings.ftpDeleteAfterUpload)
+                put("ftpHasPassword", settings.ftpHasPassword)
+                put("ftpStatus", settings.ftpStatus)
+                put("ftpLastError", settings.ftpLastError ?: JSONObject.NULL)
+                put("ftpLastUploaded", settings.ftpLastUploaded ?: JSONObject.NULL)
                 put("recordingMode", settings.recordingMode)
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
@@ -2225,6 +2250,18 @@ class StreamingServerHelper(
             ecoIdleActive = EcoIdleState.active,
             ecoIdleFps = EcoIdleState.effectiveFps.takeIf { it > 0 }
                 ?: (prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30),
+            ftpEnabled = FtpSettings.read(prefs).enabled,
+            ftpHost = FtpSettings.read(prefs).host,
+            ftpPort = FtpSettings.read(prefs).port,
+            ftpUser = FtpSettings.read(prefs).user,
+            ftpRemotePath = FtpSettings.read(prefs).remotePath,
+            ftpPassive = FtpSettings.read(prefs).passive,
+            ftpTls = FtpSettings.read(prefs).tls,
+            ftpDeleteAfterUpload = FtpSettings.read(prefs).deleteAfterUpload,
+            ftpHasPassword = SecureStorage(context).containsSecureString(SecureStorage.KEY_FTP_PASSWORD),
+            ftpStatus = FtpSettings.status(prefs),
+            ftpLastError = FtpSettings.lastError(prefs),
+            ftpLastUploaded = FtpSettings.lastUploaded(prefs),
             recordingMode = MotionMonitor.modeFor(context),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,

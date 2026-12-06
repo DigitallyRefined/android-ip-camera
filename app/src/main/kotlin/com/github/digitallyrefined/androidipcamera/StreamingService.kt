@@ -4851,6 +4851,41 @@ class StreamingService : LifecycleService() {
                 val delay = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_STOP_DELAY) ?: return
                 prefs.edit { putString(MotionMonitor.PREF_STOP_DELAY, delay.toString()) }
             }
+            "ftp_enabled" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_ENABLED, next) }
+            }
+            "ftp_host" -> prefs.edit { putString(FtpSettings.PREF_HOST, value.trim()) }
+            "ftp_port" -> {
+                val port = value.toIntOrNull()?.coerceIn(1, 65535) ?: return
+                prefs.edit { putString(FtpSettings.PREF_PORT, port.toString()) }
+            }
+            "ftp_user" -> prefs.edit { putString(FtpSettings.PREF_USER, value.trim()) }
+            "ftp_password" -> {
+                SecureStorage(this).putSecureString(SecureStorage.KEY_FTP_PASSWORD, value)
+            }
+            "ftp_remote_path" -> {
+                val path = value.trim().ifBlank { FtpSettings.DEFAULT_REMOTE_PATH }
+                prefs.edit { putString(FtpSettings.PREF_REMOTE_PATH, path) }
+            }
+            "ftp_passive" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_PASSIVE, next) }
+            }
+            "ftp_tls" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_TLS, next) }
+            }
+            "ftp_delete_after_upload" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_DELETE_AFTER, next) }
+            }
+            "ftp_test" -> {
+                FtpSettings.setStatus(this, "testing")
+                FtpConnectionTester.test(this) { ok, message ->
+                    FtpSettings.setStatus(this, if (ok) "connected" else "error", if (ok) null else message)
+                }
+            }
             MotionMonitor.PREF_SEGMENT_MINUTES -> {
                 val minutes = value.toIntOrNull()
                     ?.coerceIn(MotionMonitor.MIN_SEGMENT_MINUTES, MotionMonitor.MAX_SEGMENT_MINUTES)
@@ -4930,7 +4965,8 @@ class StreamingService : LifecycleService() {
                     enc.width,
                     enc.height,
                     trigger,
-                    microphoneAudio.takeIf { it.isAvailable() }
+                    microphoneAudio.takeIf { it.isAvailable() },
+                    onFinalized = { path -> FtpUploadScheduler.enqueue(this, path) },
                 )
                 recorder.start()
                 enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }

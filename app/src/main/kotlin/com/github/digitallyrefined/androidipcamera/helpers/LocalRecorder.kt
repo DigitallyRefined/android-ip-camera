@@ -43,6 +43,8 @@ class LocalRecorder(
     val trigger: Trigger = Trigger.MANUAL,
     /** Shared microphone capture; null when audio is unavailable (e.g. no RECORD_AUDIO permission). */
     private val audio: RecordingAudioSource? = null,
+    /** Called after a clip finalizes successfully, with its path relative to the recordings root. */
+    private val onFinalized: ((String) -> Unit)? = null,
 ) {
     enum class Trigger(val suffix: String) {
         MANUAL("manual"),
@@ -256,6 +258,14 @@ class LocalRecorder(
         if (wasMuxerStarted) {
             finalizeOutput()
             Log.i(TAG, "Recording stopped & saved: ${recordingLocation()}")
+            val path = relativePath
+            if (path.isNotBlank()) {
+                try {
+                    onFinalized?.invoke(path)
+                } catch (e: Exception) {
+                    Log.w(TAG, "onFinalized failed: ${e.message}")
+                }
+            }
         } else {
             cleanupOutput()
             Log.w(TAG, "Recording stopped before any keyframe arrived; deleted empty output.")

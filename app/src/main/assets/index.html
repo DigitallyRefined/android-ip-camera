@@ -1394,6 +1394,53 @@
                 <label for="storageLimit" data-i18n="recordings.storageLimit"></label>
                 <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent">
               </div>
+
+              <div id="ftpSection" style="margin-top:18px;">
+                <p class="group-title" data-i18n="recordings.ftpTitle"></p>
+                <label style="margin:0 0 10px;">
+                  <input type="checkbox" id="ftpEnabledCheckbox"
+                    onchange="sendControl('ftp_enabled', this.checked ? 'true' : 'false')"
+                    style="margin:0;vertical-align:middle;">
+                  <span style="vertical-align:middle;" data-i18n="recordings.ftpEnable"></span>
+                </label>
+                <div id="ftpOptions">
+                  <label for="ftpHost" data-i18n="recordings.ftpHost"></label>
+                  <input id="ftpHost" type="text" placeholder="ftp.example.com"
+                    onchange="sendControl('ftp_host', this.value)">
+                  <div style="display:flex; gap:8px;">
+                    <label style="flex:1;" for="ftpPort" data-i18n="recordings.ftpPort">
+                      <input id="ftpPort" type="number" min="1" max="65535" value="21"
+                        onchange="sendControl('ftp_port', this.value)">
+                    </label>
+                    <label style="flex:1;" for="ftpUser" data-i18n="recordings.ftpUser">
+                      <input id="ftpUser" type="text" autocomplete="username"
+                        onchange="sendControl('ftp_user', this.value)">
+                    </label>
+                  </div>
+                  <label for="ftpPassword" data-i18n="recordings.ftpPassword"></label>
+                  <input id="ftpPassword" type="password" autocomplete="new-password"
+                    onchange="sendControl('ftp_password', this.value)">
+                  <label for="ftpRemotePath" data-i18n="recordings.ftpRemotePath"></label>
+                  <input id="ftpRemotePath" type="text" value="/AndroidIPCamera"
+                    onchange="sendControl('ftp_remote_path', this.value)">
+                  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin:10px 0;">
+                    <label style="margin:0;"><input type="checkbox" id="ftpPassiveCheckbox" checked
+                      onchange="sendControl('ftp_passive', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.ftpPassive"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="ftpTlsCheckbox"
+                      onchange="sendControl('ftp_tls', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.ftpTls"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="ftpDeleteCheckbox"
+                      onchange="sendControl('ftp_delete_after_upload', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.ftpDelete"></span></label>
+                  </div>
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <button class="btn" type="button" onclick="testFtp()" data-i18n="recordings.ftpTest"></button>
+                    <span id="ftpStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+                  </div>
+                  <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.ftpHint"></div>
+                </div>
+              </div>
             </div>
 
             <iframe id="recordingsFrame" class="recordings-frame" data-i18n-title="recordings.title" src="/files"></iframe>
@@ -3925,6 +3972,44 @@
       sendControl('masking_enabled', enabled ? 'true' : 'false');
     }
 
+    function testFtp() {
+      sendControl('ftp_test', 'true');
+      const status = getElById('ftpStatus');
+      if (status) status.textContent = t('recordings.ftpTesting');
+    }
+
+    function applyFtpSettings(settings) {
+      if (!settings || settings.ftpEnabled === undefined) return;
+      const enabled = getElById('ftpEnabledCheckbox');
+      if (enabled) enabled.checked = !!settings.ftpEnabled;
+      const options = getElById('ftpOptions');
+      if (options) options.style.display = enabled && enabled.checked ? '' : 'none';
+      const set = (id, value) => {
+        const el = getElById(id);
+        if (el && document.activeElement !== el && value !== undefined && value !== null) el.value = String(value);
+      };
+      set('ftpHost', settings.ftpHost);
+      set('ftpPort', settings.ftpPort);
+      set('ftpUser', settings.ftpUser);
+      set('ftpRemotePath', settings.ftpRemotePath);
+      const passive = getElById('ftpPassiveCheckbox');
+      if (passive && settings.ftpPassive !== undefined) passive.checked = !!settings.ftpPassive;
+      const tls = getElById('ftpTlsCheckbox');
+      if (tls && settings.ftpTls !== undefined) tls.checked = !!settings.ftpTls;
+      const del = getElById('ftpDeleteCheckbox');
+      if (del && settings.ftpDeleteAfterUpload !== undefined) del.checked = !!settings.ftpDeleteAfterUpload;
+      const status = getElById('ftpStatus');
+      if (status) {
+        const state = String(settings.ftpStatus || 'idle');
+        if (state === 'done' || state === 'connected') status.textContent = t('recordings.ftpDone');
+        else if (state === 'uploading') status.textContent = t('recordings.ftpUploading');
+        else if (state === 'queued') status.textContent = t('recordings.ftpQueued');
+        else if (state === 'testing') status.textContent = t('recordings.ftpTesting');
+        else if (state === 'error') status.textContent = t('recordings.ftpError', { value: settings.ftpLastError || '' });
+        else status.textContent = t('recordings.ftpIdle');
+      }
+    }
+
     function applyEcoIdleSettings(settings) {
       if (!settings) return;
       const box = getElById('ecoIdleCheckbox');
@@ -5012,6 +5097,7 @@
       applyMlSettings(settings);
       applySoundSettings(settings);
       applyEcoIdleSettings(settings);
+      applyFtpSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -5140,6 +5226,7 @@
           applyMlSettings(data.settings);
           applySoundSettings(data.settings);
           applyEcoIdleSettings(data.settings);
+          applyFtpSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);
