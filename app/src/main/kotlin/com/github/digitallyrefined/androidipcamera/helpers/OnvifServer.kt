@@ -79,6 +79,7 @@ class OnvifServer(
         private const val TOPIC_DIALECT = "http://www.onvif.org/ver10/tev/topicExpression/ConcreteSet"
         private const val TOPIC_CELL = "tns1:RuleEngine/CellMotionDetector/Motion"
         private const val TOPIC_ALARM = "tns1:VideoSource/MotionAlarm"
+        private const val TOPIC_OBJECT = "tns1:RuleEngine/ObjectDetector/ObjectDetected"
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
 
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
@@ -189,8 +190,37 @@ class OnvifServer(
     fun setMotion(active: Boolean) {
         if (motion == active) return
         motion = active
+        broadcast(motionMessages(active, "Changed", System.currentTimeMillis()))
+    }
+
+    /** Publish a momentary object-detection event (one message per detected class). */
+    fun publishObject(labels: List<String>, confidence: Int) {
+        if (labels.isEmpty()) return
         val now = System.currentTimeMillis()
-        val msgs = motionMessages(active, "Changed", now)
+        val utc = OnvifXml.isoUtc(now)
+        val msgs = labels.distinct().map { label ->
+            notificationMessage(
+                TOPIC_OBJECT,
+                utc,
+                "Changed",
+                listOf(
+                    "VideoSourceConfigurationToken" to "vsc0",
+                    "VideoAnalyticsConfigurationToken" to "vac0",
+                    "Rule" to "ObjectDetectorRule",
+                ),
+                listOf(
+                    "ObjectType" to label,
+                    "Confidence" to confidence.coerceIn(0, 100).toString(),
+                    "IsMotion" to "true",
+                ),
+            )
+        }
+        broadcast(msgs)
+    }
+
+    /** Queue/push the same messages to every open subscription. */
+    private fun broadcast(msgs: List<String>) {
+        if (msgs.isEmpty()) return
         for (s in subscriptions.values) {
             if (s.consumer != null) postNotify(s, msgs) else enqueue(s, msgs)
         }
@@ -698,10 +728,18 @@ class OnvifServer(
         "<tev:Capabilities WSSubscriptionPolicySupport=\"true\" WSPullPointSupport=\"true\" WSPausableSubscriptionManagerInterfaceSupport=\"false\" " +
             "MaxNotificationProducers=\"$MAX_SUBSCRIPTIONS\" MaxPullPoints=\"$MAX_SUBSCRIPTIONS\" PersistentNotificationStorage=\"false\"/>"
 
-    private fun messageDescription(source: List<Pair<String, String>>, data: Pair<String, String>) =
+    private fun messageDescription(
+        source: List<Pair<String, String>>,
+        data: List<Pair<String, String>>,
+    ) =
         "<tt:MessageDescription IsProperty=\"true\"><tt:Source>" +
             source.joinToString("") { (n, t) -> "<tt:SimpleItemDescription Name=\"$n\" Type=\"$t\"/>" } +
-            "</tt:Source><tt:Data><tt:SimpleItemDescription Name=\"${data.first}\" Type=\"${data.second}\"/></tt:Data></tt:MessageDescription>"
+            "</tt:Source><tt:Data>" +
+            data.joinToString("") { (n, t) -> "<tt:SimpleItemDescription Name=\"$n\" Type=\"$t\"/>" } +
+            "</tt:Data></tt:MessageDescription>"
+
+    private fun messageDescription(source: List<Pair<String, String>>, data: Pair<String, String>) =
+        messageDescription(source, listOf(data))
 
     private fun eventProperties() = "<tev:GetEventPropertiesResponse>" +
         "<tev:TopicNamespaceLocation>http://www.onvif.org/onvif/ver10/topics/topicns.xml</tev:TopicNamespaceLocation>" +
@@ -715,6 +753,11 @@ class OnvifServer(
         "<tns1:VideoSource wstop:topic=\"false\"><tns1:MotionAlarm wstop:topic=\"true\">" +
         messageDescription(listOf("Source" to "tt:ReferenceToken"), "State" to "xs:boolean") +
         "</tns1:MotionAlarm></tns1:VideoSource>" +
+        "<tns1:RuleEngine wstop:topic=\"false\"><tns1:ObjectDetector wstop:topic=\"false\"><tns1:ObjectDetected wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("VideoSourceConfigurationToken" to "tt:ReferenceToken", "VideoAnalyticsConfigurationToken" to "tt:ReferenceToken", "Rule" to "xs:string"),
+            listOf("ObjectType" to "xs:string", "Confidence" to "xs:int", "IsMotion" to "xs:boolean")
+        ) + "</tns1:ObjectDetected></tns1:ObjectDetector></tns1:RuleEngine>" +
         "</wstop:TopicSet>" +
         "<wsnt:TopicExpressionDialect>$TOPIC_DIALECT</wsnt:TopicExpressionDialect>" +
         "<wsnt:TopicExpressionDialect>http://docs.oasis-open.org/wsnt/t-1/TopicExpression/ConcreteSet</wsnt:TopicExpressionDialect>" +
@@ -722,12 +765,27 @@ class OnvifServer(
         "<tev:MessageContentSchemaLocation>http://www.onvif.org/onvif/ver10/schema/onvif.xsd</tev:MessageContentSchemaLocation>" +
         "</tev:GetEventPropertiesResponse>"
 
-    private fun notificationMessage(topic: String, utc: String, op: String, source: List<Pair<String, String>>, data: Pair<String, String>) =
+    private fun notificationMessage(
+        topic: String,
+        utc: String,
+        op: String,
+        source: List<Pair<String, String>>,
+        data: List<Pair<String, String>>,
+    ) =
         "<wsnt:NotificationMessage><wsnt:Topic Dialect=\"$TOPIC_DIALECT\">$topic</wsnt:Topic><wsnt:Message>" +
             "<tt:Message UtcTime=\"$utc\" PropertyOperation=\"$op\"><tt:Source>" +
             source.joinToString("") { (n, v) -> "<tt:SimpleItem Name=\"$n\" Value=\"$v\"/>" } +
-            "</tt:Source><tt:Data><tt:SimpleItem Name=\"${data.first}\" Value=\"${data.second}\"/></tt:Data></tt:Message>" +
-            "</wsnt:Message></wsnt:NotificationMessage>"
+            "</tt:Source><tt:Data>" +
+            data.joinToString("") { (n, v) -> "<tt:SimpleItem Name=\"$n\" Value=\"$v\"/>" } +
+            "</tt:Data></tt:Message></wsnt:Message></wsnt:NotificationMessage>"
+
+    private fun notificationMessage(
+        topic: String,
+        utc: String,
+        op: String,
+        source: List<Pair<String, String>>,
+        data: Pair<String, String>,
+    ) = notificationMessage(topic, utc, op, source, listOf(data))
 
     private fun motionMessages(active: Boolean, op: String, now: Long): List<String> {
         val utc = OnvifXml.isoUtc(now)

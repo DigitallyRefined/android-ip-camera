@@ -26,6 +26,7 @@
     <string name="notification_location_text">Tap to allow location access for GPS sunrise/sunset night mode</string>
     <string name="notification_location_title">Location permission needed</string>
     <string name="notification_motion_channel">Motion events</string>
+    <string name="notification_motion_labels">Detected: %1$s</string>
     <string name="notification_motion_text">Android IP Camera saw movement</string>
     <string name="notification_motion_title">Motion detected</string>
     <string name="notification_permission_required">Notification permissions are required for the camera server to function</string>

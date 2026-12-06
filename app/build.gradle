@@ -384,6 +384,9 @@ dependencies {
     implementation 'org.bouncycastle:bcprov-jdk15on:1.70'
     implementation 'org.bouncycastle:bcpkix-jdk15on:1.70'
 
+    // On-device ML object detection (EfficientDet-Lite0) and sound classification (YAMNet).
+    implementation 'com.google.mediapipe:tasks-vision:1.2.3'
+
     testImplementation 'junit:junit:4.13.2'
     // Real org.json implementation for JVM unit tests (Android only provides stubs).
     testImplementation 'org.json:json:20260814'

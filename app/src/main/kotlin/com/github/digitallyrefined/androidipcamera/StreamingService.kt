@@ -173,6 +173,18 @@ class StreamingService : LifecycleService() {
     /** Software siren and its optional auto-stop timer. */
     private val siren = SirenPlayer()
     private var sirenStopJob: kotlinx.coroutines.Job? = null
+    /** On-demand object-detection model and its single-flight inference worker. */
+    private val objectModelStore by lazy {
+        ModelStore(this, ModelStore.OBJECT_DETECTION) { MlDetectionState.objectModel = it }
+    }
+    private val objectDetector by lazy {
+        ObjectDetectionEngine(this) { objectModelStore.resolve() }
+    }
+    private val mlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MlObjectGate").apply { isDaemon = true }
+    }
+    @Volatile private var mlSessionPublished = false
+    @Volatile private var mlGeneration = 0
     /** Segmented continuous-recording loop (null unless the continuous mode is active). */
     @Volatile private var continuousRecordingJob: kotlinx.coroutines.Job? = null
     /** Smaller encoder feeding the RTSP sub stream (/live/sub) while it has viewers. */
@@ -495,6 +507,7 @@ class StreamingService : LifecycleService() {
         refreshFlashSuppression()
         nightModeEnabled = NightMode.isActive(this)
         PrivacyMaskState.refresh(this)
+        MlDetectionState.objectModel = objectModelStore.currentState
         applyGrayscaleState()
         // Retry an unknown or expired GPS position right away when the app process starts instead
         // of inheriting the previous run's backoff. A fresh 24-hour fix is kept.
@@ -793,11 +806,67 @@ class StreamingService : LifecycleService() {
     }
 
     /**
+     * Runs the optional ML gate for a motion session and publishes the ONVIF/Android alert when it
+     * passes. Suppressed sessions send no alert; a missing model or inference failure fails open.
+     */
+    private fun handleDetectionSession(active: Boolean) {
+        if (!active) {
+            mlGeneration++
+            if (mlSessionPublished) {
+                mlSessionPublished = false
+                onvifServer?.setMotion(false)
+            }
+            return
+        }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (!MlDetectionSettings.enabled(prefs)) {
+            publishDetection(emptyList(), prefs)
+            return
+        }
+        val frame = motionMonitor?.latestFrame()
+        if (frame == null) {
+            // No colour frame to verify: fail open rather than lose the alert.
+            publishDetection(emptyList(), prefs)
+            return
+        }
+        val generation = ++mlGeneration
+        objectModelStore // ensure the model store is initialised
+        mlExecutor.execute {
+            val result = objectDetector.classify(frame)
+            if (generation != mlGeneration) return@execute
+            val allowed = MlDetectionSettings.allowList(prefs)
+            val labels = when (result) {
+                is ObjectDetectionEngine.Classification.Success ->
+                    DetectionClassPolicy.filter(result.detections, MlDetectionSettings.confidence(prefs), allowed)
+                ObjectDetectionEngine.Classification.Unavailable -> null
+            }
+            if (labels == null) {
+                // Model missing/broken: fail open.
+                publishDetection(emptyList(), prefs)
+            } else if (labels.isEmpty()) {
+                Log.i(TAG, "ML gate suppressed motion (no allowed class)")
+            } else {
+                MlDetectionState.lastLabels = labels
+                publishDetection(labels, prefs)
+            }
+        }
+    }
+
+    private fun publishDetection(labels: List<String>, prefs: android.content.SharedPreferences) {
+        mlSessionPublished = true
+        onvifServer?.setMotion(true)
+        if (labels.isNotEmpty()) {
+            onvifServer?.publishObject(labels, MlDetectionSettings.confidence(prefs))
+        }
+        if (motionMonitor?.notifyOnMotion == true) notifyMotion(labels)
+    }
+
+    /**
      * Posts the motion alert used by the always-on and motion-clip modes. Uses its own channel so
      * it can make a sound while the ongoing streaming notification stays quiet. Skipped when the
      * user denied the notification permission.
      */
-    private fun notifyMotion() {
+    private fun notifyMotion(labels: List<String> = emptyList()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -818,9 +887,14 @@ class StreamingService : LifecycleService() {
         val contentPI = PendingIntent.getActivity(this, 3,
             Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val contentText = if (labels.isNotEmpty()) {
+            getString(R.string.notification_motion_labels, labels.joinToString(", "))
+        } else {
+            getString(R.string.notification_motion_text)
+        }
         val notification = NotificationCompat.Builder(this, MOTION_CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_motion_title))
-            .setContentText(getString(R.string.notification_motion_text))
+            .setContentText(contentText)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
             .setContentIntent(contentPI)
@@ -1154,8 +1228,7 @@ class StreamingService : LifecycleService() {
                 },
                 onSession = { active ->
                     Log.i(TAG, "Motion session ${if (active) "opened" else "closed"}")
-                    onvifServer?.setMotion(active)
-                    if (active && motionMonitor?.notifyOnMotion == true) notifyMotion()
+                    handleDetectionSession(active)
                 },
             )
             // Drop a stored motion/always profile that the current camera mode cannot run.
@@ -1218,6 +1291,7 @@ class StreamingService : LifecycleService() {
     /** ONVIF runs when RTSP is enabled or any always-on recording mode is selected. */
     private fun onvifEnabled(): Boolean =
         MotionMonitor.isEnabled(this) ||
+            MlDetectionSettings.enabled(this) ||
             PreferenceManager.getDefaultSharedPreferences(this)
                 .getBoolean(RtspServer.PREF_ENABLED, false)
 
@@ -4558,6 +4632,31 @@ class StreamingService : LifecycleService() {
                 val seconds = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN) ?: return
                 prefs.edit { putString(MotionMonitor.PREF_MOTION_COOLDOWN, seconds.toString()) }
                 motionMonitor?.onSettingsChanged()
+            }
+            "ml_detection" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_ENABLED, next) }
+                if (next && objectModelStore.resolve() == null) objectModelStore.download()
+                startOnvifIfEnabled()
+            }
+            "ml_confidence" -> {
+                val percent = value.toIntOrNull()?.coerceIn(0, 100) ?: return
+                prefs.edit { putString(MlDetectionSettings.PREF_CONFIDENCE, percent.toString()) }
+            }
+            "ml_people" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_PEOPLE, next) }
+            }
+            "ml_animals" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_ANIMALS, next) }
+            }
+            "ml_vehicles" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_VEHICLES, next) }
+            }
+            "ml_model_download" -> {
+                objectModelStore.download()
             }
             MotionMonitor.PREF_STOP_DELAY -> {
                 val delay = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_STOP_DELAY) ?: return

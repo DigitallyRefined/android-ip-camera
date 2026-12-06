@@ -1307,6 +1307,35 @@
                 <div id="motionZonesList"></div>
                 <button class="btn" type="button" onclick="addMotionZone()" data-i18n="recordings.motionZonesAdd"></button>
                 <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.motionZonesHint"></div>
+
+                <div id="mlSection" style="margin-top:18px;">
+                  <p class="group-title" data-i18n="recordings.mlTitle"></p>
+                  <label style="margin:0 0 10px;">
+                    <input type="checkbox" id="mlEnabledCheckbox"
+                      onchange="setMlEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.mlEnable"></span>
+                  </label>
+                  <label for="mlConfidence" data-i18n="recordings.mlConfidence"></label>
+                  <input id="mlConfidence" type="number" min="0" max="100" step="1" value="50"
+                    onchange="sendControl('ml_confidence', this.value)">
+                  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin:10px 0;">
+                    <label style="margin:0;"><input type="checkbox" id="mlPeopleCheckbox"
+                      onchange="sendControl('ml_people', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.mlPeople"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="mlAnimalsCheckbox"
+                      onchange="sendControl('ml_animals', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.mlAnimals"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="mlVehiclesCheckbox"
+                      onchange="sendControl('ml_vehicles', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.mlVehicles"></span></label>
+                  </div>
+                  <div id="mlModelRow" style="display:flex; gap:8px; align-items:center; margin-top:8px;">
+                    <span id="mlModelStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+                    <button id="mlModelDownloadBtn" class="btn" type="button" onclick="downloadMlModel()"
+                      data-i18n="recordings.mlDownload"></button>
+                  </div>
+                  <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.mlHint"></div>
+                </div>
               </div>
 
               <div id="continuousRecordingSection" style="display:none;">
@@ -3163,6 +3192,51 @@
       saveMotionZones();
     }
 
+    function setMlEnabled(enabled) {
+      sendControl('ml_detection', enabled ? 'true' : 'false');
+      const status = getElById('mlModelStatus');
+      if (status && enabled) status.textContent = t('recordings.mlModelStarting');
+    }
+
+    function downloadMlModel() {
+      sendControl('ml_model_download', 'true');
+      const status = getElById('mlModelStatus');
+      if (status) status.textContent = t('recordings.mlModelDownloading', { value: '0' });
+      const btn = getElById('mlModelDownloadBtn');
+      if (btn) btn.disabled = true;
+    }
+
+    function applyMlSettings(settings) {
+      if (!settings || settings.mlEnabled === undefined) return;
+      const enabled = getElById('mlEnabledCheckbox');
+      if (enabled) enabled.checked = !!settings.mlEnabled;
+      const confidence = getElById('mlConfidence');
+      if (confidence && document.activeElement !== confidence && settings.mlConfidence != null) {
+        confidence.value = String(settings.mlConfidence);
+      }
+      const people = getElById('mlPeopleCheckbox');
+      if (people && settings.mlPeople !== undefined) people.checked = !!settings.mlPeople;
+      const animals = getElById('mlAnimalsCheckbox');
+      if (animals && settings.mlAnimals !== undefined) animals.checked = !!settings.mlAnimals;
+      const vehicles = getElById('mlVehiclesCheckbox');
+      if (vehicles && settings.mlVehicles !== undefined) vehicles.checked = !!settings.mlVehicles;
+
+      const status = getElById('mlModelStatus');
+      const btn = getElById('mlModelDownloadBtn');
+      const state = String(settings.mlModelStatus || 'not_downloaded');
+      const progress = Number(settings.mlModelProgress);
+      if (status) {
+        if (state === 'ready') status.textContent = t('recordings.mlModelReady');
+        else if (state === 'downloading') {
+          status.textContent = t('recordings.mlModelDownloading', {
+            value: Number.isFinite(progress) && progress >= 0 ? Math.round(progress * 100) : '…'
+          });
+        } else if (state === 'failed') status.textContent = t('recordings.mlModelFailed');
+        else status.textContent = t('recordings.mlModelNotDownloaded');
+      }
+      if (btn) btn.disabled = state === 'downloading' || state === 'ready';
+    }
+
     function updateRecordingModeSections() {
       const motionSettings = getElById('motionSettings');
       if (motionSettings) {
@@ -4823,6 +4897,7 @@
       applyNightModeSettings(settings);
       applyNightExposureUi(settings);
       applyMotionSettings(settings);
+      applyMlSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -4948,6 +5023,7 @@
           applySirenState(data.settings?.sirenActive);
           applyTorchStrengthUi(data.settings);
           applyMotionSettings(data.settings);
+          applyMlSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

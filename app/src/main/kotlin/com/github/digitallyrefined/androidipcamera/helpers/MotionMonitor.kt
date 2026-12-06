@@ -74,6 +74,7 @@ class MotionMonitor(
 
         private const val TAG = "MotionMonitor"
         private const val SAMPLE_INTERVAL_MS = 200L
+        private const val ML_FRAME_INTERVAL_MS = 750L
 
         /** Returns the canonical mode name, or null when [raw] is not a known mode. */
         fun normalizeMode(raw: String?): String? = when (raw?.trim()?.lowercase(Locale.US)) {
@@ -148,6 +149,9 @@ class MotionMonitor(
         onMotion = { active -> handleRawMotion(active) },
     )
     @Volatile private var lastSampleMs = 0L
+    /** Newest frame kept for the optional ML gate. */
+    @Volatile private var latestFrame: AnalysisFrame? = null
+    @Volatile private var latestFrameAtMs = 0L
     private val sessionTracker = MotionSessionTracker()
     private val sessionTicker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "MotionSession").apply { isDaemon = true }
@@ -198,6 +202,9 @@ class MotionMonitor(
         }
 
     val sessionActive: Boolean get() = sessionTracker.active
+
+    /** The newest colour frame, for the ML gate; null until one is captured. */
+    fun latestFrame(): AnalysisFrame? = latestFrame
 
     fun stop() {
         sessionTicker.shutdownNow()
@@ -293,6 +300,19 @@ class MotionMonitor(
 
     @Synchronized
     fun processFrame(image: ImageProxy) {
+        // Keep a colour frame for the ML gate at a low rate; motion detection itself only needs luma.
+        if (MlDetectionSettings.enabled(context)) {
+            val now = System.currentTimeMillis()
+            if (now - latestFrameAtMs >= ML_FRAME_INTERVAL_MS) {
+                try {
+                    val crop = image.cropRect
+                    val nv21 = convertYUV420toNV21(image)
+                    latestFrame = AnalysisFrame(nv21, crop.width(), crop.height())
+                    latestFrameAtMs = now
+                } catch (_: Exception) {
+                }
+            }
+        }
         if (!motionDetection) return
         // Never let motion analysis take the camera pipeline down with it.
         try {
@@ -317,6 +337,13 @@ class MotionMonitor(
     /** Camera1 path: NV21 preview frames (luma is the first width*height bytes). */
     @Synchronized
     fun processNv21Frame(nv21: ByteArray, width: Int, height: Int) {
+        if (MlDetectionSettings.enabled(context)) {
+            val now = System.currentTimeMillis()
+            if (now - latestFrameAtMs >= ML_FRAME_INTERVAL_MS) {
+                latestFrame = AnalysisFrame(nv21.copyOf(), width, height)
+                latestFrameAtMs = now
+            }
+        }
         if (!motionDetection) return
         try {
             val now = System.currentTimeMillis()

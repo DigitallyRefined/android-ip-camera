@@ -166,6 +166,34 @@ class OnvifServerTest {
         assertTrue(r.text.contains("ter:ActionNotSupported"))
     }
 
+    @Test fun `event properties advertise the object detection topic`() {
+        val s = newServer()
+        val props = call(s, "<tev:GetEventProperties/>", "/onvif/events_service").text
+        assertTrue(props, props.contains("tns1:ObjectDetector"))
+        assertTrue(props, props.contains("ObjectType"))
+    }
+
+    @Test fun `object detection publishes a pull point message`() {
+        val s = newServer()
+        val created = parseOk(
+            call(
+                s,
+                "<tev:CreatePullPointSubscription><tev:InitialTerminationTime>PT60S</tev:InitialTerminationTime></tev:CreatePullPointSubscription>",
+                "/onvif/events_service",
+            ),
+        ).documentElement
+        val addr = OnvifXml.text(created, "Address")!!
+        val path = addr.substringAfter("192.168.3.194:${s.localPort}")
+        val pull = "<tev:PullMessages><tev:Timeout>PT1S</tev:Timeout><tev:MessageLimit>10</tev:MessageLimit></tev:PullMessages>"
+        // Drain the two initial motion messages.
+        call(s, pull, path)
+        s.publishObject(listOf("person", "dog"), 82)
+        val r = call(s, pull, path)
+        assertTrue(r.text, r.text.contains("tns1:RuleEngine/ObjectDetector/ObjectDetected"))
+        assertTrue(r.text, r.text.contains("Name=\"ObjectType\" Value=\"person\""))
+        assertTrue(r.text, r.text.contains("Name=\"Confidence\" Value=\"82\""))
+    }
+
     @Test fun `pull point flow delivers initial state then motion`() {
         val s = newServer()
         val created = parseOk(call(s, "<tev:CreatePullPointSubscription><tev:InitialTerminationTime>PT60S</tev:InitialTerminationTime></tev:CreatePullPointSubscription>", "/onvif/events_service")).documentElement

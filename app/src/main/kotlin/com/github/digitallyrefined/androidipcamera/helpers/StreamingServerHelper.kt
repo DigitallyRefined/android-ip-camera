@@ -1655,6 +1655,15 @@ class StreamingServerHelper(
         val motionArmDays: Int,
         val motionCooldownSeconds: Int,
         val motionSessionActive: Boolean,
+        /** ML object-detection gate settings and model state. */
+        val mlEnabled: Boolean,
+        val mlConfidence: Int,
+        val mlPeople: Boolean,
+        val mlAnimals: Boolean,
+        val mlVehicles: Boolean,
+        val mlModelStatus: String,
+        val mlModelProgress: Float,
+        val mlLastLabels: List<String>,
         val recordingMode: String,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
@@ -1823,6 +1832,14 @@ class StreamingServerHelper(
                 put("motionArmDays", settings.motionArmDays)
                 put("motionCooldownSeconds", settings.motionCooldownSeconds)
                 put("motionSessionActive", settings.motionSessionActive)
+                put("mlEnabled", settings.mlEnabled)
+                put("mlConfidence", settings.mlConfidence)
+                put("mlPeople", settings.mlPeople)
+                put("mlAnimals", settings.mlAnimals)
+                put("mlVehicles", settings.mlVehicles)
+                put("mlModelStatus", settings.mlModelStatus)
+                put("mlModelProgress", settings.mlModelProgress)
+                put("mlLastLabels", JSONArray(settings.mlLastLabels))
                 put("recordingMode", settings.recordingMode)
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
@@ -2157,6 +2174,14 @@ class StreamingServerHelper(
             motionCooldownSeconds = (prefs.getString(MotionMonitor.PREF_MOTION_COOLDOWN, MotionMonitor.DEFAULT_MOTION_COOLDOWN.toString())
                 ?.toIntOrNull() ?: MotionMonitor.DEFAULT_MOTION_COOLDOWN).coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN),
             motionSessionActive = MotionSessionState.active,
+            mlEnabled = MlDetectionSettings.enabled(prefs),
+            mlConfidence = MlDetectionSettings.confidence(prefs),
+            mlPeople = MlDetectionSettings.people(prefs),
+            mlAnimals = MlDetectionSettings.animals(prefs),
+            mlVehicles = MlDetectionSettings.vehicles(prefs),
+            mlModelStatus = MlDetectionState.objectStatus(),
+            mlModelProgress = MlDetectionState.objectProgress(),
+            mlLastLabels = MlDetectionState.lastLabels,
             recordingMode = MotionMonitor.modeFor(context),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,
