@@ -1274,6 +1274,13 @@
                         <span class="mode-desc" data-i18n="recordings.continuousDesc"></span>
                       </span>
                     </label>
+                    <label class="mode-option">
+                      <input type="radio" name="autoRecordMode" value="scheduled" onchange="selectAutoRecordMode(this.value)">
+                      <span class="mode-copy">
+                        <span class="mode-name" data-i18n="recordings.scheduled"></span>
+                        <span class="mode-desc" data-i18n="recordings.scheduledDesc"></span>
+                      </span>
+                    </label>
                   </div>
                 </fieldset>
               </div>
@@ -1386,6 +1393,24 @@
 
                 <label for="segmentMinutes" data-i18n="recordings.clipLength"></label>
                 <input id="segmentMinutes" type="number" min="1" max="120" step="1" value="5" data-control="recording_segment_minutes">
+              </div>
+
+              <div id="scheduledRecordingSection" style="display:none;">
+                <p class="group-title" data-i18n="recordings.scheduled"></p>
+                <div style="display:flex; gap:8px;">
+                  <label style="flex:1;" data-i18n="recordings.scheduledStart">
+                    <input type="time" id="scheduleStart" value="22:00" onchange="sendControl('recording_schedule_start', this.value)">
+                  </label>
+                  <label style="flex:1;" data-i18n="recordings.scheduledEnd">
+                    <input type="time" id="scheduleEnd" value="06:00" onchange="sendControl('recording_schedule_end', this.value)">
+                  </label>
+                </div>
+                <div id="scheduleDays" style="display:flex; gap:4px; flex-wrap:wrap; margin:10px 0;"></div>
+                <div id="scheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
+                <div class="hint" style="margin:6px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.scheduledHint"></div>
+                <label for="segmentMinutesScheduled" data-i18n="recordings.clipLength"></label>
+                <input id="segmentMinutesScheduled" type="number" min="1" max="120" step="1" value="5"
+                  data-control="recording_segment_minutes">
               </div>
 
               <div id="storageSection">
@@ -3099,7 +3124,7 @@
     function normalizeRecordingMode(mode) {
       // Legacy "notify" was always-on with notifications and no automatic recording.
       if (mode === 'notify') return 'always_on';
-      return ['off', 'always_on', 'motion', 'continuous'].includes(mode) ? mode : 'off';
+      return ['off', 'always_on', 'motion', 'continuous', 'scheduled'].includes(mode) ? mode : 'off';
     }
 
     function recordingModeLabel(mode) {
@@ -3110,6 +3135,7 @@
         case 'motion': return t('mode.motion');
         case 'continuous':
           return notifyOnMotion ? t('mode.continuousNotify') : t('mode.continuous');
+        case 'scheduled': return t('mode.scheduled');
         default: return t('mode.onDemand');
       }
     }
@@ -3143,6 +3169,7 @@
     // ---- Motion zones and arm schedule ----
     let motionZones = [];
     let motionArmDaysMask = 127;
+    let scheduleDaysMask = 127;
     const MOTION_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     function setMotionArmSchedule(enabled) {
@@ -3172,6 +3199,47 @@
         };
         host.appendChild(btn);
       });
+    }
+
+    function renderScheduleDays() {
+      const host = getElById('scheduleDays');
+      if (!host) return;
+      host.innerHTML = '';
+      MOTION_DAY_LABELS.forEach((label, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.textContent = t('recordings.day' + label);
+        btn.style.cssText = 'flex:1 1 0; min-width:42px; padding:6px 4px; font-size:12px;';
+        btn.style.opacity = (scheduleDaysMask & (1 << index)) !== 0 ? '1' : '0.45';
+        btn.onclick = () => {
+          const bit = 1 << index;
+          scheduleDaysMask = (scheduleDaysMask & bit) ? (scheduleDaysMask ^ bit) : (scheduleDaysMask | bit);
+          if (scheduleDaysMask === 0) scheduleDaysMask = 127;
+          sendControl('recording_schedule_days', String(scheduleDaysMask));
+          renderScheduleDays();
+        };
+        host.appendChild(btn);
+      });
+    }
+
+    function applyScheduledSettings(settings) {
+      if (!settings || settings.recordingScheduleStart === undefined) return;
+      const start = getElById('scheduleStart');
+      if (start && document.activeElement !== start && settings.recordingScheduleStart) start.value = settings.recordingScheduleStart;
+      const end = getElById('scheduleEnd');
+      if (end && document.activeElement !== end && settings.recordingScheduleEnd) end.value = settings.recordingScheduleEnd;
+      if (settings.recordingScheduleDays !== undefined) {
+        const parsed = parseInt(settings.recordingScheduleDays, 10);
+        scheduleDaysMask = Number.isFinite(parsed) && parsed > 0 ? parsed : 127;
+      }
+      renderScheduleDays();
+      const status = getElById('scheduleStatus');
+      if (status) {
+        status.textContent = settings.recordingScheduleActive
+          ? t('recordings.scheduledActive')
+          : t('recordings.scheduledWaiting');
+      }
     }
 
     function motionZoneDefaults() {
@@ -3403,6 +3471,10 @@
       if (continuous) {
         continuous.style.display = recordingMode === 'continuous' ? '' : 'none';
       }
+      const scheduled = getElById('scheduledRecordingSection');
+      if (scheduled) {
+        scheduled.style.display = recordingMode === 'scheduled' ? '' : 'none';
+      }
     }
 
     function setRecordingModeUi(mode, notify) {
@@ -3419,7 +3491,7 @@
 
       const autoValue = recordingMode === 'motion'
         ? 'motion'
-        : (recordingMode === 'continuous' ? 'continuous' : 'none');
+        : (recordingMode === 'continuous' ? 'continuous' : (recordingMode === 'scheduled' ? 'scheduled' : 'none'));
       document.querySelectorAll('input[name="autoRecordMode"]').forEach(radio => {
         radio.checked = radio.value === autoValue;
         radio.disabled = cameraOff;
@@ -5098,6 +5170,7 @@
       applySoundSettings(settings);
       applyEcoIdleSettings(settings);
       applyFtpSettings(settings);
+      applyScheduledSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -5227,6 +5300,7 @@
           applySoundSettings(data.settings);
           applyEcoIdleSettings(data.settings);
           applyFtpSettings(data.settings);
+          applyScheduledSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

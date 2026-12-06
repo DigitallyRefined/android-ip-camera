@@ -50,6 +50,7 @@ class LocalRecorder(
         MANUAL("manual"),
         MOTION("motion"),
         CONTINUOUS("continuous"),
+        SCHEDULED("scheduled"),
     }
 
     companion object {

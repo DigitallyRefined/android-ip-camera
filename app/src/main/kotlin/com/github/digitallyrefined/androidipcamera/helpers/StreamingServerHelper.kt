@@ -1695,6 +1695,11 @@ class StreamingServerHelper(
         val recordingMode: String,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
+        /** Scheduled recording window (daily, day-masked). */
+        val recordingScheduleStart: String,
+        val recordingScheduleEnd: String,
+        val recordingScheduleDays: Int,
+        val recordingScheduleActive: Boolean,
         val onvifEnabled: Boolean,
         val rtspEnabled: Boolean,
         val rtspAudio: Boolean,
@@ -1896,6 +1901,10 @@ class StreamingServerHelper(
                 put("recordingMode", settings.recordingMode)
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
+                put("recordingScheduleStart", settings.recordingScheduleStart)
+                put("recordingScheduleEnd", settings.recordingScheduleEnd)
+                put("recordingScheduleDays", settings.recordingScheduleDays)
+                put("recordingScheduleActive", settings.recordingScheduleActive)
                 // Whether RTSP/ONVIF is enabled. Motion detection is always available in the web UI.
                 put("onvifEnabled", settings.onvifEnabled)
                 put("rtspEnabled", settings.rtspEnabled)
@@ -2271,6 +2280,10 @@ class StreamingServerHelper(
                 MotionMonitor.PREF_STORAGE_LIMIT_PERCENT,
                 MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString()
             ) ?: MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString(),
+            recordingScheduleStart = ScheduledRecordingPolicy.startText(prefs),
+            recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
+            recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),
+            recordingScheduleActive = ScheduledRecordingPolicy.isActive(context),
             onvifEnabled = MotionMonitor.isEnabled(context) ||
                 prefs.getBoolean(RtspServer.PREF_ENABLED, false),
             rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false),

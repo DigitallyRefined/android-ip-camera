@@ -52,6 +52,7 @@ class MotionMonitor(
         const val MODE_NOTIFY = "notify"
         const val MODE_MOTION = "motion"
         const val MODE_CONTINUOUS = "continuous"
+        const val MODE_SCHEDULED = "scheduled"
         const val DEFAULT_MODE = MODE_OFF
 
         const val DEFAULT_SENSITIVITY = 5
@@ -85,6 +86,7 @@ class MotionMonitor(
             MODE_NOTIFY, "notification", "notify_only", "notify-only", "true", "1", "on" -> MODE_ALWAYS_ON
             MODE_MOTION, "record_on_motion", "motion_clips", "motion_clip" -> MODE_MOTION
             MODE_CONTINUOUS, "continuous_recording", "always_record", "record" -> MODE_CONTINUOUS
+            MODE_SCHEDULED, "schedule", "recording_schedule", "scheduled_recording" -> MODE_SCHEDULED
             else -> null
         }
 
@@ -136,7 +138,11 @@ class MotionMonitor(
         }
 
         /** True when the camera must stay on with no viewer (every mode except [MODE_OFF]). */
-        fun isEnabled(context: Context): Boolean = isCameraAlwaysOn(modeFor(context))
+        fun isEnabled(context: Context): Boolean = when (val mode = modeFor(context)) {
+            MODE_OFF -> false
+            MODE_SCHEDULED -> ScheduledRecordingPolicy.isActive(context)
+            else -> isCameraAlwaysOn(mode)
+        }
 
         /** True when the selected mode and notification switch run motion detection. */
         fun motionDetectionEnabled(context: Context): Boolean =
@@ -269,7 +275,11 @@ class MotionMonitor(
     }
 
     /** Camera stays on with no viewer (every mode except [MODE_OFF], including stream-only). */
-    val cameraAlwaysOn get() = isCameraAlwaysOn(mode)
+    val cameraAlwaysOn get() = when (mode) {
+        MODE_OFF -> false
+        MODE_SCHEDULED -> ScheduledRecordingPolicy.isActive(context)
+        else -> true
+    }
 
     /** Frame-difference motion detection is active for recording or notifications. */
     val motionDetection get() = isMotionDetection(mode, notifyEnabled(context))
@@ -279,6 +289,9 @@ class MotionMonitor(
 
     /** Continuous segmented recording is active. */
     val continuousRecording get() = mode == MODE_CONTINUOUS
+
+    /** Scheduled segmented recording is active inside its armed window. */
+    val scheduledRecording get() = mode == MODE_SCHEDULED && ScheduledRecordingPolicy.isActive(context)
 
     /** Public motion events and notifications are enabled (and detection is therefore running). */
     val notifyOnMotion get() = notifyEnabled(context) && motionDetection

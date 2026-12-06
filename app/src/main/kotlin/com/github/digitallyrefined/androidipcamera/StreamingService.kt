@@ -195,6 +195,8 @@ class StreamingService : LifecycleService() {
     private var soundMonitor: SoundMonitor? = null
     /** Segmented continuous-recording loop (null unless the continuous mode is active). */
     @Volatile private var continuousRecordingJob: kotlinx.coroutines.Job? = null
+    /** Re-evaluates the Scheduled recording window. */
+    private var scheduledRecordingJob: kotlinx.coroutines.Job? = null
     /** Smaller encoder feeding the RTSP sub stream (/live/sub) while it has viewers. */
     @Volatile private var subEncoder: H264HardwareEncoder? = null
     /** Sub stream settings the running sub encoder was built with. */
@@ -1339,12 +1341,18 @@ class StreamingService : LifecycleService() {
         // An always-on recording mode keeps the camera running with no viewer, which also gives
         // Camera AE continuous telemetry. On demand starts the camera only for a real consumer.
         // Continuous mode also starts the segmented recorder; its first start brings the camera up itself.
+        if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) {
+            startScheduledRecordingLoop()
+            updateScheduledRecording()
+        }
         if (cameraAlwaysOn()) {
             acquireStreamingWakeLock()
-            if (motionMonitor?.continuousRecording == true) {
-                startContinuousRecording()
-            } else {
-                launchMain { startCameraIfNeeded() }
+            when {
+                motionMonitor?.scheduledRecording == true ->
+                    startContinuousRecording(LocalRecorder.Trigger.SCHEDULED)
+                motionMonitor?.continuousRecording == true ->
+                    startContinuousRecording()
+                else -> launchMain { startCameraIfNeeded() }
             }
         }
         // Reconnect a registered tunnel whenever the app/server starts again.
@@ -4756,6 +4764,24 @@ class StreamingService : LifecycleService() {
                 MotionZoneSettings.writeZones(prefs, zones)
                 motionMonitor?.onSettingsChanged()
             }
+            ScheduledRecordingPolicy.PREF_START -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(ScheduledRecordingPolicy.PREF_START, MotionArmingPolicy.formatClock(minutes)) }
+                if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
+            }
+            ScheduledRecordingPolicy.PREF_END -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(ScheduledRecordingPolicy.PREF_END, MotionArmingPolicy.formatClock(minutes)) }
+                if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
+            }
+            ScheduledRecordingPolicy.PREF_DAYS -> {
+                val mask = value.toIntOrNull()?.let { if (it == 0) ScheduledRecordingPolicy.DEFAULT_DAYS else it and 0x7f }
+                    ?: return
+                prefs.edit { putInt(ScheduledRecordingPolicy.PREF_DAYS, mask) }
+                if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
+            }
             "motion_arm_schedule" -> {
                 val next = CameraOsd.parseBoolean(value) ?: return
                 prefs.edit { putBoolean(MotionMonitor.PREF_ARM_ENABLED, next) }
@@ -5092,10 +5118,24 @@ class StreamingService : LifecycleService() {
                 startContinuousRecording()
             }
 
+            MotionMonitor.MODE_SCHEDULED -> {
+                motionStopJob?.cancel()
+                motionStopJob = null
+                if (recorder?.isRecording == true &&
+                    (recorder.trigger == LocalRecorder.Trigger.MOTION ||
+                        recorder.trigger == LocalRecorder.Trigger.CONTINUOUS)
+                ) {
+                    stopRecording()
+                }
+                updateScheduledRecording()
+                startScheduledRecordingLoop()
+            }
+
             else -> { // MODE_ALWAYS_ON or MODE_MOTION
                 stopContinuousRecording()
                 if (recorder?.isRecording == true &&
                     (recorder.trigger == LocalRecorder.Trigger.CONTINUOUS ||
+                        recorder.trigger == LocalRecorder.Trigger.SCHEDULED ||
                         (mode != MotionMonitor.MODE_MOTION && recorder.trigger == LocalRecorder.Trigger.MOTION))
                 ) {
                     stopRecording()
@@ -5111,19 +5151,21 @@ class StreamingService : LifecycleService() {
     }
 
     /** Runs the camera continuously, closing and reopening a new file every segment. */
-    private fun startContinuousRecording() {
+    private fun startContinuousRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.CONTINUOUS) {
         if (continuousRecordingJob?.isActive == true) return
+        val stillWanted = {
+            if (trigger == LocalRecorder.Trigger.SCHEDULED) motionMonitor?.scheduledRecording == true
+            else motionMonitor?.continuousRecording == true
+        }
         continuousRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
             val self = coroutineContext[kotlinx.coroutines.Job]
-            while (isActive && continuousRecordingJob === self &&
-                motionMonitor?.continuousRecording == true
-            ) {
+            while (isActive && continuousRecordingJob === self && stillWanted()) {
                 if (localRecorder?.isRecording == true) {
                     // A manual clip owns the encoder; wait for it instead of failing every second.
                     kotlinx.coroutines.delay(1_000)
                     continue
                 }
-                val (ok, status, body) = startRecording(LocalRecorder.Trigger.CONTINUOUS)
+                val (ok, status, body) = startRecording(trigger)
                 if (!ok) {
                     Log.w(TAG, "Continuous recording failed to start: $status $body")
                     // The failure may be a full drive; free space before retrying.
@@ -5134,9 +5176,7 @@ class StreamingService : LifecycleService() {
                 // The mode may have changed while the camera was starting. Only this job's own
                 // recorder is stopped: a newer continuous job may already own a fresh one.
                 val recorder = localRecorder
-                if (!isActive || continuousRecordingJob !== self ||
-                    motionMonitor?.continuousRecording != true
-                ) {
+                if (!isActive || continuousRecordingJob !== self || !stillWanted()) {
                     if (localRecorder === recorder) stopRecordingInternal()
                     break
                 }
@@ -5149,7 +5189,7 @@ class StreamingService : LifecycleService() {
                     if (localRecorder === recorder) stopRecordingInternal()
                     break
                 }
-                if (motionMonitor?.continuousRecording != true) {
+                if (!stillWanted()) {
                     if (localRecorder === recorder) stopRecordingInternal()
                     break
                 }
@@ -5161,6 +5201,49 @@ class StreamingService : LifecycleService() {
     private fun stopContinuousRecording() {
         continuousRecordingJob?.cancel()
         continuousRecordingJob = null
+    }
+
+    /** Re-evaluate the Scheduled recording window every 15 s. */
+    private fun startScheduledRecordingLoop() {
+        if (scheduledRecordingJob?.isActive == true) return
+        scheduledRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (MotionMonitor.modeFor(this@StreamingService) != MotionMonitor.MODE_SCHEDULED) break
+                try {
+                    updateScheduledRecording()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Scheduled recording check failed: ${e.message}")
+                }
+                kotlinx.coroutines.delay(15_000)
+            }
+        }
+    }
+
+    private fun updateScheduledRecording() {
+        if (MotionMonitor.modeFor(this) != MotionMonitor.MODE_SCHEDULED) {
+            scheduledRecordingJob?.cancel()
+            scheduledRecordingJob = null
+            return
+        }
+        if (ScheduledRecordingPolicy.isActive(this)) {
+            acquireStreamingWakeLock()
+            startContinuousRecording(LocalRecorder.Trigger.SCHEDULED)
+        } else {
+            stopContinuousRecording()
+            val recorder = localRecorder
+            if (recorder?.isRecording == true && recorder.trigger == LocalRecorder.Trigger.SCHEDULED) {
+                stopRecording()
+            }
+            launchMain {
+                if (localRecorder?.isRecording != true &&
+                    !encoders.any { it.hasClients() } &&
+                    currentSurfaceProvider == null
+                ) {
+                    stopCameraWhenIdle()
+                }
+            }
+            if (!hasActiveClients()) releaseStreamingWakeLock()
+        }
     }
 
     /** Motion true starts a motion clip; motion false schedules the auto-stop after the set delay. */
