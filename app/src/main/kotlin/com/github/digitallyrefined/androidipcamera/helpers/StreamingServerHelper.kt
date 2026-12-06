@@ -1708,6 +1708,9 @@ class StreamingServerHelper(
         /** Privacy-mask master switch and the zones (normalised to the displayed picture). */
         val maskingEnabled: Boolean,
         val maskingZones: List<MaskZone>,
+        /** Software siren running state and the optional auto-stop duration. */
+        val sirenActive: Boolean,
+        val sirenDurationSeconds: Int,
         /** The "Hide Sponsor" setting: hides the sponsor button in the app and the web UI. */
         val hideSponsor: Boolean,
     )
@@ -1883,6 +1886,8 @@ class StreamingServerHelper(
                 put("overheatPauseC", settings.overheatPauseC)
                 put("maskingEnabled", settings.maskingEnabled)
                 put("maskingZones", JSONArray(PrivacySettings.toJson(settings.maskingZones)))
+                put("sirenActive", settings.sirenActive)
+                put("sirenDurationSeconds", settings.sirenDurationSeconds)
                 // Donors can opt out of the sponsor button in the app and the web UI.
                 put("hideSponsor", settings.hideSponsor)
                 put("streamBitrateKbps", JSONObject().apply {
@@ -2177,6 +2182,8 @@ class StreamingServerHelper(
             overheatPauseC = OverheatProtection.stored(prefs),
             maskingEnabled = prefs.getBoolean(PrivacySettings.PREF_ENABLED, false),
             maskingZones = PrivacySettings.zones(prefs),
+            sirenActive = SirenState.active,
+            sirenDurationSeconds = prefs.getString("siren_duration_seconds", "0")?.toIntOrNull() ?: 0,
             hideSponsor = prefs.getBoolean("hide_sponsor", false),
         )
     }

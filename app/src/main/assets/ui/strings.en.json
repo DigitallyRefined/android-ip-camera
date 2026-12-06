@@ -64,6 +64,8 @@
   "camera.resetDefaults": "Reset this camera’s settings",
   "camera.rotation": "Rotation",
   "camera.schedule": "Schedule",
+  "camera.sirenOff": "Siren off",
+  "camera.sirenOn": "Siren on",
   "camera.snapshotDelay": "Snapshot Delay (seconds)",
   "camera.snapshotInstant": "0 = instant.",
   "camera.snapshotMax": "Max (full sensor)",

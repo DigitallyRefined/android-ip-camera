@@ -757,6 +757,9 @@
               <button id="recordToggleBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleRecording()" data-i18n="camera.record"></button>
               <button id="snapBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="takeSnapshot()" data-i18n="camera.takeSnapshot"></button>
             </div>
+            <div style="display:flex; gap:8px; margin-top:8px; margin-bottom:0;">
+              <button id="sirenBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleSiren()" data-i18n="camera.sirenOn"></button>
+            </div>
 
             <p class="group-title" data-i18n="camera.lens"></p>
 
@@ -1508,6 +1511,7 @@
     let drawing = false;
     let viewMode = 'fit';
     let torchState = 'off';
+    let sirenActive = false;
     let deviceHasFlash = false;
     let cameraList = [];
     // Focus state: manual distance support comes from cameras[].focus in /info.json.
@@ -1882,6 +1886,19 @@
         updateNightFlashUi({ flashPaused: next === 'on' });
       });
       updateFlashButton();
+    }
+
+    // ---- Siren ----
+    function applySirenState(active) {
+      sirenActive = active === true || active === 'true' || active === 1 || active === '1';
+      const btn = getElById('sirenBtn');
+      if (btn) setTranslatedIcon(btn, sirenActive ? 'camera.sirenOff' : 'camera.sirenOn');
+    }
+
+    function toggleSiren() {
+      const next = !sirenActive;
+      sendControl('siren', next ? 'on' : 'off');
+      applySirenState(next);
     }
 
     // The panel plays the PCM from /audio itself instead of feeding an <audio>
@@ -4533,6 +4550,7 @@
       // have the torch lit (restored from prefs on its last camera start).
       if (settings.deviceHasFlash !== undefined) deviceHasFlash = !!settings.deviceHasFlash;
       if (settings.torch === 'on' || settings.torch === 'off') setTorchState(settings.torch);
+      if (settings.sirenActive !== undefined) applySirenState(settings.sirenActive);
       if (settings.streamRes) desiredResolution = settings.streamRes;
       updateServerStreamInfo(settings);
       // Set the frame rate before rebuilding the resolution options: MJPEG estimates depend on it.
@@ -4723,6 +4741,7 @@
           applyNightExposureUi(data.settings);
           applyOsdSettings(data.settings);
           applyMaskSettings(data.settings);
+          applySirenState(data.settings?.sirenActive);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

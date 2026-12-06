@@ -64,6 +64,8 @@
   "camera.resetDefaults": "重置当前摄像头设置",
   "camera.rotation": "旋转角度",
   "camera.schedule": "定时计划",
+  "camera.sirenOff": "关闭警报",
+  "camera.sirenOn": "开启警报",
   "camera.snapshotDelay": "拍照延迟（秒）",
   "camera.snapshotInstant": "0 = 立即拍照。",
   "camera.snapshotMax": "最高（完整传感器）",

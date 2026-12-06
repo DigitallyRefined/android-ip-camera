@@ -168,6 +168,9 @@ class StreamingService : LifecycleService() {
     private val recordingLock = Any()
     /** Pending auto-stop for a motion-triggered recording (cancelled when motion resumes). */
     @Volatile private var motionStopJob: kotlinx.coroutines.Job? = null
+    /** Software siren and its optional auto-stop timer. */
+    private val siren = SirenPlayer()
+    private var sirenStopJob: kotlinx.coroutines.Job? = null
     /** Segmented continuous-recording loop (null unless the continuous mode is active). */
     @Volatile private var continuousRecordingJob: kotlinx.coroutines.Job? = null
     /** Smaller encoder feeding the RTSP sub stream (/live/sub) while it has viewers. */
@@ -317,6 +320,7 @@ class StreamingService : LifecycleService() {
         private const val PREF_ONVIF_PORT = "onvif_port"
         /** "on"/"off". Already surfaced by /info.json, which until now reported a value nobody wrote. */
         private const val PREF_CAMERA_TORCH = "camera_torch"
+        private const val PREF_SIREN_DURATION = "siren_duration_seconds"
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -550,6 +554,7 @@ class StreamingService : LifecycleService() {
         NightMode.clearGrayscaleOverride()
         NightMode.clearNightSightOverride()
         NightMode.setFlashSuppressed(false)
+        setSiren(false)
         stopOnvif()
         stopOpenTunnel()
         releaseStreamingWakeLock()
@@ -760,6 +765,25 @@ class StreamingService : LifecycleService() {
                 .notify(LOCATION_NOTIFICATION_ID, notification)
         } catch (e: Exception) {
             Log.w(TAG, "Location permission notification: ${e.message}")
+        }
+    }
+
+    /** Start or stop the software siren, with an optional auto-stop timer. */
+    private fun setSiren(on: Boolean) {
+        if (on) {
+            siren.start()
+        } else {
+            sirenStopJob?.cancel()
+            sirenStopJob = null
+            siren.stop()
+        }
+    }
+
+    private fun armSirenAutoStop(seconds: Int) {
+        sirenStopJob?.cancel()
+        sirenStopJob = lifecycleScope.launch(Dispatchers.Main) {
+            delay(seconds.coerceAtLeast(1) * 1000L)
+            if (siren.isRunning()) setSiren(false)
         }
     }
 
@@ -3981,6 +4005,24 @@ class StreamingService : LifecycleService() {
                         stopCameraWhenIdle()
                     }
                 }
+            }
+            "siren" -> {
+                val next = when (value.trim().lowercase()) {
+                    "on", "true", "1", "start" -> true
+                    "off", "false", "0", "stop" -> false
+                    "toggle" -> !siren.isRunning()
+                    else -> return
+                }
+                setSiren(next)
+                if (next) {
+                    val seconds = prefs.getString(PREF_SIREN_DURATION, "0")?.toIntOrNull() ?: 0
+                    if (seconds > 0) armSirenAutoStop(seconds)
+                }
+            }
+            "siren_duration_seconds" -> {
+                val seconds = value.trim().toIntOrNull()?.coerceIn(0, 3600) ?: return
+                prefs.edit { putString(PREF_SIREN_DURATION, seconds.toString()) }
+                if (siren.isRunning() && seconds > 0) armSirenAutoStop(seconds)
             }
             "exposure" -> {
                 val ev = value.toIntOrNull() ?: return
