@@ -272,6 +272,8 @@
   "stream.cameraNamePlaceholder": "Back 0",
   "stream.contrast": "Contrast",
   "stream.deviceSafety": "Device Safety",
+  "stream.ecoIdle": "Eco idle FPS",
+  "stream.ecoIdleHint": "When unplugged, no viewer is connected and the device is cool, drop to a low frame rate to save power. A viewer, charger or thermal event restores it.",
   "stream.fps10": "10 fps",
   "stream.fps15": "15 fps",
   "stream.fps20": "20 fps",

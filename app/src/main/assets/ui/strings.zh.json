@@ -272,6 +272,8 @@
   "stream.cameraNamePlaceholder": "后置 0",
   "stream.contrast": "对比度",
   "stream.deviceSafety": "设备安全",
+  "stream.ecoIdle": "节能空闲帧率",
+  "stream.ecoIdleHint": "未充电、没有观看者且设备温度正常时，降低帧率以节省电量。连接观看者、充电或温度变化时恢复。",
   "stream.fps10": "10 fps",
   "stream.fps15": "15 fps",
   "stream.fps20": "20 fps",

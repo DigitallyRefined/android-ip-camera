@@ -68,8 +68,9 @@ class MjpegStreamingEncoder(
     override fun processFrame(image: ImageProxy) {
         try {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val fps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
-            val fpsCoerced = fps.coerceIn(1, 60)
+            val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
+            val eco = EcoIdleState.effectiveFps
+            val fpsCoerced = (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
             val delay = try { 1000L / fpsCoerced } catch (_: Exception) { 33L }
             val currentTime = System.currentTimeMillis()
 
@@ -104,8 +105,9 @@ class MjpegStreamingEncoder(
         if (!hasClients()) return
         try {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val fps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
-            val fpsCoerced = fps.coerceIn(1, 60)
+            val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
+            val eco = EcoIdleState.effectiveFps
+            val fpsCoerced = (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
             val delay = try { 1000L / fpsCoerced } catch (_: Exception) { 33L }
             val currentTime = System.currentTimeMillis()
             if (currentTime - lastFrameTime < delay) return

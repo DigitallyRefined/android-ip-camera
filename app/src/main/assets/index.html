@@ -1198,6 +1198,14 @@
               <strong data-i18n="stream.overheatWarningTitle"></strong>
               <span data-i18n="stream.overheatWarningBody"></span>
             </div>
+
+            <label style="margin:18px 0 6px;">
+              <input type="checkbox" id="ecoIdleCheckbox"
+                onchange="sendControl('eco_idle', this.checked ? 'true' : 'false')"
+                style="margin:0;vertical-align:middle;">
+              <span style="vertical-align:middle;" data-i18n="stream.ecoIdle"></span>
+            </label>
+            <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.ecoIdleHint"></div>
           </div>
         </div>
 
@@ -3917,6 +3925,12 @@
       sendControl('masking_enabled', enabled ? 'true' : 'false');
     }
 
+    function applyEcoIdleSettings(settings) {
+      if (!settings) return;
+      const box = getElById('ecoIdleCheckbox');
+      if (box && settings.ecoIdleEnabled !== undefined) box.checked = !!settings.ecoIdleEnabled;
+    }
+
     function applyOverheatSettings(settings) {
       if (!settings) return;
       const input = getElById('overheatPauseC');
@@ -4997,6 +5011,7 @@
       applyMotionSettings(settings);
       applyMlSettings(settings);
       applySoundSettings(settings);
+      applyEcoIdleSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -5124,6 +5139,7 @@
           applyMotionSettings(data.settings);
           applyMlSettings(data.settings);
           applySoundSettings(data.settings);
+          applyEcoIdleSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

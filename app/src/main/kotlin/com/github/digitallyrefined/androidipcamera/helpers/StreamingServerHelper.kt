@@ -1675,6 +1675,10 @@ class StreamingServerHelper(
         val soundModelProgress: Float,
         val soundLastLabel: String?,
         val microphoneAvailable: Boolean,
+        /** Eco idle FPS toggle and live state. */
+        val ecoIdleEnabled: Boolean,
+        val ecoIdleActive: Boolean,
+        val ecoIdleFps: Int,
         val recordingMode: String,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
@@ -1861,6 +1865,9 @@ class StreamingServerHelper(
                 put("soundModelProgress", settings.soundModelProgress)
                 put("soundLastLabel", settings.soundLastLabel ?: JSONObject.NULL)
                 put("microphoneAvailable", settings.microphoneAvailable)
+                put("ecoIdleEnabled", settings.ecoIdleEnabled)
+                put("ecoIdleActive", settings.ecoIdleActive)
+                put("ecoIdleFps", settings.ecoIdleFps)
                 put("recordingMode", settings.recordingMode)
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
@@ -2214,6 +2221,10 @@ class StreamingServerHelper(
             soundLastLabel = MlDetectionState.lastSoundLabel,
             microphoneAvailable = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED,
+            ecoIdleEnabled = prefs.getBoolean("eco_idle_enabled", false),
+            ecoIdleActive = EcoIdleState.active,
+            ecoIdleFps = EcoIdleState.effectiveFps.takeIf { it > 0 }
+                ?: (prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30),
             recordingMode = MotionMonitor.modeFor(context),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,

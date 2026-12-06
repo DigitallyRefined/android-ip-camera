@@ -185,6 +185,9 @@ class StreamingService : LifecycleService() {
     }
     @Volatile private var mlSessionPublished = false
     @Volatile private var mlGeneration = 0
+    /** Eco idle state and its 5 s evaluator. */
+    private var ecoIdleJob: kotlinx.coroutines.Job? = null
+    private var ecoState = EcoIdlePolicy.State()
     /** Sound detection tap over the shared microphone and its on-demand YAMNet model. */
     private val soundModelStore by lazy {
         ModelStore(this, ModelStore.YAMNET) { MlDetectionState.soundModel = it }
@@ -342,6 +345,7 @@ class StreamingService : LifecycleService() {
         private const val PREF_CAMERA_TORCH = "camera_torch"
         private const val PREF_SIREN_DURATION = "siren_duration_seconds"
         private const val PREF_TORCH_STRENGTH = "torch_strength"
+        private const val PREF_ECO_IDLE = "eco_idle_enabled"
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -522,6 +526,7 @@ class StreamingService : LifecycleService() {
         startAutoNightModeLoop()
         AutoNightMode.syncLuxMonitor(this)
         startOverheatMonitor()
+        startEcoIdleLoop()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             registerReceiver(notificationChannelReceiver,
                 IntentFilter(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
@@ -2475,6 +2480,68 @@ class StreamingService : LifecycleService() {
      * [OverheatProtection.RESUME_HYSTERESIS_C] degrees, or immediately when the threshold is set
      * to [OverheatProtection.DISABLED].
      */
+    /** Eco idle FPS: drop the pipeline rate when unplugged, no consumers and thermal is normal. */
+    private fun startEcoIdleLoop() {
+        if (ecoIdleJob != null) return
+        EcoIdleState.applyFps(streamFps())
+        ecoIdleJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    evaluateEcoIdle()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Eco idle check failed: ${e.message}")
+                }
+                kotlinx.coroutines.delay(EcoIdlePolicy.EVALUATION_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun evaluateEcoIdle() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val enabled = prefs.getBoolean(PREF_ECO_IDLE, false)
+        val consumers = hasActiveClients() ||
+            (rtspServer?.videoClientCount() ?: 0) > 0 ||
+            localRecorder?.isRecording == true ||
+            snapshotInProgress ||
+            currentSurfaceProvider != null
+        val decision = EcoIdlePolicy.evaluate(
+            enabled = enabled,
+            charging = DeviceStatus.isCharging(this),
+            hasConsumers = consumers,
+            thermalNormal = DeviceStatus.thermalNormal(this),
+            nowMs = System.currentTimeMillis(),
+            state = ecoState,
+        )
+        ecoState = decision.nextState
+        when (decision.verdict) {
+            EcoIdlePolicy.Verdict.Drop -> {
+                EcoIdleState.active = true
+                applyEcoFps()
+                Log.i(TAG, "Eco idle: pipeline dropped to ${EcoIdleState.effectiveFps} fps")
+            }
+            EcoIdlePolicy.Verdict.Restore -> {
+                EcoIdleState.active = false
+                applyEcoFps()
+                Log.i(TAG, "Eco idle: full frame rate restored")
+            }
+            EcoIdlePolicy.Verdict.Hold -> {
+                if (!enabled && EcoIdleState.active) {
+                    EcoIdleState.active = false
+                    applyEcoFps()
+                }
+            }
+        }
+    }
+
+    private fun applyEcoFps() {
+        val user = streamFps()
+        EcoIdleState.applyFps(user)
+        val fps = EcoIdleState.effectiveFps
+        glPipe?.setTargetFps(fps)
+        cameraXGlPipe?.setTargetFps(fps)
+        h264StreamingEncoder?.setEcoFps(fps)
+    }
+
     private fun startOverheatMonitor() {
         if (overheatJob != null) return
         overheatJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -4513,6 +4580,14 @@ class StreamingService : LifecycleService() {
                 prefs.edit { putBoolean(PrivacySettings.PREF_ENABLED, true) }
                 PrivacyMaskState.refresh(this)
                 applyPrivacyMaskState()
+            }
+            "eco_idle" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(PREF_ECO_IDLE, next) }
+                if (!next && EcoIdleState.active) {
+                    EcoIdleState.active = false
+                    applyEcoFps()
+                }
             }
             "overheat_pause_c" -> {
                 val threshold = OverheatProtection.parse(value) ?: return
