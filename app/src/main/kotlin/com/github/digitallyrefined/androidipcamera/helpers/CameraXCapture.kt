@@ -570,7 +570,7 @@ class CameraXCapture(
     }
 
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
-    override fun restoreFocusLock(distance: Float?) {
+    override fun restoreFocusLock(distance: Float?, preserveCurrent: Boolean) {
         focusLocked = true
         manualFocus = null
         lockedFocusDistance = distance ?: lastFocusDistance

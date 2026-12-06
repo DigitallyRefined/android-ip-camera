@@ -8,6 +8,9 @@
     <string name="black_screen_hint">黑屏模式，侧滑返回退出</string>
     <string name="could_not_share_url">无法分享 %1$s</string>
     <string name="exit_app">退出应用</string>
+    <string name="focus_lock">锁定对焦</string>
+    <string name="focus_locked">对焦已锁定</string>
+    <string name="focus_unlocked">对焦已解锁</string>
     <string name="help">帮助</string>
     <string name="location_permission_denied">未授予位置权限，GPS 自动夜视模式无法获取位置</string>
     <string name="microphone_permission_denied">未授予麦克风权限，音频推流已禁用</string>
