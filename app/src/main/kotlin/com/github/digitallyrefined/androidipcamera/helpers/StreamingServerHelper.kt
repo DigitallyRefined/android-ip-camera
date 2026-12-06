@@ -133,6 +133,14 @@ class StreamingServerHelper(
     private var serverJob: Job? = null
     @Volatile
     private var isStarting = false
+    /**
+     * True while the service wants the listener up. Stays set across failed binds so the watchdog
+     * keeps retrying, and is cleared only by an explicit stop.
+     */
+    @Volatile
+    private var keepRunning = false
+    /** Watches for a listener that is missing or no longer accepting and brings it back. */
+    private var watchdogJob: Job? = null
     private val clients = CopyOnWriteArrayList<Client>()
     private val h264Clients = CopyOnWriteArrayList<Client>()  // raw H.264 (/h264) viewers
     private val audioClients = CopyOnWriteArrayList<Socket>()
@@ -171,6 +179,8 @@ class StreamingServerHelper(
     private val PREF_STREAMING_ENABLED = "streaming_enabled"
     /** Wait before restarting a server whose accept loop ended on its own — see scheduleServerRestart. */
     private val SERVER_RESTART_DELAY_MS = 5_000L
+    /** How often the watchdog verifies the listener is still alive, which catches failed binds too. */
+    private val SERVER_WATCHDOG_INTERVAL_MS = 30_000L
     /** Hard cap on the whole /video/snapshot request (snapshot() is already internally bounded). */
     private val SNAPSHOT_TOTAL_WAIT_MS = 14_000L
     private val SNAPSHOT_MAX_ATTEMPTS = 3
@@ -245,7 +255,7 @@ class StreamingServerHelper(
     )
 
     /**
-     * Brings the server back after the accept loop ended without anyone asking it to.
+     * Brings the server back after it ended without anyone asking it to.
      *
      * The failure this exists for is silent: the service keeps running with its foreground
      * notification and the camera still available, but the port is dead, so nothing on the device
@@ -253,22 +263,59 @@ class StreamingServerHelper(
      * recovery path — the activity only starts the server when it binds, so an app left running in
      * the background stays dead until it is force-stopped and relaunched by hand.
      *
-     * A single delayed attempt is enough to keep retrying: if the restart also fails, its own
-     * accept loop ends the same way and schedules the next one, so this backs off at a fixed
-     * interval for as long as the failure lasts.
+     * This also runs when the listener never managed to bind (interface not up yet after a boot,
+     * port still held by the old process, certificate not ready). Each failed attempt schedules
+     * the next one for as long as [keepRunning] stays set, so a transient failure self-heals.
      */
     private fun scheduleServerRestart(generation: Long) {
         CoroutineScope(Dispatchers.IO).launch {
             kotlinx.coroutines.delay(SERVER_RESTART_DELAY_MS)
-            val stillStopped = synchronized(this@StreamingServerHelper) { generation == serverGeneration }
-            if (!stillStopped) return@launch  // something already restarted it
-            onLog("Server ended unexpectedly, restarting")
-            startStreamingServer()
+            val stillStopped = synchronized(this@StreamingServerHelper) {
+                generation == serverGeneration && keepRunning
+            }
+            if (!stillStopped) return@launch  // something already restarted it, or it was stopped
+            onLog("Server not listening, restarting")
+            startStreamingServer(notify = false)
         }
     }
 
+    /** True while the listener is bound and its accept loop is alive. */
+    fun isListening(): Boolean = synchronized(this) {
+        serverSocket?.let { !it.isClosed } == true && serverJob?.isActive == true
+    }
+
+    /**
+     * Keeps a low-frequency eye on [isListening]. [scheduleServerRestart] handles the fast path
+     * right after an accept loop ends; this catches everything else, especially a start that
+     * failed before it ever published a socket (then no loop existed to schedule a retry).
+     */
+    private fun ensureWatchdog() {
+        synchronized(this) {
+            if (watchdogJob?.isActive == true) return
+            watchdogJob = CoroutineScope(Dispatchers.IO).launch {
+                while (isActive) {
+                    kotlinx.coroutines.delay(SERVER_WATCHDOG_INTERVAL_MS)
+                    if (!keepRunning) continue
+                    val down = synchronized(this@StreamingServerHelper) {
+                        !isStarting && !isListeningLocked()
+                    }
+                    if (!down) continue
+                    onLog("HTTP server watchdog: listener is down, restarting")
+                    startStreamingServer(notify = false)
+                }
+            }
+        }
+    }
+
+    /** [isListening] body, for callers already holding the helper lock. */
+    private fun isListeningLocked(): Boolean =
+        serverSocket?.let { !it.isClosed } == true && serverJob?.isActive == true
+
     fun stopServer() {
         synchronized(this) {
+            keepRunning = false
+            watchdogJob?.cancel()
+            watchdogJob = null
             serverGeneration++
             isStarting = false
             serverJob?.cancel()
@@ -345,7 +392,14 @@ class StreamingServerHelper(
         }
     }
 
-    fun startStreamingServer() {
+    /**
+     * Starts the HTTP(S) listener (idempotent) and keeps it supervised until [stopServer] or
+     * [stopStreamingServer]. [notify] is false for watchdog restarts so a retry loop does not
+     * keep toasting "Server starting..." on the phone.
+     */
+    fun startStreamingServer(notify: Boolean = true) {
+        keepRunning = true
+        ensureWatchdog()
         val generation: Long
         // Prevent concurrent starts
         synchronized(this) {
@@ -364,7 +418,7 @@ class StreamingServerHelper(
         }
 
         // Show toast when starting server
-        Handler(Looper.getMainLooper()).post {
+        if (notify) Handler(Looper.getMainLooper()).post {
             Toast.makeText(context, "Server starting...", Toast.LENGTH_SHORT).show()
         }
 
@@ -406,9 +460,6 @@ class StreamingServerHelper(
         synchronized(this) {
               serverJob = CoroutineScope(Dispatchers.IO).launch {
               var localServerSocket: ServerSocket? = null
-              // Only set once the socket is live and published, so a server that never managed to
-              // bind (bad certificate, port in use) is not retried forever by the supervisor below.
-              var serverWasPublished = false
               try {
                   val prefs = PreferenceManager.getDefaultSharedPreferences(context)
                   val port = prefs.getString("server_port", null)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: streamPort
@@ -428,6 +479,9 @@ class StreamingServerHelper(
                                   "Certificate error: ${e.message}"
                           }
                           Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                          // Retrying cannot fix a certificate problem, so stop the supervisor from
+                          // looping until the user changes the certificate settings.
+                          keepRunning = false
                       }
                       return@launch
                   }
@@ -437,7 +491,9 @@ class StreamingServerHelper(
                   } catch (e: Exception) {
                       Handler(Looper.getMainLooper()).post {
                           onLog("CRITICAL: Failed to create server: ${e.message}")
-                          Toast.makeText(context, "Failed to start server: ${e.message}", Toast.LENGTH_LONG).show()
+                          if (notify) {
+                              Toast.makeText(context, "Failed to start server: ${e.message}", Toast.LENGTH_LONG).show()
+                          }
                       }
                       return@launch
                   }
@@ -451,13 +507,12 @@ class StreamingServerHelper(
                   }
                   if (!published) return@launch
 
-                  serverWasPublished = true
                   onLog("Server started on port $port (${if (tlsConfig != null) "HTTPS" else "HTTP"})")
                   // Clear the starting flag now that server is running
                   synchronized(this@StreamingServerHelper) {
                       if (generation == serverGeneration) isStarting = false
                   }
-                  Handler(Looper.getMainLooper()).post {
+                  if (notify) Handler(Looper.getMainLooper()).post {
                       Toast.makeText(context, "Server started", Toast.LENGTH_SHORT).show()
                   }
                   var lastConnectionCleanupMs = 0L
@@ -502,11 +557,12 @@ class StreamingServerHelper(
                       if (serverSocket === localServerSocket) serverSocket = null
                       if (generation == serverGeneration) isStarting = false
                       // stopServer() and every new start bump serverGeneration. If it is still
-                      // ours, nobody asked this loop to end — the socket was closed underneath it
-                      // or an exception escaped — and nothing else will bring the server back.
+                      // ours, nobody asked this loop to end — the socket was closed underneath it,
+                      // an exception escaped, or it never managed to bind — and nothing else will
+                      // bring the server back.
                       generation == serverGeneration
                   }
-                  if (serverWasPublished && endedOnItsOwn) scheduleServerRestart(generation)
+                  if (endedOnItsOwn && keepRunning) scheduleServerRestart(generation)
               }
             }
         }
@@ -1425,6 +1481,9 @@ class StreamingServerHelper(
 
         synchronized(this) {
             // Get references to close outside synchronized block
+            keepRunning = false
+            watchdogJob?.cancel()
+            watchdogJob = null
             serverGeneration++
             isStarting = false
             jobToCancel = serverJob

@@ -394,16 +394,17 @@ class StreamingService : LifecycleService() {
             ACTION_OPEN_TUNNEL_FORGET -> { forgetOpenTunnel(); return START_STICKY }
             // Cold start with no activity bound (e.g. from BootReceiver): the activity normally
             // calls startStreamingServer() after binding, so start it here instead.
-            ACTION_START_SERVER -> if (whileInUseForegroundAllowed) startStreamingServer()
+            ACTION_START_SERVER -> startStreamingServer()
         }
         // A null intent means the system re-created this START_STICKY service after killing the
-        // process. Nothing starts the server in that path — no activity binds, and onCreate() only
-        // posts the notification — so the service comes back looking healthy (foreground
-        // notification, camera available) with nothing listening on the port. startStreamingServer()
-        // early-returns when the socket is already open, so this is safe to reach on any path.
-        // Without camera/microphone access the server would not be able to serve video, so wait
-        // until an activity brings the app to the foreground.
-        if (intent == null && whileInUseForegroundAllowed) startStreamingServer()
+        // process. Nothing used to start the server in that path: onCreate() only posts the
+        // notification, and no activity binds — so the service came back looking healthy
+        // (foreground notification, camera available) with nothing listening on the port. The
+        // HTTP listener itself needs no camera/microphone permission, so always bring it back.
+        // Android 11+ may have rejected the camera/microphone types for this background restart;
+        // the web UI still comes up, and ensureForegroundTypes() claims the types again when an
+        // activity binds. startStreamingServer() is idempotent, so this is safe on every path.
+        if (intent == null) startStreamingServer()
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -542,7 +543,11 @@ class StreamingService : LifecycleService() {
         stopOnvif()
         stopOpenTunnel()
         releaseStreamingWakeLock()
-        lifecycleScope.launch(Dispatchers.IO) { streamingServerHelper?.stopStreamingServer() }
+        // Closing the listener here must be synchronous: lifecycleScope is already cancelled by
+        // the time onDestroy() returns, so launching into it never ran. Leaving the accept loop
+        // alive also kept the port bound in a process that Android may keep around after the
+        // service is destroyed, which then made the next service instance fail to bind.
+        streamingServerHelper?.stopServer()
     }
 
     /**
