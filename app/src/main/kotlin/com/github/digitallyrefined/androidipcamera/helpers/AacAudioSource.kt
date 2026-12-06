@@ -20,7 +20,9 @@ import kotlin.math.abs
 internal class AacAudioSource(
     private val context: Context,
     private val onLog: (String) -> Unit,
-    private val onAccessUnit: (ByteArray, Long) -> Unit
+    private val onAccessUnit: (ByteArray, Long) -> Unit,
+    /** Optional raw PCM tap for sound detection/classification; called before the AAC encoder. */
+    private val onPcm: ((ByteArray, Int, Int) -> Unit)? = null,
 ) : RtspAudioSource {
     companion object {
         val FORMAT = AacFormat(sampleRate = 44100, channels = 1)
@@ -92,6 +94,11 @@ internal class AacAudioSource(
                 }
                 val ptsUs = (anchorNs + samples * 1_000_000_000L / FORMAT.sampleRate) / 1000
                 samples += count
+
+                try {
+                    onPcm?.invoke(pcm, read, FORMAT.sampleRate)
+                } catch (_: Exception) {
+                }
 
                 val gain = prefs.getString("audio_gain", "1.0")?.toFloatOrNull() ?: 1.0f
                 if (gain != 1.0f) applyGain(pcm, read, gain)

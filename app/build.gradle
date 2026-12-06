@@ -386,6 +386,7 @@ dependencies {
 
     // On-device ML object detection (EfficientDet-Lite0) and sound classification (YAMNet).
     implementation 'com.google.mediapipe:tasks-vision:1.2.3'
+    implementation 'com.google.mediapipe:tasks-audio:1.2.3'
 
     testImplementation 'junit:junit:4.13.2'
     // Real org.json implementation for JVM unit tests (Android only provides stubs).

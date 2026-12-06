@@ -35,6 +35,9 @@
     <string name="notification_relaunch_channel_description">Shown after an update so the camera can come back</string>
     <string name="notification_relaunch_text">Tap to resume the camera</string>
     <string name="notification_relaunch_title">Update installed</string>
+    <string name="notification_sound_labels">Detected: %1$s</string>
+    <string name="notification_sound_text">Android IP Camera heard a sound</string>
+    <string name="notification_sound_title">Sound detected</string>
     <string name="notification_start_on_boot_bigtext">Android requires the app to be opened before the camera and microphone can start. Tap to start streaming.</string>
     <string name="notification_start_on_boot_channel">Start on boot</string>
     <string name="notification_start_on_boot_description">Shown after a restart so streaming can be started</string>

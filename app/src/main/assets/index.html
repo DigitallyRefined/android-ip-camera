@@ -1336,6 +1336,41 @@
                   </div>
                   <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.mlHint"></div>
                 </div>
+
+                <div id="soundSection" style="margin-top:18px;">
+                  <p class="group-title" data-i18n="recordings.soundTitle"></p>
+                  <label style="margin:0 0 10px;">
+                    <input type="checkbox" id="soundEnabledCheckbox"
+                      onchange="setSoundEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.soundEnable"></span>
+                  </label>
+                  <label for="soundThreshold"><span data-i18n="recordings.soundThreshold"></span> <span class="val-badge" id="soundThresholdVal">30</span></label>
+                  <input id="soundThreshold" type="range" min="0" max="100" step="1" value="30"
+                    oninput="updateSoundThresholdBadge(this.value)"
+                    onchange="sendControl('sound_threshold', this.value)">
+                  <label style="margin:10px 0;">
+                    <input type="checkbox" id="soundAdaptiveCheckbox"
+                      onchange="sendControl('sound_adaptive_floor', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.soundAdaptive"></span>
+                  </label>
+                  <label for="soundCooldown" data-i18n="recordings.soundCooldown"></label>
+                  <input id="soundCooldown" type="number" min="0" max="3600" step="1" value="60"
+                    onchange="sendControl('sound_cooldown_seconds', this.value)">
+                  <label style="margin:12px 0 10px;">
+                    <input type="checkbox" id="soundClassificationCheckbox"
+                      onchange="setSoundClassification(this.checked)" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.soundClassification"></span>
+                  </label>
+                  <label for="soundConfidence" data-i18n="recordings.soundConfidence"></label>
+                  <input id="soundConfidence" type="number" min="0" max="100" step="1" value="50"
+                    onchange="sendControl('sound_confidence', this.value)">
+                  <div id="soundModelRow" style="display:flex; gap:8px; align-items:center; margin-top:8px;">
+                    <span id="soundModelStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+                    <button id="soundModelDownloadBtn" class="btn" type="button" onclick="downloadSoundModel()"
+                      data-i18n="recordings.soundDownload"></button>
+                  </div>
+                  <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.soundHint"></div>
+                </div>
               </div>
 
               <div id="continuousRecordingSection" style="display:none;">
@@ -3237,6 +3272,69 @@
       if (btn) btn.disabled = state === 'downloading' || state === 'ready';
     }
 
+    function setSoundEnabled(enabled) {
+      sendControl('sound_detection', enabled ? 'true' : 'false');
+    }
+
+    function updateSoundThresholdBadge(value) {
+      const badge = getElById('soundThresholdVal');
+      if (badge) badge.textContent = String(value);
+    }
+
+    function setSoundClassification(enabled) {
+      sendControl('sound_classification', enabled ? 'true' : 'false');
+      if (enabled) downloadSoundModel();
+    }
+
+    function downloadSoundModel() {
+      sendControl('sound_model_download', 'true');
+      const status = getElById('soundModelStatus');
+      if (status) status.textContent = t('recordings.soundModelDownloading', { value: '0' });
+      const btn = getElById('soundModelDownloadBtn');
+      if (btn) btn.disabled = true;
+    }
+
+    function applySoundSettings(settings) {
+      if (!settings || settings.soundEnabled === undefined) return;
+      const enabled = getElById('soundEnabledCheckbox');
+      if (enabled) enabled.checked = !!settings.soundEnabled;
+      const threshold = getElById('soundThreshold');
+      if (threshold && document.activeElement !== threshold && settings.soundThreshold != null) {
+        threshold.value = String(settings.soundThreshold);
+        updateSoundThresholdBadge(threshold.value);
+      }
+      const adaptive = getElById('soundAdaptiveCheckbox');
+      if (adaptive && settings.soundAdaptiveFloor !== undefined) adaptive.checked = !!settings.soundAdaptiveFloor;
+      const cooldown = getElById('soundCooldown');
+      if (cooldown && document.activeElement !== cooldown && settings.soundCooldownSeconds != null) {
+        cooldown.value = String(settings.soundCooldownSeconds);
+      }
+      const classification = getElById('soundClassificationCheckbox');
+      if (classification && settings.soundClassification !== undefined) classification.checked = !!settings.soundClassification;
+      const confidence = getElById('soundConfidence');
+      if (confidence && document.activeElement !== confidence && settings.soundConfidence != null) {
+        confidence.value = String(settings.soundConfidence);
+      }
+      const status = getElById('soundModelStatus');
+      const btn = getElById('soundModelDownloadBtn');
+      const state = String(settings.soundModelStatus || 'not_downloaded');
+      const progress = Number(settings.soundModelProgress);
+      if (status) {
+        if (state === 'ready') status.textContent = t('recordings.soundModelReady');
+        else if (state === 'downloading') {
+          status.textContent = t('recordings.soundModelDownloading', {
+            value: Number.isFinite(progress) && progress >= 0 ? Math.round(progress * 100) : '…'
+          });
+        } else if (state === 'failed') status.textContent = t('recordings.soundModelFailed');
+        else status.textContent = t('recordings.soundModelNotDownloaded');
+      }
+      if (btn) btn.disabled = state === 'downloading' || state === 'ready';
+      const hint = getElById('soundSection');
+      if (hint && settings.microphoneAvailable === false) {
+        hint.classList.add('muted');
+      }
+    }
+
     function updateRecordingModeSections() {
       const motionSettings = getElById('motionSettings');
       if (motionSettings) {
@@ -4898,6 +4996,7 @@
       applyNightExposureUi(settings);
       applyMotionSettings(settings);
       applyMlSettings(settings);
+      applySoundSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -5024,6 +5123,7 @@
           applyTorchStrengthUi(data.settings);
           applyMotionSettings(data.settings);
           applyMlSettings(data.settings);
+          applySoundSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

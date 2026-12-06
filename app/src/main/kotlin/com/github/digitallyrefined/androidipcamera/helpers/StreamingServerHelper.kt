@@ -1664,6 +1664,17 @@ class StreamingServerHelper(
         val mlModelStatus: String,
         val mlModelProgress: Float,
         val mlLastLabels: List<String>,
+        /** Sound detection/classification settings and model state. */
+        val soundEnabled: Boolean,
+        val soundThreshold: Int,
+        val soundAdaptiveFloor: Boolean,
+        val soundCooldownSeconds: Int,
+        val soundClassification: Boolean,
+        val soundConfidence: Int,
+        val soundModelStatus: String,
+        val soundModelProgress: Float,
+        val soundLastLabel: String?,
+        val microphoneAvailable: Boolean,
         val recordingMode: String,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
@@ -1840,6 +1851,16 @@ class StreamingServerHelper(
                 put("mlModelStatus", settings.mlModelStatus)
                 put("mlModelProgress", settings.mlModelProgress)
                 put("mlLastLabels", JSONArray(settings.mlLastLabels))
+                put("soundEnabled", settings.soundEnabled)
+                put("soundThreshold", settings.soundThreshold)
+                put("soundAdaptiveFloor", settings.soundAdaptiveFloor)
+                put("soundCooldownSeconds", settings.soundCooldownSeconds)
+                put("soundClassification", settings.soundClassification)
+                put("soundConfidence", settings.soundConfidence)
+                put("soundModelStatus", settings.soundModelStatus)
+                put("soundModelProgress", settings.soundModelProgress)
+                put("soundLastLabel", settings.soundLastLabel ?: JSONObject.NULL)
+                put("microphoneAvailable", settings.microphoneAvailable)
                 put("recordingMode", settings.recordingMode)
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
@@ -2182,6 +2203,17 @@ class StreamingServerHelper(
             mlModelStatus = MlDetectionState.objectStatus(),
             mlModelProgress = MlDetectionState.objectProgress(),
             mlLastLabels = MlDetectionState.lastLabels,
+            soundEnabled = SoundDetectionSettings.enabled(prefs),
+            soundThreshold = SoundDetectionSettings.threshold(prefs),
+            soundAdaptiveFloor = SoundDetectionSettings.adaptive(prefs),
+            soundCooldownSeconds = SoundDetectionSettings.cooldown(prefs),
+            soundClassification = SoundDetectionSettings.classification(prefs),
+            soundConfidence = SoundDetectionSettings.confidence(prefs),
+            soundModelStatus = MlDetectionState.soundStatus(),
+            soundModelProgress = MlDetectionState.soundProgress(),
+            soundLastLabel = MlDetectionState.lastSoundLabel,
+            microphoneAvailable = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
             recordingMode = MotionMonitor.modeFor(context),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,

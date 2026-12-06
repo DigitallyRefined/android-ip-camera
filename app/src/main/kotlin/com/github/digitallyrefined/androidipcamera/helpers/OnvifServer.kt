@@ -80,6 +80,7 @@ class OnvifServer(
         private const val TOPIC_CELL = "tns1:RuleEngine/CellMotionDetector/Motion"
         private const val TOPIC_ALARM = "tns1:VideoSource/MotionAlarm"
         private const val TOPIC_OBJECT = "tns1:RuleEngine/ObjectDetector/ObjectDetected"
+        private const val TOPIC_SOUND = "tns1:RuleEngine/SoundDetector/SoundDetected"
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
 
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
@@ -216,6 +217,25 @@ class OnvifServer(
             )
         }
         broadcast(msgs)
+    }
+
+    /** Publish a momentary sound-detection event. */
+    fun publishSound(label: String?, confidence: Int, level: Int) {
+        val now = System.currentTimeMillis()
+        val utc = OnvifXml.isoUtc(now)
+        val msg = notificationMessage(
+            TOPIC_SOUND,
+            utc,
+            "Changed",
+            listOf("AudioSourceConfigurationToken" to "asc0", "Rule" to "SoundDetectorRule"),
+            listOf(
+                "SoundType" to (label ?: "Sound"),
+                "Confidence" to confidence.coerceIn(0, 100).toString(),
+                "IsSound" to "true",
+                "Level" to level.coerceIn(0, 100).toString(),
+            ),
+        )
+        broadcast(listOf(msg))
     }
 
     /** Queue/push the same messages to every open subscription. */
@@ -758,6 +778,11 @@ class OnvifServer(
             listOf("VideoSourceConfigurationToken" to "tt:ReferenceToken", "VideoAnalyticsConfigurationToken" to "tt:ReferenceToken", "Rule" to "xs:string"),
             listOf("ObjectType" to "xs:string", "Confidence" to "xs:int", "IsMotion" to "xs:boolean")
         ) + "</tns1:ObjectDetected></tns1:ObjectDetector></tns1:RuleEngine>" +
+        "<tns1:RuleEngine wstop:topic=\"false\"><tns1:SoundDetector wstop:topic=\"false\"><tns1:SoundDetected wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("AudioSourceConfigurationToken" to "tt:ReferenceToken", "Rule" to "xs:string"),
+            listOf("SoundType" to "xs:string", "Confidence" to "xs:int", "IsSound" to "xs:boolean", "Level" to "xs:int")
+        ) + "</tns1:SoundDetected></tns1:SoundDetector></tns1:RuleEngine>" +
         "</wstop:TopicSet>" +
         "<wsnt:TopicExpressionDialect>$TOPIC_DIALECT</wsnt:TopicExpressionDialect>" +
         "<wsnt:TopicExpressionDialect>http://docs.oasis-open.org/wsnt/t-1/TopicExpression/ConcreteSet</wsnt:TopicExpressionDialect>" +

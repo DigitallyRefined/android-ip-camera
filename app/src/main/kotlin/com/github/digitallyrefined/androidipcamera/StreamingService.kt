@@ -185,6 +185,11 @@ class StreamingService : LifecycleService() {
     }
     @Volatile private var mlSessionPublished = false
     @Volatile private var mlGeneration = 0
+    /** Sound detection tap over the shared microphone and its on-demand YAMNet model. */
+    private val soundModelStore by lazy {
+        ModelStore(this, ModelStore.YAMNET) { MlDetectionState.soundModel = it }
+    }
+    private var soundMonitor: SoundMonitor? = null
     /** Segmented continuous-recording loop (null unless the continuous mode is active). */
     @Volatile private var continuousRecordingJob: kotlinx.coroutines.Job? = null
     /** Smaller encoder feeding the RTSP sub stream (/live/sub) while it has viewers. */
@@ -316,6 +321,7 @@ class StreamingService : LifecycleService() {
         /** Alerts when motion is seen in the always-on and motion-clip modes. */
         private const val MOTION_NOTIFICATION_ID = 2
         private const val MOTION_CHANNEL_ID = "motion_events_channel"
+        private const val SOUND_NOTIFICATION_ID = 5
         /** Prompts for the location runtime permission when GPS night mode is selected. */
         private const val LOCATION_NOTIFICATION_ID = 4
         private const val LOCATION_CHANNEL_ID = "location_permission_channel"
@@ -508,6 +514,7 @@ class StreamingService : LifecycleService() {
         nightModeEnabled = NightMode.isActive(this)
         PrivacyMaskState.refresh(this)
         MlDetectionState.objectModel = objectModelStore.currentState
+        MlDetectionState.soundModel = soundModelStore.currentState
         applyGrayscaleState()
         // Retry an unknown or expired GPS position right away when the app process starts instead
         // of inheriting the previous run's backoff. A fresh 24-hour fix is kept.
@@ -567,6 +574,7 @@ class StreamingService : LifecycleService() {
         rtspServer?.let { server -> Thread { server.stop() }.start() }
         motionMonitor?.detector?.reset()
         motionMonitor?.stop()
+        soundMonitor?.stop()
         AutoNightMode.stopLuxMonitor()
         AutoNightMode.setCurrentDark(null)
         NightMode.clearGrayscaleOverride()
@@ -859,6 +867,61 @@ class StreamingService : LifecycleService() {
             onvifServer?.publishObject(labels, MlDetectionSettings.confidence(prefs))
         }
         if (motionMonitor?.notifyOnMotion == true) notifyMotion(labels)
+    }
+
+    private fun handleSoundEvent(rms: Double, label: String?, confidence: Float) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val (minute, isoDay) = MotionArmingPolicy.nowMinuteAndDay()
+        val armed = MotionArmingPolicy.isArmed(
+            detectionEnabled = SoundDetectionSettings.enabled(prefs),
+            scheduleEnabled = prefs.getBoolean(MotionMonitor.PREF_ARM_ENABLED, false),
+            startMinute = MotionArmingPolicy.parseClock(
+                prefs.getString(MotionMonitor.PREF_ARM_START, MotionMonitor.DEFAULT_ARM_START),
+                0,
+            ),
+            endMinute = MotionArmingPolicy.parseClock(
+                prefs.getString(MotionMonitor.PREF_ARM_END, MotionMonitor.DEFAULT_ARM_END),
+                0,
+            ),
+            minuteOfDay = minute,
+            daysMask = prefs.getInt(MotionMonitor.PREF_ARM_DAYS, MotionMonitor.DEFAULT_ARM_DAYS),
+            isoDayIndex = isoDay,
+        )
+        if (!armed) return
+        MlDetectionState.lastSoundLabel = label
+        SoundDetectionState.lastLabel = label
+        onvifServer?.publishSound(label, confidence.toInt(), rms.toInt())
+        notifySound(label)
+    }
+
+    private fun notifySound(label: String?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val contentText = if (!label.isNullOrBlank()) {
+            getString(R.string.notification_sound_labels, label)
+        } else {
+            getString(R.string.notification_sound_text)
+        }
+        val contentPI = PendingIntent.getActivity(this, 5,
+            Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(this, MOTION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_sound_title))
+            .setContentText(contentText)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
+            .setContentIntent(contentPI)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(SOUND_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Sound notification: ${e.message}")
+        }
     }
 
     /**
@@ -1231,6 +1294,18 @@ class StreamingService : LifecycleService() {
                     handleDetectionSession(active)
                 },
             )
+            soundMonitor = SoundMonitor(
+                this,
+                microphoneAudio,
+                classifierFactory = { onLabel ->
+                    if (SoundDetectionSettings.classification(this)) {
+                        SoundClassificationEngine(this, { soundModelStore.resolve() }, onLabel)
+                    } else {
+                        null
+                    }
+                },
+                onSound = { rms, label, confidence -> handleSoundEvent(rms, label, confidence) },
+            ).also { it.start() }
             // Drop a stored motion/always profile that the current camera mode cannot run.
             sanitizeTorchMode()
             rtspServer = RtspServer(
@@ -1292,6 +1367,7 @@ class StreamingService : LifecycleService() {
     private fun onvifEnabled(): Boolean =
         MotionMonitor.isEnabled(this) ||
             MlDetectionSettings.enabled(this) ||
+            SoundDetectionSettings.enabled(this) ||
             PreferenceManager.getDefaultSharedPreferences(this)
                 .getBoolean(RtspServer.PREF_ENABLED, false)
 
@@ -4657,6 +4733,44 @@ class StreamingService : LifecycleService() {
             }
             "ml_model_download" -> {
                 objectModelStore.download()
+            }
+            "sound_detection" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(SoundDetectionSettings.PREF_ENABLED, next) }
+                if (next) {
+                    if (soundModelStore.resolve() == null && SoundDetectionSettings.classification(prefs)) {
+                        soundModelStore.download()
+                    }
+                    soundMonitor?.refresh()
+                    startOnvifIfEnabled()
+                } else {
+                    soundMonitor?.refresh()
+                }
+            }
+            "sound_threshold" -> {
+                val percent = value.toIntOrNull()?.coerceIn(0, 100) ?: return
+                prefs.edit { putString(SoundDetectionSettings.PREF_THRESHOLD, percent.toString()) }
+            }
+            "sound_adaptive_floor" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(SoundDetectionSettings.PREF_ADAPTIVE, next) }
+            }
+            "sound_cooldown_seconds" -> {
+                val seconds = value.toIntOrNull()?.coerceIn(0, 3600) ?: return
+                prefs.edit { putString(SoundDetectionSettings.PREF_COOLDOWN, seconds.toString()) }
+            }
+            "sound_classification" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(SoundDetectionSettings.PREF_CLASSIFY, next) }
+                if (next && soundModelStore.resolve() == null) soundModelStore.download()
+                soundMonitor?.refresh()
+            }
+            "sound_confidence" -> {
+                val percent = value.toIntOrNull()?.coerceIn(0, 100) ?: return
+                prefs.edit { putString(SoundDetectionSettings.PREF_CONFIDENCE, percent.toString()) }
+            }
+            "sound_model_download" -> {
+                soundModelStore.download()
             }
             MotionMonitor.PREF_STOP_DELAY -> {
                 val delay = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_STOP_DELAY) ?: return
