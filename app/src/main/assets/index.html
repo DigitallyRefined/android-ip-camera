@@ -1280,6 +1280,33 @@
                   <label for="motionStopDelay" data-i18n="recordings.stopAfterMotion"></label>
                   <input id="motionStopDelay" type="number" min="0" max="300" step="1" value="10" data-control="motion_record_stop_delay">
                 </div>
+
+                <label for="motionCooldown" data-i18n="recordings.motionCooldown"></label>
+                <input id="motionCooldown" type="number" min="0" max="3600" step="1" value="60"
+                  data-control="motion_cooldown_seconds">
+                <div class="hint" style="margin:4px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.motionCooldownHint"></div>
+
+                <label style="margin:0 0 10px;">
+                  <input type="checkbox" id="motionArmScheduleCheckbox"
+                    onchange="setMotionArmSchedule(this.checked)" style="margin:0;vertical-align:middle;">
+                  <span style="vertical-align:middle;" data-i18n="recordings.motionArmSchedule"></span>
+                </label>
+                <div id="motionArmOptions" style="display:none; margin-bottom:14px;">
+                  <div style="display:flex; gap:8px;">
+                    <label style="flex:1;" data-i18n="recordings.motionArmStart">
+                      <input type="time" id="motionArmStart" value="00:00" onchange="sendControl('motion_arm_start', this.value)">
+                    </label>
+                    <label style="flex:1;" data-i18n="recordings.motionArmEnd">
+                      <input type="time" id="motionArmEnd" value="00:00" onchange="sendControl('motion_arm_end', this.value)">
+                    </label>
+                  </div>
+                  <div id="motionArmDays" style="display:flex; gap:4px; flex-wrap:wrap; margin-top:10px;"></div>
+                </div>
+
+                <p class="group-title" data-i18n="recordings.motionZones"></p>
+                <div id="motionZonesList"></div>
+                <button class="btn" type="button" onclick="addMotionZone()" data-i18n="recordings.motionZonesAdd"></button>
+                <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.motionZonesHint"></div>
               </div>
 
               <div id="continuousRecordingSection" style="display:none;">
@@ -2994,6 +3021,148 @@
       });
     }
 
+    // ---- Motion zones and arm schedule ----
+    let motionZones = [];
+    let motionArmDaysMask = 127;
+    const MOTION_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    function setMotionArmSchedule(enabled) {
+      const options = getElById('motionArmOptions');
+      if (options) options.style.display = enabled ? '' : 'none';
+      sendControl('motion_arm_schedule', enabled ? 'true' : 'false');
+    }
+
+    function renderMotionArmDays() {
+      const host = getElById('motionArmDays');
+      if (!host) return;
+      host.innerHTML = '';
+      MOTION_DAY_LABELS.forEach((label, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.textContent = t('recordings.day' + label);
+        btn.style.cssText = 'flex:1 1 0; min-width:42px; padding:6px 4px; font-size:12px;';
+        const active = (motionArmDaysMask & (1 << index)) !== 0;
+        btn.style.opacity = active ? '1' : '0.45';
+        btn.onclick = () => {
+          const bit = 1 << index;
+          motionArmDaysMask = (motionArmDaysMask & bit) ? (motionArmDaysMask ^ bit) : (motionArmDaysMask | bit);
+          if (motionArmDaysMask === 0) motionArmDaysMask = 127;
+          sendControl('motion_arm_days', String(motionArmDaysMask));
+          renderMotionArmDays();
+        };
+        host.appendChild(btn);
+      });
+    }
+
+    function motionZoneDefaults() {
+      return {
+        id: 'motion-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        label: '',
+        enabled: true,
+        x: 0.1, y: 0.1, width: 0.4, height: 0.4,
+      };
+    }
+
+    function applyMotionSettings(settings) {
+      if (!settings) return;
+      if (settings.motionArmSchedule === undefined && settings.motionZones === undefined) return;
+      const schedule = getElById('motionArmScheduleCheckbox');
+      if (schedule && settings.motionArmSchedule !== undefined) {
+        schedule.checked = settings.motionArmSchedule === true || settings.motionArmSchedule === 'true';
+        const options = getElById('motionArmOptions');
+        if (options) options.style.display = schedule.checked ? '' : 'none';
+      }
+      const start = getElById('motionArmStart');
+      if (start && settings.motionArmStart && document.activeElement !== start) start.value = settings.motionArmStart;
+      const end = getElById('motionArmEnd');
+      if (end && settings.motionArmEnd && document.activeElement !== end) end.value = settings.motionArmEnd;
+      if (settings.motionArmDays !== undefined) {
+        const parsed = parseInt(settings.motionArmDays, 10);
+        motionArmDaysMask = Number.isFinite(parsed) && parsed > 0 ? parsed : 127;
+      }
+      renderMotionArmDays();
+      const list = Array.isArray(settings.motionZones) ? settings.motionZones : [];
+      motionZones = list.map(z => ({
+        id: String(z.id || ('motion-' + Math.random())),
+        label: String(z.label || ''),
+        enabled: z.enabled !== false,
+        x: Number(z.x) || 0,
+        y: Number(z.y) || 0,
+        width: Number(z.width) || 0.4,
+        height: Number(z.height) || 0.4,
+      }));
+      renderMotionZones();
+    }
+
+    function renderMotionZones() {
+      const host = getElById('motionZonesList');
+      if (!host) return;
+      host.innerHTML = '';
+      if (!motionZones.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.style.cssText = 'margin:0 0 10px; font-size:12px; color:#ccc';
+        empty.textContent = t('recordings.motionZonesEmpty');
+        host.appendChild(empty);
+        return;
+      }
+      motionZones.forEach((zone, index) => {
+        const card = document.createElement('div');
+        card.className = 'setting-group';
+        card.style.cssText = 'padding:10px; margin-bottom:10px; border:1px solid rgba(255,255,255,.12); border-radius:10px;';
+        const top = document.createElement('div');
+        top.style.cssText = 'display:flex; gap:8px; align-items:center; margin-bottom:8px;';
+        const enabled = document.createElement('input');
+        enabled.type = 'checkbox';
+        enabled.checked = zone.enabled;
+        enabled.onchange = () => { zone.enabled = enabled.checked; saveMotionZones(); };
+        const title = document.createElement('strong');
+        title.textContent = zone.label || t('recordings.motionZone', { value: index + 1 });
+        title.style.flex = '1';
+        const del = document.createElement('button');
+        del.className = 'btn';
+        del.type = 'button';
+        del.textContent = t('recordings.motionZonesDelete');
+        del.onclick = () => { motionZones = motionZones.filter(z => z.id !== zone.id); saveMotionZones(); };
+        top.appendChild(enabled);
+        top.appendChild(title);
+        top.appendChild(del);
+        card.appendChild(top);
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:8px;';
+        [['x', 'recordings.motionZoneX'], ['y', 'recordings.motionZoneY'], ['width', 'recordings.motionZoneWidth'], ['height', 'recordings.motionZoneHeight']].forEach(([key, labelKey]) => {
+          const label = document.createElement('label');
+          label.textContent = t(labelKey);
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = '0';
+          input.max = '1';
+          input.step = '0.01';
+          input.value = String(zone[key]);
+          input.onchange = () => {
+            zone[key] = Math.max(0, Math.min(1, parseFloat(input.value) || 0));
+            saveMotionZones();
+          };
+          label.appendChild(input);
+          grid.appendChild(label);
+        });
+        card.appendChild(grid);
+        host.appendChild(card);
+      });
+    }
+
+    function saveMotionZones() {
+      sendControl('motion_zones', JSON.stringify(motionZones));
+      renderMotionZones();
+    }
+
+    function addMotionZone() {
+      if (motionZones.length >= 8) return;
+      motionZones.push(motionZoneDefaults());
+      saveMotionZones();
+    }
+
     function updateRecordingModeSections() {
       const motionSettings = getElById('motionSettings');
       if (motionSettings) {
@@ -4653,6 +4822,7 @@
       // carries it (per-camera lensSettings updates do not).
       applyNightModeSettings(settings);
       applyNightExposureUi(settings);
+      applyMotionSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -4777,6 +4947,7 @@
           applyMaskSettings(data.settings);
           applySirenState(data.settings?.sirenActive);
           applyTorchStrengthUi(data.settings);
+          applyMotionSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);

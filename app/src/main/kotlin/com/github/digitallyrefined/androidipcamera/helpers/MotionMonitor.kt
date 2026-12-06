@@ -24,11 +24,18 @@ import java.util.Locale
 class MotionMonitor(
     private val context: Context,
     private val onMotion: (Boolean) -> Unit,
+    /** Session-level ON/OFF: one call pair per visit, after the arm schedule and cooldown. */
+    private val onSession: (Boolean) -> Unit = {},
 ) {
     companion object {
         const val PREF_ENABLED = "motion_detection_enabled"
         const val PREF_SENSITIVITY = "motion_sensitivity"
         const val PREF_STOP_DELAY = "motion_record_stop_delay"
+        const val PREF_MOTION_COOLDOWN = "motion_cooldown_seconds"
+        const val PREF_ARM_ENABLED = "motion_arm_schedule_enabled"
+        const val PREF_ARM_START = "motion_arm_start"
+        const val PREF_ARM_END = "motion_arm_end"
+        const val PREF_ARM_DAYS = "motion_arm_days"
 
         /** Recording mode: camera behaviour with no viewer connected. */
         const val PREF_MODE = "recording_mode"
@@ -54,6 +61,12 @@ class MotionMonitor(
         const val DEFAULT_SEGMENT_MINUTES = 5
         const val MIN_SEGMENT_MINUTES = 1
         const val MAX_SEGMENT_MINUTES = 120
+
+        const val DEFAULT_MOTION_COOLDOWN = 60
+        const val MAX_MOTION_COOLDOWN = 3600
+        const val DEFAULT_ARM_START = "00:00"
+        const val DEFAULT_ARM_END = "00:00"
+        const val DEFAULT_ARM_DAYS = MotionArmingPolicy.ALL_DAYS_MASK
 
         const val DEFAULT_STORAGE_LIMIT_PERCENT = 90
         const val MIN_STORAGE_LIMIT_PERCENT = 50
@@ -132,11 +145,121 @@ class MotionMonitor(
     private val prefs get() = PreferenceManager.getDefaultSharedPreferences(context)
     val detector = MotionDetectorCore(
         sensitivity = { prefs.getString(PREF_SENSITIVITY, "5")?.toIntOrNull() ?: DEFAULT_SENSITIVITY },
-        onMotion = onMotion,
+        onMotion = { active -> handleRawMotion(active) },
     )
     @Volatile private var lastSampleMs = 0L
+    private val sessionTracker = MotionSessionTracker()
+    private val sessionTicker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "MotionSession").apply { isDaemon = true }
+    }
+    @Volatile private var reportedMotion = false
+
+    init {
+        refreshZoneMask()
+        sessionTicker.scheduleAtFixedRate({
+            try {
+                if (sessionTracker.tick(System.currentTimeMillis(), cooldownSeconds * 1000L)) {
+                    MotionSessionState.active = false
+                    onSession(false)
+                }
+            } catch (_: Exception) {
+            }
+        }, 500, 500, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
 
     val mode get() = modeFor(context)
+
+    val cooldownSeconds: Int
+        get() = (prefs.getString(PREF_MOTION_COOLDOWN, DEFAULT_MOTION_COOLDOWN.toString())
+            ?.toIntOrNull() ?: DEFAULT_MOTION_COOLDOWN).coerceIn(0, MAX_MOTION_COOLDOWN)
+
+    val armScheduleEnabled: Boolean
+        get() = prefs.getBoolean(PREF_ARM_ENABLED, false)
+
+    val armStart: String
+        get() = MotionArmingPolicy.formatClock(
+            MotionArmingPolicy.parseClock(
+                prefs.getString(PREF_ARM_START, DEFAULT_ARM_START),
+                MotionArmingPolicy.parseClock(DEFAULT_ARM_START, 0),
+            ),
+        )
+
+    val armEnd: String
+        get() = MotionArmingPolicy.formatClock(
+            MotionArmingPolicy.parseClock(
+                prefs.getString(PREF_ARM_END, DEFAULT_ARM_END),
+                MotionArmingPolicy.parseClock(DEFAULT_ARM_END, 0),
+            ),
+        )
+
+    val armDays: Int
+        get() = prefs.getInt(PREF_ARM_DAYS, DEFAULT_ARM_DAYS).let { mask ->
+            if (mask == 0) DEFAULT_ARM_DAYS else mask and 0x7f
+        }
+
+    val sessionActive: Boolean get() = sessionTracker.active
+
+    fun stop() {
+        sessionTicker.shutdownNow()
+        MotionSessionState.active = false
+    }
+
+    private fun isArmedNow(): Boolean {
+        val (minute, isoDay) = MotionArmingPolicy.nowMinuteAndDay()
+        return MotionArmingPolicy.isArmed(
+            detectionEnabled = motionDetection,
+            scheduleEnabled = armScheduleEnabled,
+            startMinute = MotionArmingPolicy.parseClock(armStart, 0),
+            endMinute = MotionArmingPolicy.parseClock(armEnd, 0),
+            minuteOfDay = minute,
+            daysMask = armDays,
+            isoDayIndex = isoDay,
+        )
+    }
+
+    private fun handleRawMotion(active: Boolean) {
+        val now = System.currentTimeMillis()
+        if (active) {
+            if (!isArmedNow()) return
+            val opened = sessionTracker.onMotion(now)
+            if (opened) {
+                MotionSessionState.active = true
+                onSession(true)
+            }
+            // Every armed episode refreshes the recording stop-delay, even when the alert session
+            // is already open.
+            reportedMotion = true
+            onMotion(true)
+        } else {
+            sessionTracker.onMotionEnd(now)
+            if (reportedMotion) {
+                reportedMotion = false
+                onMotion(false)
+            }
+        }
+    }
+
+    /** Recompute the sensor-space zone mask after a settings or camera change. */
+    fun refreshZoneMask() {
+        val camId = prefs.getString("camera_id", null)
+        val phys = camId?.substringAfter(':', camId)
+        val rotation = when {
+            camId != null && prefs.contains("camera_rotate_$camId") -> prefs.getInt("camera_rotate_$camId", 0)
+            phys != null && prefs.contains("camera_rotate_$phys") -> prefs.getInt("camera_rotate_$phys", 0)
+            else -> 0
+        }
+        val mirror = when {
+            camId != null && prefs.contains("mirror_$camId") -> prefs.getString("mirror_$camId", null)?.toBoolean() ?: false
+            phys != null && prefs.contains("mirror_$phys") -> prefs.getString("mirror_$phys", null)?.toBoolean() ?: false
+            else -> false
+        }
+        val crop = CropRegion.read(prefs, camId)
+        val zones = MotionZoneSettings.zones(prefs).filter { it.enabled }
+        val rects = zones.map { MotionZoneMapper.toSensorRect(it, rotation, mirror, crop) }
+        detector.setZoneMask(
+            MotionZoneMapper.cellMask(rects, MotionDetectorCore.GRID_W, MotionDetectorCore.GRID_H),
+        )
+    }
 
     /** Camera stays on with no viewer (every mode except [MODE_OFF], including stream-only). */
     val cameraAlwaysOn get() = isCameraAlwaysOn(mode)
@@ -277,6 +400,17 @@ class MotionMonitor(
 
     /** Apply a live setting change: re-seed after a mode switch and end an active event when off. */
     fun onSettingsChanged() {
+        refreshZoneMask()
+        if (!motionDetection) {
+            if (sessionTracker.close()) {
+                MotionSessionState.active = false
+                onSession(false)
+            }
+            if (reportedMotion) {
+                reportedMotion = false
+                onMotion(false)
+            }
+        }
         reset()
     }
 }

@@ -1647,6 +1647,14 @@ class StreamingServerHelper(
         val notifyOnMotion: Boolean,
         val motionSensitivity: String,
         val motionRecordStopDelay: String,
+        /** Motion zones and the arm schedule/cooldown that gate detection events. */
+        val motionZones: List<MotionZone>,
+        val motionArmSchedule: Boolean,
+        val motionArmStart: String,
+        val motionArmEnd: String,
+        val motionArmDays: Int,
+        val motionCooldownSeconds: Int,
+        val motionSessionActive: Boolean,
         val recordingMode: String,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
@@ -1808,6 +1816,13 @@ class StreamingServerHelper(
                 put("notifyOnMotion", settings.notifyOnMotion)
                 put("motionSensitivity", settings.motionSensitivity)
                 put("motionRecordStopDelay", settings.motionRecordStopDelay)
+                put("motionZones", JSONArray(MotionZoneSettings.toJson(settings.motionZones)))
+                put("motionArmSchedule", settings.motionArmSchedule)
+                put("motionArmStart", settings.motionArmStart)
+                put("motionArmEnd", settings.motionArmEnd)
+                put("motionArmDays", settings.motionArmDays)
+                put("motionCooldownSeconds", settings.motionCooldownSeconds)
+                put("motionSessionActive", settings.motionSessionActive)
                 put("recordingMode", settings.recordingMode)
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
@@ -2129,6 +2144,19 @@ class StreamingServerHelper(
                 ?: MotionMonitor.DEFAULT_SENSITIVITY.toString(),
             motionRecordStopDelay = prefs.getString(MotionMonitor.PREF_STOP_DELAY, MotionMonitor.DEFAULT_STOP_DELAY.toString())
                 ?: MotionMonitor.DEFAULT_STOP_DELAY.toString(),
+            motionZones = MotionZoneSettings.zones(prefs),
+            motionArmSchedule = prefs.getBoolean(MotionMonitor.PREF_ARM_ENABLED, false),
+            motionArmStart = MotionArmingPolicy.formatClock(
+                MotionArmingPolicy.parseClock(prefs.getString(MotionMonitor.PREF_ARM_START, MotionMonitor.DEFAULT_ARM_START), 0),
+            ),
+            motionArmEnd = MotionArmingPolicy.formatClock(
+                MotionArmingPolicy.parseClock(prefs.getString(MotionMonitor.PREF_ARM_END, MotionMonitor.DEFAULT_ARM_END), 0),
+            ),
+            motionArmDays = prefs.getInt(MotionMonitor.PREF_ARM_DAYS, MotionMonitor.DEFAULT_ARM_DAYS)
+                .let { if (it == 0) MotionMonitor.DEFAULT_ARM_DAYS else it and 0x7f },
+            motionCooldownSeconds = (prefs.getString(MotionMonitor.PREF_MOTION_COOLDOWN, MotionMonitor.DEFAULT_MOTION_COOLDOWN.toString())
+                ?.toIntOrNull() ?: MotionMonitor.DEFAULT_MOTION_COOLDOWN).coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN),
+            motionSessionActive = MotionSessionState.active,
             recordingMode = MotionMonitor.modeFor(context),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,

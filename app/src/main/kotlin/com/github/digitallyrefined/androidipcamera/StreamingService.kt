@@ -553,6 +553,7 @@ class StreamingService : LifecycleService() {
         // Plain thread: the lifecycle scope is already cancelled once the service is destroyed.
         rtspServer?.let { server -> Thread { server.stop() }.start() }
         motionMonitor?.detector?.reset()
+        motionMonitor?.stop()
         AutoNightMode.stopLuxMonitor()
         AutoNightMode.setCurrentDark(null)
         NightMode.clearGrayscaleOverride()
@@ -1144,16 +1145,19 @@ class StreamingService : LifecycleService() {
                 .also { it.overlayRenderer = osdRenderer }
             mjpegStreamingEncoder = MjpegStreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "MJPEG: $it"); onLog?.invoke(it) }
                 .also { it.overlayRenderer = osdRenderer }
-            motionMonitor = MotionMonitor(this) { active ->
-                Log.i(TAG, "Motion ${if (active) "started" else "ended"}")
-                // Suppress the start event when notifications are off; always publish the end so a
-                // client that saw an earlier motion-start is not left stuck on.
-                if (!active || motionMonitor?.notifyOnMotion == true) {
+            motionMonitor = MotionMonitor(
+                this,
+                onMotion = { active ->
+                    Log.i(TAG, "Motion ${if (active) "started" else "ended"}")
+                    handleMotionRecording(active)
+                    handleAutoFlashMotion(active)
+                },
+                onSession = { active ->
+                    Log.i(TAG, "Motion session ${if (active) "opened" else "closed"}")
                     onvifServer?.setMotion(active)
-                }
-                handleMotionRecording(active)
-                handleAutoFlashMotion(active)
-            }
+                    if (active && motionMonitor?.notifyOnMotion == true) notifyMotion()
+                },
+            )
             // Drop a stored motion/always profile that the current camera mode cannot run.
             sanitizeTorchMode()
             rtspServer = RtspServer(
@@ -1280,7 +1284,7 @@ class StreamingService : LifecycleService() {
                     return@launch
                 }
                 onvifServer = onvif
-                motionMonitor?.detector?.let { if (it.active) onvif.setMotion(true) }
+                if (MotionSessionState.active) onvif.setMotion(true)
             } catch (e: Exception) {
                 Log.e(TAG, "ONVIF start failed", e)
                 onLog?.invoke("ONVIF failed to start: ${e.message}")
@@ -4498,7 +4502,6 @@ class StreamingService : LifecycleService() {
                     putBoolean(MotionMonitor.PREF_NOTIFY, notify)
                 }
                 motionMonitor?.onSettingsChanged()
-                if (!notify) onvifServer?.setMotion(false)
                 applyRecordingMode(mode)
             }
             MotionMonitor.PREF_NOTIFY -> {
@@ -4517,15 +4520,44 @@ class StreamingService : LifecycleService() {
                 prefs.edit { putBoolean(MotionMonitor.PREF_NOTIFY, enabled) }
                 val nowDetecting = motionMonitor?.motionDetection == true
                 if (wasDetecting != nowDetecting) motionMonitor?.onSettingsChanged()
-                if (!nowDetecting) {
-                    onvifServer?.setMotion(false)
-                } else if (motionMonitor?.detector?.active == true) {
-                    onvifServer?.setMotion(true)
-                }
             }
             MotionMonitor.PREF_SENSITIVITY -> {
                 val sensitivity = value.toIntOrNull()?.coerceIn(1, 10) ?: return
                 prefs.edit { putString(MotionMonitor.PREF_SENSITIVITY, sensitivity.toString()) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_zones" -> {
+                val zones = MotionZoneSettings.parseZones(value)
+                MotionZoneSettings.writeZones(prefs, zones)
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_schedule" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MotionMonitor.PREF_ARM_ENABLED, next) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_start" -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(MotionMonitor.PREF_ARM_START, MotionArmingPolicy.formatClock(minutes)) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_end" -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(MotionMonitor.PREF_ARM_END, MotionArmingPolicy.formatClock(minutes)) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_days" -> {
+                val mask = value.toIntOrNull()?.let { if (it == 0) MotionMonitor.DEFAULT_ARM_DAYS else it and 0x7f }
+                    ?: return
+                prefs.edit { putInt(MotionMonitor.PREF_ARM_DAYS, mask) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_cooldown_seconds" -> {
+                val seconds = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN) ?: return
+                prefs.edit { putString(MotionMonitor.PREF_MOTION_COOLDOWN, seconds.toString()) }
+                motionMonitor?.onSettingsChanged()
             }
             MotionMonitor.PREF_STOP_DELAY -> {
                 val delay = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_STOP_DELAY) ?: return
@@ -4813,7 +4845,6 @@ class StreamingService : LifecycleService() {
         if (active) {
             motionStopJob?.cancel()
             motionStopJob = null
-            if (monitor.notifyOnMotion) notifyMotion()
             if (monitor.recordingOnMotion) {
                 lifecycleScope.launch(Dispatchers.IO) { startMotionRecordingIfNeeded() }
             }

@@ -54,11 +54,13 @@ data class MaskZone(
             // Keep the rectangle inside the picture even when x/y + size overflow.
             val x = zone.x.coerceAtMost(COORD_MAX - SIZE_MIN)
             val y = zone.y.coerceAtMost(COORD_MAX - SIZE_MIN)
+            val maxW = max(SIZE_MIN, COORD_MAX - x)
+            val maxH = max(SIZE_MIN, COORD_MAX - y)
             zone.copy(
                 x = x,
                 y = y,
-                width = zone.width.coerceAtMost(COORD_MAX - x),
-                height = zone.height.coerceAtMost(COORD_MAX - y),
+                width = zone.width.coerceIn(SIZE_MIN, min(SIZE_MAX, maxW)),
+                height = zone.height.coerceIn(SIZE_MIN, min(SIZE_MAX, maxH)),
             )
         }
     }

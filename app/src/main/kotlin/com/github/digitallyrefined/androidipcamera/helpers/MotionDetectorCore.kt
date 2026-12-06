@@ -33,6 +33,9 @@ class MotionDetectorCore(
 
     private val bg = DoubleArray(CELLS)
     private val cur = DoubleArray(CELLS)
+    /** 1 for cells inside the enabled motion zones; null means the whole frame. */
+    @Volatile private var zoneMask: ByteArray? = null
+    @Volatile private var zoneCells = CELLS
     private var seeded = false
     private var reseedFrames = 0
     private var positives = 0
@@ -48,6 +51,22 @@ class MotionDetectorCore(
     fun reset() {
         seeded = false; reseedFrames = 0; positives = 0
         if (active) { active = false; onMotion(false) }
+    }
+
+    /**
+     * Restrict the changed-cell count to these grid cells. Null (or an empty mask) means the whole
+     * frame. The mask is produced by [MotionZoneMapper] in raw sensor grid space.
+     */
+    fun setZoneMask(mask: ByteArray?) {
+        if (mask != null && mask.size != CELLS) {
+            zoneMask = null
+            zoneCells = CELLS
+            return
+        }
+        zoneMask = mask
+        zoneCells = mask?.count { it.toInt() != 0 }?.takeIf { it > 0 } ?: CELLS
+        // A zone change must not be reported as motion from the old baseline.
+        reset()
     }
 
     /**
@@ -107,8 +126,12 @@ class MotionDetectorCore(
         val s = sensitivity().coerceIn(1, 10)
         val threshold = 34.0 - s * 2.6            // luma delta per cell: ~31 (s=1) .. 8 (s=10)
         val areaFraction = 0.04 / s               // share of the frame: 4% (s=1) .. 0.4% (s=10)
+        val mask = zoneMask
         var changed = 0
-        for (i in 0 until CELLS) if (abs(cur[i] - bg[i] - shift) > threshold) changed++
+        for (i in 0 until CELLS) {
+            if (mask != null && mask[i].toInt() == 0) continue
+            if (abs(cur[i] - bg[i] - shift) > threshold) changed++
+        }
         val fraction = changed.toDouble() / CELLS
         lastChangedFraction = fraction
 
@@ -122,7 +145,8 @@ class MotionDetectorCore(
         for (i in 0 until CELLS) bg[i] += (cur[i] - bg[i]) * BG_ALPHA
         if (cooldown > 0) { cooldown--; endIfIdle(nowMs); return }
 
-        if (fraction >= areaFraction) {
+        val requiredCells = (zoneCells * areaFraction).toInt().coerceAtLeast(1)
+        if (changed >= requiredCells) {
             positives++
             if (positives >= startFrames) {
                 lastPositiveMs = nowMs
