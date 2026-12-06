@@ -963,6 +963,18 @@
                 <button id="cropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.crop"></button>
                 <button id="resetCropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.resetCrop"></button>
               </div>
+
+              <div id="maskingSection" style="margin-top:18px;">
+                <p class="group-title" data-i18n="stream.privacyMasks"></p>
+                <label style="margin:0 0 10px;">
+                  <input type="checkbox" id="maskingEnabledCheckbox"
+                    onchange="setMaskingEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                  <span style="vertical-align:middle;" data-i18n="stream.privacyMasksEnable"></span>
+                </label>
+                <div id="maskZonesList"></div>
+                <button class="btn" type="button" onclick="addMaskZone()" data-i18n="stream.privacyMasksAdd"></button>
+                <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.privacyMasksHint"></div>
+              </div>
             </details>
 
             <details id="snapshotSettings" class="advanced-stream">
@@ -1135,18 +1147,6 @@
                   onblur="sendControl('osd_camera_name', this.value)">
                 <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="stream.cameraNameHint"></div>
               </div>
-            </div>
-
-            <div id="maskingSection">
-              <p class="group-title" data-i18n="stream.privacyMasks"></p>
-              <label style="margin:0 0 10px;">
-                <input type="checkbox" id="maskingEnabledCheckbox"
-                  onchange="setMaskingEnabled(this.checked)" style="margin:0;vertical-align:middle;">
-                <span style="vertical-align:middle;" data-i18n="stream.privacyMasksEnable"></span>
-              </label>
-              <div id="maskZonesList"></div>
-              <button class="btn" type="button" onclick="addMaskZone()" data-i18n="stream.privacyMasksAdd"></button>
-              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.privacyMasksHint"></div>
             </div>
 
             <details id="substreamSection" class="advanced-stream" style="display:none">

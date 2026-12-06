@@ -90,6 +90,7 @@ Choose the lens and adjust the picture, night mode and framing.
 * **Night Vision:** night-sight stills, night exposure/ISO and grayscale.
 * **Automatic night mode:** switch night-sight, grayscale and the torch automatically from GPS, ambient light, a schedule or the camera's own exposure.
 * **Framing & orientation:** rotation, mirror, output scale and crop.
+* **Privacy masks:** blackout, pixelate or blur up to 8 regions in the stream, snapshots and recordings, next to the crop controls.
 * **Snapshot settings:** choose the snapshot resolution and an optional countdown.
 
 ### Stream
@@ -99,7 +100,6 @@ Tune the live video, audio and device safety.
 * **Browser Playback:** choose H.264 or MJPEG for this browser.
 * **Main stream:** quality, bandwidth, keyframes and noise reduction.
 * **Text overlay:** burn time, date, battery, Wi-Fi, temperature and the camera name into the video.
-* **Privacy masks:** blackout, pixelate or blur up to 8 regions in the stream, snapshots and recordings.
 * **RTSP substream:** a lighter stream for slow links.
 * **Device Safety:** pause streaming when the battery gets too hot.
 * **Eco idle FPS:** drop to a low frame rate when unplugged and no viewer is connected.
@@ -126,7 +126,7 @@ See **Web control panel settings** for defaults and the full technical behaviour
 * If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
 * **Night exposure** and **Night ISO** set the still shutter time and sensor sensitivity with auto-exposure off. Night exposure defaults to 50% of the camera's usable range. Higher values brighten a dark room; very long exposures blur movement.
 * **Grayscale Night Mode** removes colour noise from live video and night stills on both MJPEG and H.264. It does not change exposure or ISO.
-* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it.
+* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it. **Privacy masks** sit in the same section, immediately below the crop buttons, and apply blackout, pixelate or blur to up to 8 regions.
 * **Snapshot settings:** choose stream/full-sensor resolution and an optional countdown before the snapshot (0 = instant).
 
 #### Automatic night mode
