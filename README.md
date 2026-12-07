@@ -126,7 +126,7 @@ See **Web control panel settings** for defaults and the full technical behaviour
 * If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
 * **Night exposure** and **Night ISO** set the still shutter time and sensor sensitivity with auto-exposure off. Night exposure defaults to 50% of the camera's usable range. Higher values brighten a dark room; very long exposures blur movement.
 * **Grayscale Night Mode** removes colour noise from live video and night stills on both MJPEG and H.264. It does not change exposure or ISO.
-* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it. **Privacy masks** sit in the same section, immediately below the crop buttons, and apply blackout or blur to up to 8 regions.
+* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it. **Privacy masks** sit in the same section, immediately below the crop buttons, and apply blackout or blur to up to 8 regions; add a mask or choose **Select area** and drag over the preview to place it.
 * **Snapshot settings:** choose stream/full-sensor resolution and an optional countdown before the snapshot (0 = instant).
 
 #### Automatic night mode
