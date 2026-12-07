@@ -3586,7 +3586,10 @@
       const status = getElById('mlModelStatus');
       if (status) status.textContent = t('recordings.mlModelDownloading', { value: '0' });
       const btn = getElById('mlModelDownloadBtn');
-      if (btn) btn.disabled = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.style.display = 'none';
+      }
     }
 
     function applyMlSettings(settings) {
@@ -3617,7 +3620,11 @@
         } else if (state === 'failed') status.textContent = t('recordings.mlModelFailed');
         else status.textContent = t('recordings.mlModelNotDownloaded');
       }
-      if (btn) btn.disabled = state === 'downloading' || state === 'ready';
+      if (btn) {
+        const hidden = state === 'downloading' || state === 'ready';
+        btn.disabled = hidden;
+        btn.style.display = hidden ? 'none' : '';
+      }
     }
 
     function setSoundEnabled(enabled) {
@@ -3639,7 +3646,10 @@
       const status = getElById('soundModelStatus');
       if (status) status.textContent = t('recordings.soundModelDownloading', { value: '0' });
       const btn = getElById('soundModelDownloadBtn');
-      if (btn) btn.disabled = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.style.display = 'none';
+      }
     }
 
     function applySoundSettings(settings) {
@@ -3676,7 +3686,11 @@
         } else if (state === 'failed') status.textContent = t('recordings.soundModelFailed');
         else status.textContent = t('recordings.soundModelNotDownloaded');
       }
-      if (btn) btn.disabled = state === 'downloading' || state === 'ready';
+      if (btn) {
+        const hidden = state === 'downloading' || state === 'ready';
+        btn.disabled = hidden;
+        btn.style.display = hidden ? 'none' : '';
+      }
       const hint = getElById('soundSection');
       if (hint && settings.microphoneAvailable === false) {
         hint.classList.add('muted');
