@@ -1308,12 +1308,14 @@
                 </label>
                 <div id="motionArmOptions" style="display:none; margin-bottom:14px;">
                   <div style="display:flex; gap:8px;">
-                    <label style="flex:1;" data-i18n="recordings.motionArmStart">
+                    <div style="flex:1; min-width:0;">
+                      <label for="motionArmStart" data-i18n="recordings.motionArmStart"></label>
                       <input type="time" id="motionArmStart" value="00:00" onchange="sendControl('motion_arm_start', this.value)">
-                    </label>
-                    <label style="flex:1;" data-i18n="recordings.motionArmEnd">
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                      <label for="motionArmEnd" data-i18n="recordings.motionArmEnd"></label>
                       <input type="time" id="motionArmEnd" value="00:00" onchange="sendControl('motion_arm_end', this.value)">
-                    </label>
+                    </div>
                   </div>
                   <div id="motionArmDays" style="display:flex; gap:4px; flex-wrap:wrap; margin-top:10px;"></div>
                 </div>
@@ -1398,12 +1400,14 @@
               <div id="scheduledRecordingSection" style="display:none;">
                 <p class="group-title" data-i18n="recordings.scheduled"></p>
                 <div style="display:flex; gap:8px;">
-                  <label style="flex:1;" data-i18n="recordings.scheduledStart">
+                  <div style="flex:1; min-width:0;">
+                    <label for="scheduleStart" data-i18n="recordings.scheduledStart"></label>
                     <input type="time" id="scheduleStart" value="22:00" onchange="sendControl('recording_schedule_start', this.value)">
-                  </label>
-                  <label style="flex:1;" data-i18n="recordings.scheduledEnd">
+                  </div>
+                  <div style="flex:1; min-width:0;">
+                    <label for="scheduleEnd" data-i18n="recordings.scheduledEnd"></label>
                     <input type="time" id="scheduleEnd" value="06:00" onchange="sendControl('recording_schedule_end', this.value)">
-                  </label>
+                  </div>
                 </div>
                 <div id="scheduleDays" style="display:flex; gap:4px; flex-wrap:wrap; margin:10px 0;"></div>
                 <div id="scheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
@@ -1433,14 +1437,16 @@
                   <input id="ftpHost" type="text" placeholder="ftp.example.com"
                     onchange="sendControl('ftp_host', this.value)">
                   <div style="display:flex; gap:8px;">
-                    <label style="flex:1;" for="ftpPort" data-i18n="recordings.ftpPort">
+                    <div style="flex:1; min-width:0;">
+                      <label for="ftpPort" data-i18n="recordings.ftpPort"></label>
                       <input id="ftpPort" type="number" min="1" max="65535" value="21"
                         onchange="sendControl('ftp_port', this.value)">
-                    </label>
-                    <label style="flex:1;" for="ftpUser" data-i18n="recordings.ftpUser">
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                      <label for="ftpUser" data-i18n="recordings.ftpUser"></label>
                       <input id="ftpUser" type="text" autocomplete="username"
                         onchange="sendControl('ftp_user', this.value)">
-                    </label>
+                    </div>
                   </div>
                   <label for="ftpPassword" data-i18n="recordings.ftpPassword"></label>
                   <input id="ftpPassword" type="password" autocomplete="new-password"
