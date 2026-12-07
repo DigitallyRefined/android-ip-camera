@@ -3806,30 +3806,33 @@
       setTimeout(() => loadDeviceInfo(true), 900);
     }
 
-    // Map control parameter names to the `lensSettings` keys used in `info.json`.
+    // Map control parameter names to the `lensSettings` keys used in `info.json`. Only true
+    // per-camera lens controls may be merged into the local camera object; global settings such as
+    // motion zones must not be stored there, because applyStreamSettings() would re-apply them as
+    // if they were lens settings (and a JSON string would replace the live zone array).
+    const LENS_CONTROL_PARAMS = new Set([
+      'zoom', 'focus', 'focus_distance', 'focus_lock', 'exposure', 'rotate', 'scale',
+      'contrast', 'snapshot_res', 'mirror', 'crop',
+    ]);
+    const GLOBAL_CONTROL_PREFIXES = [
+      'motion_', 'masking_', 'recording_', 'ftp_', 'ml_', 'sound_', 'rtsp_',
+      'night_', 'auto_night_', 'osd_', 'stream_',
+    ];
+    const GLOBAL_CONTROL_PARAMS = new Set([
+      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'notify_on_motion',
+      'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
+    ]);
+
     function toLensKey(param) {
       if (!param) return null;
       if (param === 'focus' || param === 'focus_distance') return 'focusDistance';
+      if (param === 'focus_lock') return 'focusLock';
       if (param === 'snapshot_res') return 'snapshotRes';
-      // Motion detection and RTSP/substream settings are global, not lens settings.
-      if (param === 'motion_detection_enabled' || param === 'motion_sensitivity' ||
-        param === 'motion_record_stop_delay' || param === 'recording_mode' ||
-        param === 'notify_on_motion' ||
-        param === 'recording_segment_minutes' ||
-        param === 'recording_storage_limit_percent' || param.startsWith('rtsp_') ||
-        param === 'stream_bitrate' || param === 'stream_bitrate_mode' ||
-        param === 'stream_keyframe_interval' || param === 'stream_denoise' ||
-        param === 'night_mode' || param === 'night_mode_override' ||
-        param === 'night_grayscale' || param === 'night_exposure' || param === 'night_iso' ||
-        param === 'auto_night_mode' || param === 'auto_night_offset' ||
-        param === 'auto_night_lux' || param === 'auto_night_schedule_start' ||
-        param === 'auto_night_schedule_end' || param === 'auto_night_camera_ae_threshold' ||
-        param === 'auto_night_camera_ae_exit_luma' ||
-        param === 'night_torch_mode' || param === 'night_grayscale_follow' ||
-        param === 'night_grayscale_override' || param === 'night_auto_flash' ||
-        param === 'night_auto_flash_seconds' || param.startsWith('osd_') ||
-        param === 'overheat_pause_c') return null;
-      return param.replace(/_([a-z])/g, (m, c) => c.toUpperCase());
+      if (GLOBAL_CONTROL_PARAMS.has(param) ||
+          GLOBAL_CONTROL_PREFIXES.some(prefix => param.startsWith(prefix))) {
+        return null;
+      }
+      return LENS_CONTROL_PARAMS.has(param) ? param : null;
     }
 
     function normalizeValueForKey(key, val) {
