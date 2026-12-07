@@ -1717,17 +1717,20 @@
     let cropBaseRegion = null;
     let cropMode = false;
     let cropDrag = null;
-    // Privacy-mask editing reuses the crop overlay so mask rectangles are drawn over the live
-    // picture instead of being entered as coordinates.
+    // Privacy-mask and motion-zone editing reuse the crop overlay so their rectangles are drawn
+    // over the live picture instead of being entered as coordinates.
     let maskZones = [];
     let maskEditId = null;
     let maskDrag = null;
+    let motionZones = [];
+    let motionEditId = null;
+    let motionDrag = null;
     // Destination rectangle of the last drawn video frame, in canvas pixels. The crop overlay uses
     // this so selections line up with the picture rather than the letterbox around it.
     let lastImageRect = null;
 
     function cropOverlayActive() {
-      return cropMode || maskEditId !== null;
+      return cropMode || maskEditId !== null || motionEditId !== null;
     }
 
     // Mobile screens have no room to pan a full-resolution frame around, so start
@@ -1785,7 +1788,7 @@
       if (cropOverlayActive()) renderCropOverlay();
     }
 
-    function maskOverlayRect(zone, img) {
+    function zoneOverlayRect(zone, img) {
       return {
         x: img.x + zone.x * img.w,
         y: img.y + zone.y * img.h,
@@ -1794,22 +1797,21 @@
       };
     }
 
-    function renderMaskOverlay(ctx, img, w, h) {
-      const zone = maskZones.find(z => z.id === maskEditId) || null;
+    function renderZoneOverlay(ctx, img, w, h, zone, drag, color) {
       let rect = null;
-      if (maskDrag) {
+      if (drag) {
         rect = {
-          x: Math.min(maskDrag.startX, maskDrag.x),
-          y: Math.min(maskDrag.startY, maskDrag.y),
-          w: Math.abs(maskDrag.x - maskDrag.startX),
-          h: Math.abs(maskDrag.y - maskDrag.startY)
+          x: Math.min(drag.startX, drag.x),
+          y: Math.min(drag.startY, drag.y),
+          w: Math.abs(drag.x - drag.startX),
+          h: Math.abs(drag.y - drag.startY)
         };
       } else if (zone) {
-        rect = maskOverlayRect(zone, img);
+        rect = zoneOverlayRect(zone, img);
       }
 
       if (!rect || rect.w <= 1 || rect.h <= 1) {
-        ctx.strokeStyle = 'rgba(255, 176, 32, 0.8)';
+        ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         ctx.setLineDash([6, 4]);
         ctx.strokeRect(img.x + 1, img.y + 1, Math.max(1, img.w - 2), Math.max(1, img.h - 2));
@@ -1817,14 +1819,24 @@
         return;
       }
 
-      // Match the crop overlay: dim everything outside the mask and leave the chosen area clear.
+      // Match the crop overlay: dim everything outside the zone and leave the chosen area clear.
       ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
       ctx.fillRect(0, 0, w, h);
       ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.strokeStyle = '#ffb020';
+      ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.setLineDash([]);
       ctx.strokeRect(rect.x + 1, rect.y + 1, Math.max(1, rect.w - 2), Math.max(1, rect.h - 2));
+    }
+
+    function renderMaskOverlay(ctx, img, w, h) {
+      const zone = maskZones.find(z => z.id === maskEditId) || null;
+      renderZoneOverlay(ctx, img, w, h, zone, maskDrag, '#ffb020');
+    }
+
+    function renderMotionOverlay(ctx, img, w, h) {
+      const zone = motionZones.find(z => z.id === motionEditId) || null;
+      renderZoneOverlay(ctx, img, w, h, zone, motionDrag, '#34c759');
     }
 
     function renderCropOverlay() {
@@ -1839,6 +1851,10 @@
       const img = cropImageRect();
       if (maskEditId !== null) {
         renderMaskOverlay(ctx, img, w, h);
+        return;
+      }
+      if (motionEditId !== null) {
+        renderMotionOverlay(ctx, img, w, h);
         return;
       }
       let rect = null;
@@ -1883,6 +1899,7 @@
     function setCropMode(active) {
       if (!cropOverlayCanvas || !streamContainer) return;
       if (active && maskEditId !== null) cancelMaskSelection();
+      if (active && motionEditId !== null) cancelMotionSelection();
       cropMode = !!active;
       cropDrag = null;
       if (cropMode) {
@@ -1983,6 +2000,7 @@
         return;
       }
       if (cropMode) setCropMode(false);
+      if (motionEditId !== null) cancelMotionSelection();
       maskEditId = zone.id;
       maskDrag = null;
       if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
@@ -2037,6 +2055,68 @@
       renderCropOverlay();
     }
 
+    function startMotionSelection(zoneId) {
+      const zone = motionZones.find(z => z.id === zoneId);
+      if (!zone) return;
+      if (!lastImageRect) {
+        alert(t('crop.waitVideo'));
+        return;
+      }
+      if (cropMode) setCropMode(false);
+      if (maskEditId !== null) cancelMaskSelection();
+      motionEditId = zone.id;
+      motionDrag = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      syncCropOverlay();
+      renderCropOverlay();
+      renderMotionZones();
+    }
+
+    function cancelMotionSelection() {
+      motionEditId = null;
+      motionDrag = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      renderCropOverlay();
+      renderMotionZones();
+    }
+
+    function saveMotionSelection() {
+      if (!motionDrag) return;
+      const drag = motionDrag;
+      let zone = motionZones.find(z => z.id === motionEditId);
+      const leftPx = Math.min(drag.startX, drag.x);
+      const rightPx = Math.max(drag.startX, drag.x);
+      const topPx = Math.min(drag.startY, drag.y);
+      const bottomPx = Math.max(drag.startY, drag.y);
+      const region = {
+        x: (leftPx - drag.img.x) / drag.img.w,
+        y: (topPx - drag.img.y) / drag.img.h,
+        width: (rightPx - leftPx) / drag.img.w,
+        height: (bottomPx - topPx) / drag.img.h
+      };
+      motionDrag = null;
+      if (!zone && motionEditId !== null) {
+        // A settings poll can land before the server stores a newly added zone.
+        zone = { ...motionZoneDefaults(), id: motionEditId };
+        motionZones.push(zone);
+      }
+      if (!zone || rightPx - leftPx < 8 || bottomPx - topPx < 8 ||
+          region.width < 0.01 || region.height < 0.01) {
+        renderCropOverlay();
+        return;
+      }
+      const x = Math.max(0, Math.min(1, region.x));
+      const y = Math.max(0, Math.min(1, region.y));
+      zone.x = x;
+      zone.y = y;
+      zone.width = Math.max(0.01, Math.min(1 - x, region.width));
+      zone.height = Math.max(0.01, Math.min(1 - y, region.height));
+      motionEditId = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      saveMotionZones();
+      renderCropOverlay();
+    }
+
     if (cropOverlayCanvas) {
       cropOverlayCanvas.addEventListener('pointerdown', (event) => {
         if (!cropOverlayActive()) return;
@@ -2051,13 +2131,14 @@
           pointerId: event.pointerId
         };
         if (maskEditId !== null) maskDrag = drag;
+        else if (motionEditId !== null) motionDrag = drag;
         else cropDrag = drag;
         try { cropOverlayCanvas.setPointerCapture(event.pointerId); } catch (_) { }
         renderCropOverlay();
       });
 
       cropOverlayCanvas.addEventListener('pointermove', (event) => {
-        const drag = maskEditId !== null ? maskDrag : cropDrag;
+        const drag = maskEditId !== null ? maskDrag : (motionEditId !== null ? motionDrag : cropDrag);
         if (!drag || event.pointerId !== drag.pointerId) return;
         event.preventDefault();
         const p = cropPointerPosition(event, drag.img);
@@ -2067,19 +2148,21 @@
       });
 
       const endCropDrag = (event) => {
-        const drag = maskEditId !== null ? maskDrag : cropDrag;
+        const drag = maskEditId !== null ? maskDrag : (motionEditId !== null ? motionDrag : cropDrag);
         if (!drag || event.pointerId !== drag.pointerId) return;
         const p = cropPointerPosition(event, drag.img);
         drag.x = p.x;
         drag.y = p.y;
         try { cropOverlayCanvas.releasePointerCapture(event.pointerId); } catch (_) { }
         if (maskEditId !== null) saveMaskSelection();
+        else if (motionEditId !== null) saveMotionSelection();
         else saveCropSelection();
       };
       cropOverlayCanvas.addEventListener('pointerup', endCropDrag);
       cropOverlayCanvas.addEventListener('pointercancel', () => {
         cropDrag = null;
         maskDrag = null;
+        motionDrag = null;
         renderCropOverlay();
       });
 
@@ -2087,6 +2170,7 @@
         if (event.key !== 'Escape') return;
         if (cropMode) setCropMode(false);
         else if (maskEditId !== null) cancelMaskSelection();
+        else if (motionEditId !== null) cancelMotionSelection();
       });
     }
 
@@ -3302,7 +3386,6 @@
     }
 
     // ---- Motion zones and arm schedule ----
-    let motionZones = [];
     let motionArmDaysMask = 127;
     let scheduleDaysMask = 127;
     const MOTION_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -3433,6 +3516,7 @@
         const card = document.createElement('div');
         card.className = 'setting-group';
         card.style.cssText = 'padding:10px; margin-bottom:10px; border:1px solid rgba(255,255,255,.12); border-radius:10px;';
+        if (zone.id === motionEditId) card.style.borderColor = '#34c759';
         const top = document.createElement('div');
         top.style.cssText = 'display:flex; gap:8px; align-items:center; margin-bottom:8px;';
         const enabled = document.createElement('input');
@@ -3442,34 +3526,29 @@
         const title = document.createElement('strong');
         title.textContent = zone.label || t('recordings.motionZone', { value: index + 1 });
         title.style.flex = '1';
+        const select = document.createElement('button');
+        select.className = 'btn';
+        select.type = 'button';
+        select.textContent = t(zone.id === motionEditId ? 'recordings.motionZonesCancelSelect' : 'recordings.motionZonesSelect');
+        select.classList.toggle('active', zone.id === motionEditId);
+        select.onclick = () => {
+          if (zone.id === motionEditId) cancelMotionSelection();
+          else startMotionSelection(zone.id);
+        };
         const del = document.createElement('button');
         del.className = 'btn';
         del.type = 'button';
         del.textContent = t('recordings.motionZonesDelete');
-        del.onclick = () => { motionZones = motionZones.filter(z => z.id !== zone.id); saveMotionZones(); };
+        del.onclick = () => {
+          if (zone.id === motionEditId) cancelMotionSelection();
+          motionZones = motionZones.filter(z => z.id !== zone.id);
+          saveMotionZones();
+        };
         top.appendChild(enabled);
         top.appendChild(title);
+        top.appendChild(select);
         top.appendChild(del);
         card.appendChild(top);
-        const grid = document.createElement('div');
-        grid.style.cssText = 'display:grid; grid-template-columns:1fr 1fr; gap:8px;';
-        [['x', 'recordings.motionZoneX'], ['y', 'recordings.motionZoneY'], ['width', 'recordings.motionZoneWidth'], ['height', 'recordings.motionZoneHeight']].forEach(([key, labelKey]) => {
-          const label = document.createElement('label');
-          label.textContent = t(labelKey);
-          const input = document.createElement('input');
-          input.type = 'number';
-          input.min = '0';
-          input.max = '1';
-          input.step = '0.01';
-          input.value = String(zone[key]);
-          input.onchange = () => {
-            zone[key] = Math.max(0, Math.min(1, parseFloat(input.value) || 0));
-            saveMotionZones();
-          };
-          label.appendChild(input);
-          grid.appendChild(label);
-        });
-        card.appendChild(grid);
         host.appendChild(card);
       });
     }
@@ -3481,8 +3560,10 @@
 
     function addMotionZone() {
       if (motionZones.length >= 8) return;
-      motionZones.push(motionZoneDefaults());
+      const zone = motionZoneDefaults();
+      motionZones.push(zone);
       saveMotionZones();
+      startMotionSelection(zone.id);
     }
 
     function setMlEnabled(enabled) {

@@ -158,7 +158,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **On demand** starts the camera for a viewer and releases it when the last viewer leaves. The on-phone preview also keeps it running while shown.
 * **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on motion** adds ONVIF motion events and phone notifications.
 * **No automatic recording**, **Record on motion** and **Continuous recording** choose whether clips are written. Motion clips always enable notifications; continuous recording can run without them.
-* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
+* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
 
 </details>
 
