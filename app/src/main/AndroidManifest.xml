@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Internet permissions for streaming -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Server-only mode after a background restart (e.g. MY_PACKAGE_REPLACED) uses the
+         connectedDevice foreground type until an activity brings camera/microphone back. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Allows waking the camera activity via a full-screen intent notification after an
+         external update (MY_PACKAGE_REPLACED) or while locked, where Android 14+ blocks
+         direct background activity launches and background camera foreground service starts. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- ONVIF WS-Discovery (UniFi Protect / Home Assistant find the camera via multicast) -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -73,7 +80,7 @@
 
         <service
             android:name=".StreamingService"
-            android:foregroundServiceType="camera|microphone|location"
+            android:foregroundServiceType="camera|microphone|location|connectedDevice"
             android:exported="false" />
 
         <receiver
@@ -83,6 +90,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Reopens the app when an external updater (e.g. Obtainium) replaces it
+             while the streaming service was running. -->
+        <receiver
+            android:name=".RelaunchReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

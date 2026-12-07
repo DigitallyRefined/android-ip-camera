@@ -29,6 +29,11 @@
     <string name="notification_motion_text">Android IP Camera saw movement</string>
     <string name="notification_motion_title">Motion detected</string>
     <string name="notification_permission_required">Notification permissions are required for the camera server to function</string>
+    <string name="notification_relaunch_allow_full_screen">Allow full-screen notifications</string>
+    <string name="notification_relaunch_channel">Resume after update</string>
+    <string name="notification_relaunch_channel_description">Shown after an update so the camera can come back</string>
+    <string name="notification_relaunch_text">Tap to resume the camera</string>
+    <string name="notification_relaunch_title">Update installed</string>
     <string name="notification_start_on_boot_bigtext">Android requires the app to be opened before the camera and microphone can start. Tap to start streaming.</string>
     <string name="notification_start_on_boot_channel">Start on boot</string>
     <string name="notification_start_on_boot_description">Shown after a restart so streaming can be started</string>
@@ -50,6 +55,8 @@
     <string name="pref_enable_rtsp">Enable RTSP</string>
     <string name="pref_enable_tls">Enable TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
+    <string name="pref_full_screen_notifications">Full-screen notifications</string>
+    <string name="pref_full_screen_notifications_summary">Allow to reopen the app and restore the camera after a background update</string>
     <string name="pref_hide_sponsor">Hide Sponsor</string>
     <string name="pref_hide_sponsor_summary">I\'ve donated</string>
     <string name="pref_language">Language</string>
@@ -108,6 +115,9 @@
     <string name="settings_certificate_valid">Certificate configuration is valid</string>
     <string name="settings_enter_certificate_password">Enter certificate password</string>
     <string name="settings_enter_new_password">Enter new password</string>
+    <string name="settings_full_screen_permission_allow">Open settings</string>
+    <string name="settings_full_screen_permission_message">Android IP Camera needs to reopen after a background update to restore the camera. Allow full-screen notifications so it can do this automatically.</string>
+    <string name="settings_full_screen_permission_title">Allow full-screen notifications?</string>
     <string name="settings_onvif_port_differs_rtsp">ONVIF port must differ from the RTSP port</string>
     <string name="settings_onvif_port_differs_streaming">ONVIF port must differ from the streaming port</string>
     <string name="settings_opentunnel_connect">Connect</string>

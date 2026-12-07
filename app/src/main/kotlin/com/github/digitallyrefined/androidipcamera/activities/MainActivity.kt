@@ -32,7 +32,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
+import com.github.digitallyrefined.androidipcamera.AppRunState
 import com.github.digitallyrefined.androidipcamera.R
+import com.github.digitallyrefined.androidipcamera.RelaunchReceiver
 import com.github.digitallyrefined.androidipcamera.StreamingService
 import com.github.digitallyrefined.androidipcamera.databinding.ActivityMainBinding
 import com.github.digitallyrefined.androidipcamera.helpers.AutoNightMode
@@ -119,6 +121,7 @@ class MainActivity : AppCompatActivity() {
 
             showNoClientMessage(!hasClients)
             updateOpenTunnelText()
+            maybePromptFullScreenIntentPermission()
         }
 
         override fun onServiceDisconnected(arg0: ComponentName) {
@@ -187,6 +190,9 @@ class MainActivity : AppCompatActivity() {
         // Start with the system bars visible; fullscreen is only entered for the black
         // screen (hidden preview) mode.
         setFullscreen(false)
+
+        applyRelaunchWindow(intent)
+        RelaunchReceiver.cancelRelaunchNotification(this)
 
         if (!allPermissionsGranted() && !hasRequestedPermissions) {
             hasRequestedPermissions = true
@@ -335,17 +341,89 @@ class MainActivity : AppCompatActivity() {
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
+    /**
+     * One-time rationale for the full-screen-notification grant. After a
+     * background update the service restarts in connectedDevice mode and
+     * Android only restores camera access once this activity is visible;
+     * without the grant the relaunch notification can only ask the user to
+     * tap it. The grant remains available under Settings > Startup.
+     *
+     * Some installers reset the grant on update, so also prompt when the
+     * user had to open the app from the post-update notification.
+     */
+    private fun maybePromptFullScreenIntentPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            !allPermissionsGranted() || isFinishing || isDestroyed ||
+            RelaunchReceiver.canUseFullScreenIntent(this)
+        ) {
+            return
+        }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val openedAfterUpdate = intent.getBooleanExtra(
+            RelaunchReceiver.EXTRA_RELAUNCH_AFTER_UPDATE, false
+        )
+        if (!openedAfterUpdate &&
+            prefs.getBoolean(PREF_ASKED_FULL_SCREEN_INTENT, false)
+        ) {
+            return
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.settings_full_screen_permission_title)
+            .setMessage(R.string.settings_full_screen_permission_message)
+            .setPositiveButton(R.string.settings_full_screen_permission_allow) { _, _ ->
+                try {
+                    startActivity(RelaunchReceiver.fullScreenIntentPermissionIntent(this))
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not open full-screen notification settings", e)
+                }
+            }
+            .setNegativeButton(R.string.settings_cancel, null)
+            .create()
+        try {
+            dialog.show()
+            prefs.edit { putBoolean(PREF_ASKED_FULL_SCREEN_INTENT, true) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not show full-screen notification rationale", e)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyRelaunchWindow(intent)
+        RelaunchReceiver.cancelRelaunchNotification(this)
         if (intent.getBooleanExtra(EXTRA_REQUEST_LOCATION_PERMISSION, false)) {
             requestLocationPermissionIfNeeded(force = true)
+        }
+    }
+
+    /**
+     * The post-update full-screen intent must be allowed to show over the
+     * keyguard and wake the screen; a normal launcher/notification launch
+     * must not. [RelaunchReceiver] sets the extra only on its own intents.
+     */
+    private fun applyRelaunchWindow(intent: Intent?) {
+        if (intent?.getBooleanExtra(RelaunchReceiver.EXTRA_RELAUNCH_AFTER_UPDATE, false) != true) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
         }
     }
 
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        RelaunchReceiver.cancelRelaunchNotification(this)
+        streamingService?.ensureForegroundTypes(force = true)
+        maybePromptFullScreenIntentPermission()
         if (pendingLocationPermissionRequest) {
             requestLocationPermissionIfNeeded(force = true)
         } else {
@@ -615,6 +693,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     public fun exitApp() {
+        // An external update must not reopen the app after the user explicitly exits.
+        AppRunState.markStopped(this)
         val stopIntent = Intent(this, StreamingService::class.java).apply {
             action = StreamingService.ACTION_STOP_SERVICE
         }
@@ -838,6 +918,7 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_REQUEST_LOCATION_PERMISSION =
             "com.github.digitallyrefined.androidipcamera.REQUEST_LOCATION_PERMISSION"
         private const val PREF_HIDE_SPONSOR = "hide_sponsor"
+        private const val PREF_ASKED_FULL_SCREEN_INTENT = "asked_full_screen_intent"
         private const val SPONSOR_URL = "https://github.com/sponsors/DigitallyRefined"
         private val REQUIRED_PERMISSIONS = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(

@@ -25,6 +25,11 @@
     <string name="notification_motion_text">Android IP 摄像头检测到画面移动</string>
     <string name="notification_motion_title">检测到移动</string>
     <string name="notification_permission_required">需要通知权限才能正常启动摄像头服务</string>
+    <string name="notification_relaunch_allow_full_screen">允许全屏通知</string>
+    <string name="notification_relaunch_channel">更新后恢复</string>
+    <string name="notification_relaunch_channel_description">更新后显示，以便摄像头恢复运行</string>
+    <string name="notification_relaunch_text">点击恢复摄像头</string>
+    <string name="notification_relaunch_title">更新已安装</string>
     <string name="notification_start_on_boot_bigtext">Android 要求打开应用后才能启动摄像头和麦克风。请点击此通知开始推流。</string>
     <string name="notification_start_on_boot_channel">开机自启</string>
     <string name="notification_start_on_boot_description">设备重启后显示提醒，方便快速启动推流</string>
@@ -46,6 +51,8 @@
     <string name="pref_enable_rtsp">启用 RTSP</string>
     <string name="pref_enable_tls">启用 TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Web 服务、RTSPS 和 ONVIF 共用同一份证书</string>
+    <string name="pref_full_screen_notifications">全屏通知</string>
+    <string name="pref_full_screen_notifications_summary">允许在后台更新后重新打开应用并恢复摄像头</string>
     <string name="pref_hide_sponsor">隐藏赞助按钮</string>
     <string name="pref_hide_sponsor_summary">我已捐赠支持</string>
     <string name="pref_language">显示语言</string>
@@ -104,6 +111,9 @@
     <string name="settings_certificate_valid">证书配置有效</string>
     <string name="settings_enter_certificate_password">输入证书密码</string>
     <string name="settings_enter_new_password">输入新密码</string>
+    <string name="settings_full_screen_permission_allow">打开设置</string>
+    <string name="settings_full_screen_permission_message">Android IP 摄像头需要在后台更新后重新打开以恢复摄像头。请允许全屏通知，以便自动完成此操作。</string>
+    <string name="settings_full_screen_permission_title">允许全屏通知？</string>
     <string name="settings_onvif_port_differs_rtsp">ONVIF 端口不能与 RTSP 端口相同</string>
     <string name="settings_onvif_port_differs_streaming">ONVIF 端口不能与推流端口相同</string>
     <string name="settings_opentunnel_connect">连接</string>

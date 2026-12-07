@@ -35,6 +35,10 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
+        // Nothing from the previous boot is running any more. The service marks
+        // itself running again below when start_on_boot is able to start it.
+        AppRunState.markStopped(context)
+
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         if (!prefs.getBoolean("start_on_boot", false)) return
 

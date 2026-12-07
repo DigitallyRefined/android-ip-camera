@@ -24,6 +24,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
 import com.github.digitallyrefined.androidipcamera.R
+import com.github.digitallyrefined.androidipcamera.RelaunchReceiver
 import com.github.digitallyrefined.androidipcamera.StreamingService
 import com.github.digitallyrefined.androidipcamera.helpers.InputValidator
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
@@ -183,6 +184,25 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            // Android 14+ denies full-screen notifications by default for most apps. Without
+            // the grant, a background update restarts the servers but still needs a tap on
+            // the relaunch notification (or manually opening the app) to restore the camera.
+            findPreference<Preference>("allow_full_screen_notifications")?.apply {
+                setOnPreferenceClickListener {
+                    try {
+                        startActivity(RelaunchReceiver.fullScreenIntentPermissionIntent(requireContext()))
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            requireContext(),
+                            e.message ?: getString(R.string.settings_full_screen_permission_title),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    true
+                }
+            }
+            refreshFullScreenNotificationPreference()
 
             // Set up certificate selection preference
             findPreference<Preference>("certificate_path")?.apply {
@@ -613,7 +633,14 @@ class SettingsActivity : AppCompatActivity() {
 
         override fun onResume() {
             super.onResume()
+            refreshFullScreenNotificationPreference()
             startOpenTunnelPolling()
+        }
+
+        private fun refreshFullScreenNotificationPreference() {
+            findPreference<Preference>("allow_full_screen_notifications")?.isVisible =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                    !RelaunchReceiver.canUseFullScreenIntent(requireContext())
         }
 
         override fun onPause() {

@@ -386,7 +386,11 @@ class StreamingService : LifecycleService() {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> { handleStopService(); return START_NOT_STICKY }
             ACTION_RESTART_NOTIFICATION ->
-                if (!startForegroundService()) { stopSelf(); return START_NOT_STICKY }
+                if (!startForegroundService()) {
+                    AppRunState.markStopped(this)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
             ACTION_RESTART_SERVER -> if (ensureForegroundTypes()) restartServer()
             ACTION_OPEN_TUNNEL_REGISTER -> { registerOpenTunnel(); return START_STICKY }
             ACTION_OPEN_TUNNEL_CONNECT -> { connectOpenTunnel(); return START_STICKY }
@@ -409,6 +413,7 @@ class StreamingService : LifecycleService() {
     }
 
     private fun handleStopService() {
+        AppRunState.markStopped(this)
         sendBroadcast(Intent("com.github.digitallyrefined.androidipcamera.CLOSE_APP").setPackage(packageName))
         stopForeground(true); stopSelf()
     }
@@ -431,9 +436,11 @@ class StreamingService : LifecycleService() {
         super.onCreate()
         if (!startForegroundService()) {
             Log.e(TAG, "Unable to start the foreground service; stopping")
+            AppRunState.markStopped(this)
             stopSelf()
             return
         }
+        AppRunState.markRunning(this)
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         // Earlier versions kept "camera2_unusable" forever after one CameraX start without frames, which
         // pinned capable phones to Camera1. Drop it so the next frame-needing start tests CameraX again.
@@ -584,12 +591,19 @@ class StreamingService : LifecycleService() {
                 Log.w(TAG, "Camera/microphone foreground service not allowed (${foregroundPermissions()})", e)
                 whileInUseForegroundAllowed = false
                 return try {
-                    // Passing NONE explicitly is required: the two-argument startForeground() uses
-                    // the manifest types and would be rejected again.
+                    // Android 14+ (targetSdk 34+) forbids FOREGROUND_SERVICE_TYPE_NONE and
+                    // background starts of camera/microphone/location types. connectedDevice
+                    // requires no while-in-use visibility (only CHANGE_WIFI_MULTICAST_STATE,
+                    // which the app already holds) and keeps the HTTP/RTSP/ONVIF servers alive.
+                    val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                    } else {
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE
+                    }
                     startForeground(
                         NOTIFICATION_ID,
                         buildForegroundNotification(cameraActive = false),
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE
+                        fallbackType
                     )
                     markForegroundStarted(whileInUseAllowed = false)
                     true
@@ -605,12 +619,16 @@ class StreamingService : LifecycleService() {
         return true
     }
 
-    private fun markForegroundStarted(whileInUseAllowed: Boolean) {
-        whileInUseForegroundAllowed = whileInUseAllowed
-        foregroundNotificationStarted = true
-        // The service notification supersedes the "tap to start" prompt posted after boot.
-        try { BootReceiver.cancelStartNotification(this) } catch (_: Exception) {}
-    }
+        private fun markForegroundStarted(whileInUseAllowed: Boolean) {
+            whileInUseForegroundAllowed = whileInUseAllowed
+            foregroundNotificationStarted = true
+            // The service notification supersedes the "tap to start" prompt posted after boot,
+            // and once while-in-use types are active any full-screen relaunch prompt is done.
+            try { BootReceiver.cancelStartNotification(this) } catch (_: Exception) {}
+            if (whileInUseAllowed) {
+                try { RelaunchReceiver.cancelRelaunchNotification(this) } catch (_: Exception) {}
+            }
+        }
 
     /**
      * Retries the camera/microphone foreground service types. Safe to call repeatedly; only
@@ -1813,6 +1831,12 @@ class StreamingService : LifecycleService() {
         if (!allPermissionsGranted()) {
             Log.w(TAG, "startCamera bypassed: permissions not granted")
             return@withLock
+        }
+        if (!whileInUseForegroundAllowed && !ensureForegroundTypes()) {
+            // The service is running in connectedDevice fallback mode after a background restart
+            // (e.g. MY_PACKAGE_REPLACED while the screen was locked/off). Wake the activity via
+            // full-screen intent so the camera foreground type can be claimed.
+            RelaunchReceiver.postRelaunchNotification(this)
         }
         if (!force && !hasActiveClients() && currentSurfaceProvider == null) {
             Log.i(TAG, "startCamera bypassed: no force, no clients, and preview surface is null")

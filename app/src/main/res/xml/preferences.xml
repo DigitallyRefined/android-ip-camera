@@ -141,6 +141,12 @@
             android:summary="@string/pref_start_on_boot_summary"
             android:defaultValue="false"
             app:iconSpaceReserved="false" />
+        <Preference
+            android:key="allow_full_screen_notifications"
+            android:title="@string/pref_full_screen_notifications"
+            android:summary="@string/pref_full_screen_notifications_summary"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory
