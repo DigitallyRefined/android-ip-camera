@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
@@ -82,6 +83,8 @@ class LocalRecorder(
     private var pendingCopyFile: File? = null
     /** Path inside the recordings root while a clip is being written (YYYY/MM/DD/name.mp4). */
     @Volatile private var relativePath: String = ""
+    /** ML detection labels to append to the filename when the clip is finalized. */
+    @Volatile private var detectionTags: List<String> = emptyList()
 
     // --- Timestamp tracking ---
     /** Video/audio timestamps may use different clocks; both map onto one nanoTime timeline. */
@@ -112,6 +115,7 @@ class LocalRecorder(
             lastPtsUs = -1L
             lastAudioPtsUs = -1L
             audioTrackIndex = -1
+            detectionTags = emptyList()
             val now = Date()
             val folder = generateFolder(now)
             val filename = generateFilename(now)
@@ -284,6 +288,20 @@ class LocalRecorder(
     /** Path relative to the recordings root while a clip is being written (null when idle). */
     fun currentRelativePath(): String? = relativePath.takeIf { isRecording }
 
+    /**
+     * Appends the given ML object labels to the final file name. Tags are merged and applied when
+     * the clip stops, so the likely-name stays stable while MediaStore/SAF still has it pending.
+     */
+    fun addDetectionTags(labels: List<String>) {
+        if (trigger != Trigger.MOTION) return
+        val tags = RecordingFilename.tags(labels)
+        if (tags.isEmpty()) return
+        synchronized(muxerLock) {
+            if (released || !isRecording) return
+            detectionTags = (detectionTags + tags).distinct()
+        }
+    }
+
     /** JSON representation of the current recording status. */
     fun statusJson(): String = JSONObject().apply {
         val loc = recordingLocation()
@@ -452,6 +470,8 @@ class LocalRecorder(
             Log.e(TAG, "close pfd: ${e.message}")
         }
 
+        renameOutputWithDetectionTags()
+
         if (outputUri != null) {
             // Custom SAF folder: the file is already visible through the folder picker
             // (and any file manager browsing that folder); no MediaStore / scan needed.
@@ -494,6 +514,70 @@ class LocalRecorder(
                     null
                 )
             }
+        }
+    }
+
+    /** Adds ML detection tags to the real output name before it becomes visible. */
+    private fun renameOutputWithDetectionTags() {
+        val tags = detectionTags
+        if (tags.isEmpty()) return
+        val currentName = relativePath.substringAfterLast('/')
+        val newName = RecordingFilename.append(currentName, tags)
+        if (newName == currentName) return
+        val renamed = when {
+            outputUri != null -> renameCustomOutput(newName)
+            mediaStoreUri != null -> renameMediaStoreOutput(newName)
+            outputFile != null -> renameLegacyOutput(newName)
+            else -> false
+        }
+        if (renamed) {
+            val folder = relativePath.substringBeforeLast('/', "")
+            relativePath = if (folder.isEmpty()) newName else "$folder/$newName"
+            Log.i(TAG, "Recording tagged with detection labels: $relativePath")
+        } else {
+            Log.w(TAG, "Could not append detection labels to $currentName")
+        }
+    }
+
+    private fun renameCustomOutput(newName: String): Boolean {
+        val uri = outputUri ?: return false
+        return try {
+            val renamed = DocumentsContract.renameDocument(context.contentResolver, uri, newName)
+            if (renamed != null) {
+                outputUri = renamed
+                true
+            } else {
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "rename custom recording: ${e.message}")
+            false
+        }
+    }
+
+    private fun renameMediaStoreOutput(newName: String): Boolean {
+        val uri = mediaStoreUri ?: return false
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, newName)
+            }
+            context.contentResolver.update(uri, values, null, null) > 0
+        } catch (e: Exception) {
+            Log.w(TAG, "rename MediaStore recording: ${e.message}")
+            false
+        }
+    }
+
+    private fun renameLegacyOutput(newName: String): Boolean {
+        val file = outputFile ?: return false
+        return try {
+            val renamed = File(file.parentFile, newName)
+            if (!file.renameTo(renamed)) return false
+            outputFile = renamed
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "rename legacy recording: ${e.message}")
+            false
         }
     }
 

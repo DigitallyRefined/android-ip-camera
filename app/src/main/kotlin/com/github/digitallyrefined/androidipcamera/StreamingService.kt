@@ -170,6 +170,10 @@ class StreamingService : LifecycleService() {
     private val recordingLock = Any()
     /** Pending auto-stop for a motion-triggered recording (cancelled when motion resumes). */
     @Volatile private var motionStopJob: kotlinx.coroutines.Job? = null
+    /** Handoff lock between an ML result and a motion clip that is still starting. */
+    private val motionTagLock = Any()
+    /** Detection labels waiting for the motion clip to start. Guarded by [motionTagLock]. */
+    private var pendingMotionLabels: List<String> = emptyList()
     /** Software siren and its optional auto-stop timer. */
     private val siren = SirenPlayer()
     private var sirenStopJob: kotlinx.coroutines.Job? = null
@@ -827,12 +831,14 @@ class StreamingService : LifecycleService() {
     private fun handleDetectionSession(active: Boolean) {
         if (!active) {
             mlGeneration++
+            synchronized(motionTagLock) { pendingMotionLabels = emptyList() }
             if (mlSessionPublished) {
                 mlSessionPublished = false
                 onvifServer?.setMotion(false)
             }
             return
         }
+        synchronized(motionTagLock) { pendingMotionLabels = emptyList() }
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         if (!MlDetectionSettings.enabled(prefs)) {
             publishDetection(emptyList(), prefs)
@@ -862,7 +868,24 @@ class StreamingService : LifecycleService() {
                 Log.i(TAG, "ML gate suppressed motion (no allowed class)")
             } else {
                 MlDetectionState.lastLabels = labels
+                tagMotionRecording(labels)
                 publishDetection(labels, prefs)
+            }
+        }
+    }
+
+    /**
+     * Adds ML object labels to the current motion-triggered clip. If the clip is still starting,
+     * the labels wait under [motionTagLock] until [startRecording] has created it.
+     */
+    private fun tagMotionRecording(labels: List<String>) {
+        if (labels.isEmpty()) return
+        synchronized(motionTagLock) {
+            val recorder = localRecorder
+            if (recorder == null) {
+                pendingMotionLabels = labels
+            } else if (recorder.trigger == LocalRecorder.Trigger.MOTION) {
+                recorder.addDetectionTags(labels)
             }
         }
     }
@@ -5021,7 +5044,13 @@ class StreamingService : LifecycleService() {
                 recorder.start()
                 enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }
                 enc.requestKeyFrame()
-                localRecorder = recorder
+                synchronized(motionTagLock) {
+                    if (trigger == LocalRecorder.Trigger.MOTION && pendingMotionLabels.isNotEmpty()) {
+                        recorder.addDetectionTags(pendingMotionLabels)
+                        pendingMotionLabels = emptyList()
+                    }
+                    localRecorder = recorder
+                }
                 recordingNeeded = false
                 Triple(true, "201 Created", recorder.statusJson())
             } catch (e: Exception) {
