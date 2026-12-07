@@ -1319,7 +1319,7 @@
                       <input type="time" id="motionArmEnd" value="00:00" onchange="sendControl('motion_arm_end', this.value)">
                     </div>
                   </div>
-                  <div id="motionArmDays" style="display:flex; gap:4px; flex-wrap:wrap; margin-top:10px;"></div>
+                  <div id="motionArmDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin-top:10px;"></div>
                 </div>
 
                 <p class="group-title" data-i18n="recordings.motionZones"></p>
@@ -1411,7 +1411,7 @@
                     <input type="time" id="scheduleEnd" value="06:00" onchange="sendControl('recording_schedule_end', this.value)">
                   </div>
                 </div>
-                <div id="scheduleDays" style="display:flex; gap:4px; flex-wrap:wrap; margin:10px 0;"></div>
+                <div id="scheduleDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:10px 0;"></div>
                 <div id="scheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
                 <div class="hint" style="margin:6px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.scheduledHint"></div>
                 <label for="segmentMinutesScheduled" data-i18n="recordings.clipLength"></label>
@@ -3414,7 +3414,7 @@
         btn.type = 'button';
         btn.className = 'btn';
         btn.textContent = t('recordings.day' + label);
-        btn.style.cssText = 'flex:1 1 0; min-width:42px; padding:6px 4px; font-size:12px;';
+        btn.style.cssText = 'width:100%; min-width:0; padding:6px 2px; font-size:12px;';
         const active = (motionArmDaysMask & (1 << index)) !== 0;
         btn.style.opacity = active ? '1' : '0.45';
         btn.onclick = () => {
@@ -3437,7 +3437,7 @@
         btn.type = 'button';
         btn.className = 'btn';
         btn.textContent = t('recordings.day' + label);
-        btn.style.cssText = 'flex:1 1 0; min-width:42px; padding:6px 4px; font-size:12px;';
+        btn.style.cssText = 'width:100%; min-width:0; padding:6px 2px; font-size:12px;';
         btn.style.opacity = (scheduleDaysMask & (1 << index)) !== 0 ? '1' : '0.45';
         btn.onclick = () => {
           const bit = 1 << index;
