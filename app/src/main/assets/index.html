@@ -771,7 +771,6 @@
               style="display:flex; align-items:center; gap:6px; margin:0 0 8px; font-size:13px; color:#ccc; cursor:pointer;">
               <input type="checkbox" id="focusLockCheckbox"
                 style="margin:0; accent-color:#007AFF;"
-                onclick="return onFocusLockClick(event)"
                 onchange="setFocusLock(this.checked)">
               <span data-i18n="camera.lockFocus"></span>
             </label>
@@ -3183,21 +3182,21 @@
       const row = getElById('focusLockRow');
       if (row) {
         row.style.display = focusLockSupported ? '' : 'none';
-        row.style.opacity = manual ? '0.45' : '1';
-        row.style.cursor = manual ? 'not-allowed' : 'pointer';
-        row.classList.toggle('manual-locked', manual);
+        row.style.opacity = '1';
+        row.style.cursor = 'pointer';
       }
       if (cb) {
         cb.checked = !!focusLocked || manual;
-        // Keep the control clickable so a click can explain why it cannot be changed.
-        cb.setAttribute('aria-disabled', manual ? 'true' : 'false');
-        cb.style.cursor = manual ? 'not-allowed' : 'pointer';
+        // A manual distance shows as checked (focus is effectively locked), and unchecking it
+        // returns the slider to Auto.
+        cb.setAttribute('aria-disabled', 'false');
+        cb.style.cursor = 'pointer';
       }
       // A manual distance is already a fixed focus; only the explicit lock disables the slider.
       if (slider) slider.disabled = !!focusLocked || !focusLockSupported;
       const badge = getElById('focusVal');
       if (badge) {
-        // Keep showing the manual distance: the ticked/greyed checkbox conveys that it is fixed.
+        // Keep showing the manual distance; the checked lock box conveys that focus is fixed.
         if (focusLocked) badge.textContent = t('camera.focusLocked');
         else if (slider) badge.textContent = formatControlValue(slider);
         else badge.textContent = t('camera.focusAuto');
@@ -3205,24 +3204,24 @@
       updateFocusHint();
     }
 
-    function onFocusLockClick(event) {
-      if (!focusManualSelected()) return true;
-      // Do not let the checkbox toggle: the effective locked state is owned by the slider.
-      event.preventDefault();
-      event.stopPropagation();
-      alert(t('focus.lockedAlert'));
-      return false;
-    }
-
     function setFocusLock(checked) {
-      if (focusManualSelected()) return;
-      focusLocked = !!checked;
+      const slider = getElById('focusDistance');
+      // Unchecking releases the lock and returns to continuous autofocus. Sending the Auto
+      // focus distance also clears the stored lock server-side.
+      if (!checked) {
+        focusLocked = false;
+        if (slider) slider.value = '-1';
+        updateFocusUi();
+        sendControl('focus_distance', '-1');
+        setTimeout(() => loadDeviceInfo(true), 600);
+        return;
+      }
+      focusLocked = true;
       // Locking freezes the current position instead of a saved distance. The server removes the
       // manual distance too, so show Auto underneath the checked Lock Focus box.
-      const slider = getElById('focusDistance');
-      if (focusLocked && slider) slider.value = '-1';
+      if (slider) slider.value = '-1';
       updateFocusUi();
-      sendControl('focus_lock', focusLocked ? 'true' : 'false');
+      sendControl('focus_lock', 'true');
       // Refresh so the server-confirmed lock state (and cleared distance) is shown.
       setTimeout(() => loadDeviceInfo(true), 600);
     }
