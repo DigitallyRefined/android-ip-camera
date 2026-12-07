@@ -268,7 +268,6 @@
   "stream.advanced": "Advanced stream settings",
   "stream.audio": "Audio",
   "stream.audioGain": "Audio Gain",
-  "stream.audioGainHint": "Also applies to RTSP audio.",
   "stream.auto": "Auto",
   "stream.avSyncDelay": "AV Sync Delay",
   "stream.bitrate1000": "1 Mbps",

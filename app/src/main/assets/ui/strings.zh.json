@@ -268,7 +268,6 @@
   "stream.advanced": "高级推流设置",
   "stream.audio": "音频",
   "stream.audioGain": "音频增益",
-  "stream.audioGainHint": "同时应用于 RTSP 音频。",
   "stream.auto": "自动",
   "stream.avSyncDelay": "音画同步延迟",
   "stream.bitrate1000": "1 Mbps",
