@@ -422,6 +422,9 @@
     }
 
     input[type=number],
+    input[type=text],
+    input[type=password],
+    input[type=time],
     select {
       background: #333;
       color: #fff;
@@ -1432,27 +1435,33 @@
                   <span style="vertical-align:middle;" data-i18n="recordings.ftpEnable"></span>
                 </label>
                 <div id="ftpOptions">
-                  <label for="ftpHost" data-i18n="recordings.ftpHost"></label>
-                  <input id="ftpHost" type="text" placeholder="ftp.example.com"
-                    onchange="sendControl('ftp_host', this.value)">
-                  <div style="display:flex; gap:8px;">
-                    <div style="flex:1; min-width:0;">
+                  <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 12px;">
+                    <div style="min-width:0;">
+                      <label for="ftpHost" data-i18n="recordings.ftpHost"></label>
+                      <input id="ftpHost" type="text" placeholder="ftp.example.com"
+                        onchange="sendControl('ftp_host', this.value)">
+                    </div>
+                    <div style="min-width:0;">
                       <label for="ftpPort" data-i18n="recordings.ftpPort"></label>
                       <input id="ftpPort" type="number" min="1" max="65535" value="21"
                         onchange="sendControl('ftp_port', this.value)">
                     </div>
-                    <div style="flex:1; min-width:0;">
+                    <div style="min-width:0;">
                       <label for="ftpUser" data-i18n="recordings.ftpUser"></label>
                       <input id="ftpUser" type="text" autocomplete="username"
                         onchange="sendControl('ftp_user', this.value)">
                     </div>
+                    <div style="min-width:0;">
+                      <label for="ftpPassword" data-i18n="recordings.ftpPassword"></label>
+                      <input id="ftpPassword" type="password" autocomplete="new-password"
+                        onchange="sendControl('ftp_password', this.value)">
+                    </div>
+                    <div style="grid-column:1 / -1; min-width:0;">
+                      <label for="ftpRemotePath" data-i18n="recordings.ftpRemotePath"></label>
+                      <input id="ftpRemotePath" type="text" value="/AndroidIPCamera"
+                        onchange="sendControl('ftp_remote_path', this.value)">
+                    </div>
                   </div>
-                  <label for="ftpPassword" data-i18n="recordings.ftpPassword"></label>
-                  <input id="ftpPassword" type="password" autocomplete="new-password"
-                    onchange="sendControl('ftp_password', this.value)">
-                  <label for="ftpRemotePath" data-i18n="recordings.ftpRemotePath"></label>
-                  <input id="ftpRemotePath" type="text" value="/AndroidIPCamera"
-                    onchange="sendControl('ftp_remote_path', this.value)">
                   <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin:10px 0;">
                     <label style="margin:0;"><input type="checkbox" id="ftpPassiveCheckbox" checked
                       onchange="sendControl('ftp_passive', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
