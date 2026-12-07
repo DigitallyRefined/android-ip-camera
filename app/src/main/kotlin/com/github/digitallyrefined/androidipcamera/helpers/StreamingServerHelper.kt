@@ -97,6 +97,8 @@ class StreamingServerHelper(
     private val onRecordStatus: () -> String = { """{"recording":false}""" },
     /** Frame size the running H.264 encoder is producing, or null while the camera is idle. */
     private val actualStreamSize: () -> Pair<Int, Int>? = { null },
+    /** Capture backend currently owning the camera ("camerax"/"camera1"), or null while idle. */
+    private val activeCaptureApi: () -> String? = { null },
     /**
      * True while any camera session is opening, running or closing. Opening Camera1 from
      * `/info.json` to enumerate preview sizes evicts the active session on single-HAL devices,
@@ -1629,6 +1631,10 @@ class StreamingServerHelper(
         val cameraId: String?,
         val resolution: String,
         val streamRes: String,
+        /** Configured capture API: auto|camerax|camera1. */
+        val captureApi: String,
+        /** Backend actually running, or null while the camera is idle. */
+        val activeCaptureApi: String?,
         val fps: String,
         val torch: String,
         val deviceHasFlash: Boolean,
@@ -1778,6 +1784,8 @@ class StreamingServerHelper(
                 put("cameraId", settings.cameraId)
                 put("resolution", settings.resolution)
                 put("streamRes", settings.streamRes)
+                put("captureApi", settings.captureApi)
+                put("activeCaptureApi", settings.activeCaptureApi ?: JSONObject.NULL)
                 put("fps", settings.fps)
                 put("torch", settings.torch)
                 // Whether ANY rear lens can drive the flash — the torch is a device-level unit,
@@ -2086,10 +2094,13 @@ class StreamingServerHelper(
         val snapshotRes = snapshotResBases.firstNotNullOfOrNull { base ->
             prefs.getString("snapshot_res_$base", null)?.takeIf { it == "max" || it == "stream" }
         } ?: "max"
+        val captureApiPref = prefs.getString("capture_api", "auto") ?: "auto"
         return StreamSettings(
             cameraId = cameraId,
             resolution = quality,
             streamRes = streamRes,
+            captureApi = captureApiPref,
+            activeCaptureApi = activeCaptureApi(),
             fps = fps,
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),

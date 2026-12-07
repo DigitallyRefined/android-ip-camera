@@ -804,27 +804,6 @@ class StreamingService : LifecycleService() {
     fun isCameraRunning() = captureRunning
     fun hasActiveClients() = encoders.any { it.hasClients() } || localRecorder?.isRecording == true || cameraAlwaysOn()
 
-    /** Current camera's focus-lock state, for the on-phone lock button. */
-    fun isFocusLocked(): Boolean {
-        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        val id = prefs.getString(PREF_CAMERA_ID, null) ?: camId()
-        val phys = id.substringAfter(':', id)
-        return when {
-            prefs.contains("focus_lock_$id") -> prefs.getString("focus_lock_$id", "false") == "true"
-            prefs.contains("focus_lock_$phys") -> prefs.getString("focus_lock_$phys", "false") == "true"
-            else -> false
-        }
-    }
-
-    /**
-     * Phone-screen focus lock toggle. It uses the same control path as the web UI, so locking
-     * while the on-phone preview is sharp persists the lock and the next streaming start can keep
-     * that lens position instead of running Camera1's video autofocus.
-     */
-    fun setFocusLock(enabled: Boolean) {
-        handleRemoteControl("focus_lock", if (enabled) "true" else "false")
-    }
-
     /** Returns `(currentZoom, minZoom, maxZoom)` for the active camera. */
     fun getZoomState(): Triple<Float, Float, Float> {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
@@ -1084,6 +1063,13 @@ class StreamingService : LifecycleService() {
                 onRecordStop = { stopRecording() },
                 onRecordStatus = { getRecordingStatus() },
                 actualStreamSize = { actualStreamSize()?.let { it.width to it.height } },
+                activeCaptureApi = {
+                    when (val b = backend) {
+                        is Camera1Capture -> "camera1"
+                        is CameraXCapture -> "camerax"
+                        else -> null
+                    }
+                },
                 // Never let an /info.json request open Camera1 behind a running session: on a
                 // single-HAL device that evicts the stream with Camera1 error 2. This also covers
                 // always-on sessions and RTSP viewers, which the HTTP server cannot see.
@@ -3101,7 +3087,7 @@ class StreamingService : LifecycleService() {
                 p.contains("focus_lock_distance_$phys") -> p.getString("focus_lock_distance_$phys", null)
                 else -> null
             }?.toFloatOrNull()?.takeIf { it.isFinite() }
-            b.restoreFocusLock(distance, preserveCurrent = currentSurfaceProvider != null)
+            b.restoreFocusLock(distance)
         } else {
             focus?.toFloatOrNull()?.let { b.setManualFocus(it) }
         }

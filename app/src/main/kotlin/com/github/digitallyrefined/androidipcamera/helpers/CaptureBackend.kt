@@ -53,10 +53,10 @@ interface CaptureBackend {
     fun currentFocusDistance(): Float? = null
     /**
      * Re-applies a saved focus lock after the camera restarts. [distance] is the dioptre position
-     * captured when the lock was taken, if known. [preserveCurrent] means the lens is still at a
-     * good position from the just-stopped preview, so backends that cannot set a distance should
-     * simply stop autofocus without moving the lens. Defaults to a plain lock.
+     * captured when the lock was taken, if known. Backends that can address focus distance apply
+     * it directly; Camera1 has no distance setter, so it runs a one-shot autofocus and holds the
+     * result instead. Defaults to a plain lock for backends that do not distinguish the two.
      */
-    fun restoreFocusLock(distance: Float?, preserveCurrent: Boolean = false) { setFocusLock(true) }
+    fun restoreFocusLock(distance: Float?) { setFocusLock(true) }
     fun stop()
 }

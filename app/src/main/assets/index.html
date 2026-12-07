@@ -378,6 +378,18 @@
       color: #007AFF;
     }
 
+    /* Outline an expandable section while it is open so its full extent is visible. */
+    details.advanced-stream[open] {
+      border: 1px solid #444;
+      border-radius: 8px;
+      padding: 10px 12px 12px;
+    }
+
+    details.setting-group[open] {
+      border: 1px solid #444;
+      border-radius: 10px;
+    }
+
     h3 {
       margin-top: 0;
       font-size: 14px;
@@ -1031,6 +1043,20 @@
                 <option value="60" data-i18n="stream.keyframe60"></option>
                 <option value="120" data-i18n="stream.keyframe120"></option>
               </select>
+
+              <p class="group-title"
+                style="margin-top:18px; border-top:1px solid #333; padding-top:12px;"
+                data-i18n="stream.cameraBackend"></p>
+              <div id="cameraBackendStatus" class="hint"
+                style="margin:0 0 8px; font-size:12px; color:#459eff; font-weight:600;">—</div>
+              <label for="cameraBackendSelect" data-i18n="stream.cameraBackendLabel"></label>
+              <select id="cameraBackendSelect" style="margin-bottom:6px" onchange="setCameraBackend(this.value)">
+                <option value="auto" data-i18n="stream.cameraBackendAuto"></option>
+                <option value="camerax" data-i18n="stream.cameraBackendCamerax"></option>
+                <option value="camera1" data-i18n="stream.cameraBackendCamera1"></option>
+              </select>
+              <div class="hint" style="margin:0; font-size:12px; color:#ccc"
+                data-i18n="stream.cameraBackendHint"></div>
             </details>
 
             <p class="group-title" data-i18n="stream.imageProcessing"></p>
@@ -1439,6 +1465,7 @@
         }
       }
       updateAutoNightPolling();
+      updateCameraBackendPolling();
     }
 
     function toggleRecordSettings(forceOpen) {
@@ -1741,6 +1768,7 @@
     getElById('cropBtn')?.addEventListener('click', toggleCropMode);
     getElById('resetCropBtn')?.addEventListener('click', resetCrop);
     getElById('nightModeAdvanced')?.addEventListener('toggle', updateAutoNightPolling);
+    getElById('advancedStreamSection')?.addEventListener('toggle', updateCameraBackendPolling);
 
     // On mobile the player width is fixed by the screen, so size the player to the
     // frame's aspect ratio instead of showing a bigger-than-screen original-size
@@ -3647,6 +3675,7 @@
       } catch (_) {
         setStreamMode('mjpeg');
       }
+      updateCameraBackendPolling();
     }
 
     function setStreamMode(mode) {
@@ -4105,6 +4134,78 @@
       updateStreamSummary();
     }
 
+    // ---- Capture backend (CameraX vs legacy Camera1) ----
+    let cameraBackendPollTimer = null;
+
+    function cameraBackendControlsVisible() {
+      const details = getElById('advancedStreamSection');
+      const tab = getElById('tabStream');
+      return !!details && details.open && !!tab && tab.classList.contains('active');
+    }
+
+    function applyCameraBackendInfo(settings) {
+      if (!settings || !cameraBackendControlsVisible()) return;
+      const select = getElById('cameraBackendSelect');
+      if (select && document.activeElement !== select && typeof settings.captureApi === 'string') {
+        const value = ['auto', 'camerax', 'camera1'].includes(settings.captureApi)
+          ? settings.captureApi
+          : 'auto';
+        if (select.value !== value) select.value = value;
+      }
+      const status = getElById('cameraBackendStatus');
+      if (!status) return;
+      const active = settings.activeCaptureApi;
+      const activeLabel = active === 'camerax' ? 'CameraX' : (active === 'camera1' ? 'Camera1' : null);
+      if (!activeLabel) {
+        status.textContent = `${t('stream.cameraBackendActive')}: ${t('stream.cameraBackendIdle')}`;
+        return;
+      }
+      const parts = [`${t('stream.cameraBackendActive')}: ${activeLabel}`];
+      const resolution = typeof settings.effectiveResolution === 'string' &&
+        settings.effectiveResolution &&
+        !settings.effectiveResolution.startsWith('0x')
+        ? settings.effectiveResolution.replace('x', '×')
+        : '';
+      if (resolution) parts.push(resolution);
+      if (settings.fps) parts.push(`${settings.fps} fps`);
+      status.textContent = parts.join(' · ');
+    }
+
+    function refreshCameraBackend() {
+      if (!cameraBackendControlsVisible()) return;
+      fetch('/info.json', { cache: 'no-store', credentials: 'include' })
+        .then(res => res.json())
+        .then(data => applyCameraBackendInfo(data && data.settings))
+        .catch(() => { });
+    }
+
+    function updateCameraBackendPolling() {
+      if (!cameraBackendControlsVisible()) {
+        if (cameraBackendPollTimer) {
+          clearInterval(cameraBackendPollTimer);
+          cameraBackendPollTimer = null;
+        }
+        return;
+      }
+      refreshCameraBackend();
+      if (cameraBackendPollTimer) return;
+      cameraBackendPollTimer = setInterval(() => {
+        if (!cameraBackendControlsVisible()) {
+          updateCameraBackendPolling();
+          return;
+        }
+        if (!document.hidden) refreshCameraBackend();
+      }, 3000);
+    }
+
+    function setCameraBackend(value) {
+      if (!['auto', 'camerax', 'camera1'].includes(value)) return;
+      sendControl('api', value);
+      // The backend restarts the camera; refresh now and again after it settles.
+      setTimeout(refreshCameraBackend, 700);
+      setTimeout(refreshCameraBackend, 2500);
+    }
+
     function setCamera(camera) {
       // Ask the server to switch cameras, then refresh device info so the
       // UI reflects any camera-specific settings the server provides.
@@ -4471,6 +4572,7 @@
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);
           else updateServerStreamInfo(data.settings);
+          applyCameraBackendInfo(data.settings);
           renderCameraControls();
           applyFocusCapabilities(selectedCameraInfo());
           // If server provided per-camera lens settings for the selected camera,

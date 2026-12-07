@@ -439,48 +439,18 @@ class Camera1Capture private constructor(
     }
 
     /**
-     * Camera1 cannot set a focus distance. When the lens is still at the sharp position from the
-     * just-stopped preview, simply stop continuous AF and keep it there. On a cold start, run one
-     * AF scan and hold the result; a few retries cover HALs whose first scan after the video
-     * reconfiguration fails.
+     * Camera1 cannot set a focus distance, so restoring a saved lock means running one AF scan on
+     * the new session and then holding the result. The old code only switched to AUTO, which froze
+     * the lens at its post-restart default and left the stream blurry. A few retries cover HALs
+     * whose first scan after the video reconfiguration fails.
      */
-    override fun restoreFocusLock(distance: Float?, preserveCurrent: Boolean) {
+    override fun restoreFocusLock(distance: Float?) {
         focusLocked = true
         manualFocusDistance = null
-        if (preserveCurrent) {
-            focusRestorePending = false
-            focusRestoreAttempts = 0
-            holdCurrentFocus()
-            Log.i(TAG, "restore focus lock: holding preview focus")
-            notifyFocusWaiters()
-            return
-        }
         focusRestorePending = true
         focusRestoreAttempts = 0
         Log.i(TAG, "restore focus lock (saved ${distance ?: "unknown"} D)")
         startFocusRestore()
-    }
-
-    /** Stop autofocus without triggering a scan, preserving the lens' current position. */
-    private fun holdCurrentFocus() {
-        try {
-            val p = camera.parameters
-            val modes = p.supportedFocusModes
-            listOf(
-                Camera.Parameters.FOCUS_MODE_AUTO,
-                Camera.Parameters.FOCUS_MODE_MACRO,
-                Camera.Parameters.FOCUS_MODE_FIXED,
-                Camera.Parameters.FOCUS_MODE_INFINITY,
-            ).firstOrNull { modes?.contains(it) == true }?.let { mode ->
-                if (p.focusMode != mode) {
-                    p.focusMode = mode
-                    camera.parameters = p
-                }
-            }
-            Log.i(TAG, "focus hold -> mode ${p.focusMode}")
-        } catch (e: Exception) {
-            Log.w(TAG, "focus hold: ${e.message}")
-        }
     }
 
     private fun startFocusRestore() {

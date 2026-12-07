@@ -10,8 +10,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -27,7 +25,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -71,7 +68,6 @@ class MainActivity : AppCompatActivity() {
     private var openTunnelPollJob: Job? = null
     private lateinit var backGestureCallback: OnBackPressedCallback
     private lateinit var sponsorButton: ImageButton
-    private lateinit var focusLockButton: ImageButton
     private var isFullscreen = false
     private var hideZoomIndicatorJob: Job? = null
     private var pinchZoomRatio = 1.0f
@@ -122,7 +118,6 @@ class MainActivity : AppCompatActivity() {
             }
 
             showNoClientMessage(!hasClients)
-            updateFocusLockButton()
             updateOpenTunnelText()
         }
 
@@ -233,10 +228,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.settingsButton).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-
-        focusLockButton = findViewById(R.id.focusLockButton)
-        focusLockButton.setOnClickListener { toggleFocusLock() }
-        updateFocusLockButton()
 
         findViewById<ImageButton>(R.id.hidePreviewButton).setOnClickListener {
             hideShowPreview()
@@ -370,7 +361,6 @@ class MainActivity : AppCompatActivity() {
         }
         // Refresh the IP address text in case the port was changed in settings
         updateIpAddressText()
-        updateFocusLockButton()
         updateOpenTunnelText()
         startOpenTunnelPolling()
         checkNotificationChannelEnabled()
@@ -728,28 +718,6 @@ class MainActivity : AppCompatActivity() {
         return "unknown"
     }
 
-    /** Toggle the current camera's focus lock from the on-phone preview. */
-    private fun toggleFocusLock() {
-        val service = streamingService ?: return
-        val next = !service.isFocusLocked()
-        service.setFocusLock(next)
-        updateFocusLockButton()
-        Toast.makeText(
-            this,
-            getString(if (next) R.string.focus_locked else R.string.focus_unlocked),
-            Toast.LENGTH_SHORT,
-        ).show()
-    }
-
-    private fun updateFocusLockButton() {
-        if (!::focusLockButton.isInitialized) return
-        val locked = streamingService?.isFocusLocked() == true
-        focusLockButton.alpha = if (locked) 1f else 0.6f
-        focusLockButton.imageTintList = ColorStateList.valueOf(
-            if (locked) "#459EFF".toColorInt() else Color.WHITE
-        )
-    }
-
     private fun hideShowPreview() {
         val viewFinder = viewBinding.viewFinder
         val rootView = viewBinding.root
@@ -773,7 +741,6 @@ class MainActivity : AppCompatActivity() {
             switchCameraButton.visibility = View.GONE
             settingsButton.visibility = View.GONE
             noClientMessage.visibility = View.GONE
-            focusLockButton.visibility = View.GONE
             hidePreviewButton.visibility = View.GONE
             helpButton.visibility = View.GONE
             exitButton.visibility = View.GONE
@@ -797,7 +764,6 @@ class MainActivity : AppCompatActivity() {
             urlBar.visibility = View.VISIBLE
             settingsButton.visibility = View.VISIBLE
             hidePreviewButton.visibility = View.VISIBLE
-            focusLockButton.visibility = View.VISIBLE
             helpButton.visibility = View.VISIBLE
             exitButton.visibility = View.VISIBLE
             updateOpenTunnelText()
