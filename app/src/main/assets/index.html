@@ -3913,7 +3913,7 @@
         enabled: true,
         type: 'blackout',
         x: 0.1, y: 0.1, width: 0.25, height: 0.25,
-        pixelateSize: 16, blurRadius: 10,
+        blurRadius: 10,
       };
     }
 
@@ -3924,12 +3924,11 @@
         id: String(z.id || ('mask-' + Math.random())),
         label: String(z.label || ''),
         enabled: z.enabled !== false,
-        type: ['blackout', 'pixelate', 'blur'].includes(String(z.type)) ? String(z.type) : 'blackout',
+        type: ['blackout', 'blur'].includes(String(z.type)) ? String(z.type) : 'blackout',
         x: Number(z.x) || 0,
         y: Number(z.y) || 0,
         width: Number(z.width) || 0.25,
         height: Number(z.height) || 0.25,
-        pixelateSize: Number(z.pixelateSize) || 16,
         blurRadius: Number(z.blurRadius) || 10,
       }));
       const checkbox = getElById('maskingEnabledCheckbox');
@@ -3978,7 +3977,7 @@
         const typeRow = document.createElement('label');
         typeRow.textContent = t('stream.privacyMasksType');
         const type = document.createElement('select');
-        [['blackout', 'stream.privacyMasksBlackout'], ['pixelate', 'stream.privacyMasksPixelate'], ['blur', 'stream.privacyMasksBlur']].forEach(([value, key]) => {
+        [['blackout', 'stream.privacyMasksBlackout'], ['blur', 'stream.privacyMasksBlur']].forEach(([value, key]) => {
           const opt = document.createElement('option');
           opt.value = value;
           opt.textContent = t(key);
@@ -4009,17 +4008,16 @@
         });
         card.appendChild(grid);
 
-        const effectKey = zone.type === 'pixelate' ? 'pixelateSize' : (zone.type === 'blur' ? 'blurRadius' : null);
-        if (effectKey) {
+        if (zone.type === 'blur') {
           const label = document.createElement('label');
-          label.textContent = t(effectKey === 'pixelateSize' ? 'stream.privacyMasksPixelSize' : 'stream.privacyMasksBlurRadius');
+          label.textContent = t('stream.privacyMasksBlurRadius');
           const input = document.createElement('input');
           input.type = 'number';
-          input.min = effectKey === 'pixelateSize' ? '4' : '1';
-          input.max = effectKey === 'pixelateSize' ? '64' : '50';
-          input.value = String(zone[effectKey]);
+          input.min = '1';
+          input.max = '50';
+          input.value = String(zone.blurRadius);
           input.onchange = () => {
-            zone[effectKey] = parseInt(input.value, 10) || (effectKey === 'pixelateSize' ? 16 : 10);
+            zone.blurRadius = parseInt(input.value, 10) || 10;
             saveMaskZones();
           };
           label.appendChild(input);

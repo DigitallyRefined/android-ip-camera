@@ -359,12 +359,8 @@ class CameraGlPipe(
                         GLES20.glUniform1f(uMaskType[i], 1f)
                         GLES20.glUniform1f(uMaskParam[i], 0f)
                     }
-                    MaskType.PIXELATE -> {
-                        GLES20.glUniform1f(uMaskType[i], 2f)
-                        GLES20.glUniform1f(uMaskParam[i], zone.pixelateSize.toFloat())
-                    }
                     MaskType.BLUR -> {
-                        GLES20.glUniform1f(uMaskType[i], 3f)
+                        GLES20.glUniform1f(uMaskType[i], 2f)
                         GLES20.glUniform1f(uMaskParam[i], zone.blurRadius.toFloat())
                     }
                 }
@@ -513,10 +509,6 @@ class CameraGlPipe(
                             vec2 contentPx = max(vec2(1.0), uContent.zw * uOutSize);
                             if (mt < 1.5) {
                                 outRgb = vec3(0.0);
-                            } else if (mt < 2.5) {
-                                vec2 texBlock = vec2(max(mp, 2.0)) * uTexSize / contentPx;
-                                vec2 q = (floor(tc / max(texBlock, vec2(0.000001))) + 0.5) * max(texBlock, vec2(0.000001));
-                                outRgb = texture2D(sTex, q).rgb;
                             } else {
                                 float scale = max(uTexSize.x / contentPx.x, uTexSize.y / contentPx.y);
                                 vec2 d = uTexel * max(mp, 1.0) * scale;

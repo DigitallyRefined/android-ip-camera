@@ -25,7 +25,6 @@ data class MaskZone(
     val y: Float = 0f,
     val width: Float = 0.25f,
     val height: Float = 0.25f,
-    val pixelateSize: Int = 16,
     val blurRadius: Int = 10,
 ) {
     companion object {
@@ -35,8 +34,6 @@ data class MaskZone(
         const val COORD_MAX = 1f
         const val SIZE_MIN = 0.01f
         const val SIZE_MAX = 1f
-        const val PIXELATE_MIN = 4
-        const val PIXELATE_MAX = 64
         const val BLUR_MIN = 1
         const val BLUR_MAX = 50
         const val MAX_ZONES = 8
@@ -48,7 +45,6 @@ data class MaskZone(
             y = zone.y.coerceIn(COORD_MIN, COORD_MAX),
             width = zone.width.coerceIn(SIZE_MIN, SIZE_MAX),
             height = zone.height.coerceIn(SIZE_MIN, SIZE_MAX),
-            pixelateSize = zone.pixelateSize.coerceIn(PIXELATE_MIN, PIXELATE_MAX),
             blurRadius = zone.blurRadius.coerceIn(BLUR_MIN, BLUR_MAX),
         ).let { zone ->
             // Keep the rectangle inside the picture even when x/y + size overflow.
@@ -68,13 +64,11 @@ data class MaskZone(
 
 enum class MaskType {
     BLACKOUT,
-    PIXELATE,
     BLUR;
 
     companion object {
         fun parse(raw: String?): MaskType? = when (raw?.trim()?.lowercase()) {
             "blackout", "black", "solid" -> BLACKOUT
-            "pixelate", "pixelated", "mosaic" -> PIXELATE
             "blur", "blurred" -> BLUR
             else -> null
         }
@@ -82,7 +76,8 @@ enum class MaskType {
 }
 
 /** Persisted privacy-mask settings shared by the service, encoders and web API. */
-object PrivacySettings {    const val PREF_ENABLED = "masking_enabled"
+object PrivacySettings {
+    const val PREF_ENABLED = "masking_enabled"
     const val PREF_ZONES = "masking_zones"
 
     fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ENABLED, false)
@@ -138,7 +133,6 @@ object PrivacySettings {    const val PREF_ENABLED = "masking_enabled"
                 y = item.optDouble("y", 0.0).toFloat(),
                 width = item.optDouble("width", 0.25).toFloat(),
                 height = item.optDouble("height", 0.25).toFloat(),
-                pixelateSize = item.optInt("pixelateSize", 16),
                 blurRadius = item.optInt("blurRadius", 10),
             ),
         )
@@ -153,7 +147,6 @@ object PrivacySettings {    const val PREF_ENABLED = "masking_enabled"
         put("y", zone.y)
         put("width", zone.width)
         put("height", zone.height)
-        put("pixelateSize", zone.pixelateSize)
         put("blurRadius", zone.blurRadius)
     }
 
@@ -198,7 +191,6 @@ object PrivacyMasker {
                     rect.right.toFloat(), rect.bottom.toFloat(),
                     Paint().apply { color = Color.BLACK },
                 )
-                MaskType.PIXELATE -> pixelateBitmap(mutable, rect, zone.pixelateSize)
                 MaskType.BLUR -> blurBitmap(mutable, rect, zone.blurRadius)
             }
         }
@@ -217,46 +209,6 @@ object PrivacyMasker {
         val right = ((z.x + z.width) * width).roundToInt().coerceIn(left + 1, width)
         val bottom = ((z.y + z.height) * height).roundToInt().coerceIn(top + 1, height)
         return RectI(left, top, right, bottom)
-    }
-
-    private fun pixelateBitmap(bitmap: Bitmap, rect: RectI, blockSize: Int) {
-        val block = blockSize.coerceIn(2, max(2, min(rect.width(), rect.height())))
-        val w = rect.width()
-        val h = rect.height()
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, rect.left, rect.top, w, h)
-        for (by in 0 until h step block) {
-            for (bx in 0 until w step block) {
-                val blockW = min(block, w - bx)
-                val blockH = min(block, h - by)
-                var a = 0L
-                var r = 0L
-                var g = 0L
-                var b = 0L
-                var count = 0
-                for (y in by until by + blockH) {
-                    val row = y * w
-                    for (x in bx until bx + blockW) {
-                        val p = pixels[row + x]
-                        a += (p ushr 24) and 0xff
-                        r += (p shr 16) and 0xff
-                        g += (p shr 8) and 0xff
-                        b += p and 0xff
-                        count++
-                    }
-                }
-                if (count == 0) continue
-                val avg = ((a / count).toInt() shl 24) or
-                    ((r / count).toInt() shl 16) or
-                    ((g / count).toInt() shl 8) or
-                    (b / count).toInt()
-                for (y in by until by + blockH) {
-                    val row = y * w
-                    for (x in bx until bx + blockW) pixels[row + x] = avg
-                }
-            }
-        }
-        bitmap.setPixels(pixels, 0, w, rect.left, rect.top, w, h)
     }
 
     private fun blurBitmap(bitmap: Bitmap, rect: RectI, radius: Int) {
@@ -338,7 +290,6 @@ object PrivacyMasker {
             if (!zone.enabled) continue
             when (zone.type) {
                 MaskType.BLACKOUT -> blackoutYuv(dst, width, height, semiPlanar, zone)
-                MaskType.PIXELATE -> pixelateYuv(dst, width, height, semiPlanar, zone)
                 MaskType.BLUR -> blurYuv(dst, width, height, semiPlanar, zone)
             }
         }
@@ -374,86 +325,6 @@ object PrivacyMasker {
                 } else {
                     dst[uOffset + y * cw + x] = 128.toByte()
                     dst[vOffset + y * cw + x] = 128.toByte()
-                }
-            }
-        }
-    }
-
-    private fun pixelateYuv(
-        dst: ByteArray,
-        width: Int,
-        height: Int,
-        semiPlanar: Boolean,
-        zone: MaskZone,
-    ) {
-        val r = pixelRect(zone, width, height)
-        val block = zone.pixelateSize.coerceIn(2, max(2, min(r.width(), r.height())))
-        val ySize = width * height
-        for (by in r.top until r.bottom step block) {
-            for (bx in r.left until r.right step block) {
-                val bw = min(block, r.right - bx)
-                val bh = min(block, r.bottom - by)
-                var sum = 0L
-                var count = 0
-                for (y in by until by + bh) {
-                    val row = y * width
-                    for (x in bx until bx + bw) {
-                        sum += dst[row + x].toInt() and 0xff
-                        count++
-                    }
-                }
-                if (count == 0) continue
-                val avg = (sum / count).toInt().toByte()
-                for (y in by until by + bh) {
-                    val row = y * width
-                    for (x in bx until bx + bw) dst[row + x] = avg
-                }
-            }
-        }
-        // Chroma blocks are half-size; use the same block in chroma pixels (minimum 1).
-        val cw = width / 2
-        val ch = height / 2
-        val uOffset = ySize
-        val vOffset = if (semiPlanar) ySize else ySize + cw * ch
-        val cx0 = (r.left / 2).coerceIn(0, cw - 1)
-        val cx1 = ((r.right + 1) / 2).coerceIn(cx0 + 1, cw)
-        val cy0 = (r.top / 2).coerceIn(0, ch - 1)
-        val cy1 = ((r.bottom + 1) / 2).coerceIn(cy0 + 1, ch)
-        val cblock = max(1, block / 2)
-        for (by in cy0 until cy1 step cblock) {
-            for (bx in cx0 until cx1 step cblock) {
-                val bw = min(cblock, cx1 - bx)
-                val bh = min(cblock, cy1 - by)
-                var u = 0L
-                var v = 0L
-                var count = 0
-                for (y in by until by + bh) {
-                    for (x in bx until bx + bw) {
-                        if (semiPlanar) {
-                            val i = uOffset + y * width + x * 2
-                            u += dst[i].toInt() and 0xff
-                            v += dst[i + 1].toInt() and 0xff
-                        } else {
-                            u += dst[uOffset + y * cw + x].toInt() and 0xff
-                            v += dst[vOffset + y * cw + x].toInt() and 0xff
-                        }
-                        count++
-                    }
-                }
-                if (count == 0) continue
-                val ua = (u / count).toInt().toByte()
-                val va = (v / count).toInt().toByte()
-                for (y in by until by + bh) {
-                    for (x in bx until bx + bw) {
-                        if (semiPlanar) {
-                            val i = uOffset + y * width + x * 2
-                            dst[i] = ua
-                            dst[i + 1] = va
-                        } else {
-                            dst[uOffset + y * cw + x] = ua
-                            dst[vOffset + y * cw + x] = va
-                        }
-                    }
                 }
             }
         }

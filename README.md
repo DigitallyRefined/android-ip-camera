@@ -35,7 +35,7 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 * 🧠 Optional on-device ML object detection (person/animal/vehicle) gates motion alerts, with ONVIF object events.
 * 🔊 Optional sound detection with an adaptive noise floor and YAMNet sound classification, with ONVIF sound events.
 * 🚨 Web-controlled siren and API 33+ multi-level torch brightness.
-* 🕶️ Privacy masking zones (blackout, pixelate or blur) for streams, snapshots and recordings.
+* 🕶️ Privacy masking zones (blackout or blur) for streams, snapshots and recordings.
 * 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
 * ⏰ Scheduled recording mode with a daily time window and day-of-week mask.
 * ☁️ Optional FTP/FTPS upload of every finished recording, with background retries.
@@ -90,7 +90,7 @@ Choose the lens and adjust the picture, night mode and framing.
 * **Night Vision:** night-sight stills, night exposure/ISO and grayscale.
 * **Automatic night mode:** switch night-sight, grayscale and the torch automatically from GPS, ambient light, a schedule or the camera's own exposure.
 * **Framing & orientation:** rotation, mirror, output scale and crop.
-* **Privacy masks:** blackout, pixelate or blur up to 8 regions in the stream, snapshots and recordings, next to the crop controls.
+* **Privacy masks:** blackout or blur up to 8 regions in the stream, snapshots and recordings, next to the crop controls.
 * **Snapshot settings:** choose the snapshot resolution and an optional countdown.
 
 ### Stream
@@ -126,7 +126,7 @@ See **Web control panel settings** for defaults and the full technical behaviour
 * If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
 * **Night exposure** and **Night ISO** set the still shutter time and sensor sensitivity with auto-exposure off. Night exposure defaults to 50% of the camera's usable range. Higher values brighten a dark room; very long exposures blur movement.
 * **Grayscale Night Mode** removes colour noise from live video and night stills on both MJPEG and H.264. It does not change exposure or ISO.
-* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it. **Privacy masks** sit in the same section, immediately below the crop buttons, and apply blackout, pixelate or blur to up to 8 regions.
+* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it. **Privacy masks** sit in the same section, immediately below the crop buttons, and apply blackout or blur to up to 8 regions.
 * **Snapshot settings:** choose stream/full-sensor resolution and an optional countdown before the snapshot (0 = instant).
 
 #### Automatic night mode
@@ -620,7 +620,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `recording_storage_limit_percent=<50..99>`: Delete the oldest recordings once the drive reaches this usage (default 90).
   * `recording_schedule_start=<HH:mm>` / `recording_schedule_end=<HH:mm>` / `recording_schedule_days=<0..127>`: Daily window for the `scheduled` recording mode. Days use bit 0 = Monday … bit 6 = Sunday (127 = every day); the window may cross midnight.
   * `masking_enabled=<true|false>`: Master switch for privacy masks.
-  * `masking_zones=<url-encoded JSON>`: Up to 8 zones with `type` (`blackout`, `pixelate`, `blur`), normalised `x`, `y`, `width`, `height`, `pixelateSize` and `blurRadius`. Sent as one JSON array by the web UI.
+  * `masking_zones=<url-encoded JSON>`: Up to 8 zones with `type` (`blackout` or `blur`), normalised `x`, `y`, `width`, `height` and `blurRadius`. Sent as one JSON array by the web UI.
   * `siren=<on|off|toggle>` / `siren_duration_seconds=<0..3600>`: Control the software siren; a duration auto-stops it.
   * `torch_strength=<0..8>`: API 33+ flash brightness (0 = device default), falling back to the binary torch.
   * `motion_zones=<url-encoded JSON>`: Up to 8 normalised motion zones; with no zones the whole frame is watched.

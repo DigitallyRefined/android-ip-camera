@@ -11,14 +11,13 @@ class PrivacyMaskTest {
         val zone = MaskZone.normalized(
             MaskZone(
                 x = -1f, y = 2f, width = 9f, height = 0.001f,
-                pixelateSize = 999, blurRadius = -4, label = "  front door  ",
+                blurRadius = -4, label = "  front door  ",
             ),
         )
         assertEquals(0f, zone.x, 0.0001f)
         assertEquals(MaskZone.COORD_MAX - MaskZone.SIZE_MIN, zone.y, 0.0001f)
         assertEquals(1f, zone.width, 0.0001f)
         assertEquals(MaskZone.SIZE_MIN, zone.height, 0.0001f)
-        assertEquals(MaskZone.PIXELATE_MAX, zone.pixelateSize)
         assertEquals(MaskZone.BLUR_MIN, zone.blurRadius)
         assertEquals("front door", zone.label)
     }
@@ -34,7 +33,6 @@ class PrivacyMaskTest {
                 y = 0.05f * (i % 3),
                 width = 0.2f,
                 height = 0.3f,
-                pixelateSize = 8 + i,
                 blurRadius = 2 + i,
             )
         }
@@ -43,8 +41,7 @@ class PrivacyMaskTest {
         assertEquals(MaskZone.MAX_ZONES, decoded.size)
         assertEquals("z0", decoded[0].id)
         assertEquals(MaskType.BLACKOUT, decoded[0].type)
-        assertEquals(MaskType.PIXELATE, decoded[1].type)
-        assertEquals(MaskType.BLUR, decoded[2].type)
+        assertEquals(MaskType.BLUR, decoded[1].type)
     }
 
     @Test
