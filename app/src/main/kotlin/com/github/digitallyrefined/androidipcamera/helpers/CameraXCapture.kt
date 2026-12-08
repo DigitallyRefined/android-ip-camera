@@ -113,6 +113,28 @@ class CameraXCapture(
     @Volatile private var lockedFocusDistance: Float? = null
     /** Latest reported lens focus distance in diopters; used to lock exactly where AF left the lens. */
     @Volatile private var lastFocusDistance: Float? = null
+    /** Latest reported lens motion state; snapshots wait out MOVING so a still is not taken mid-move. */
+    @Volatile private var lastLensState: Int? = null
+    /** A LEGACY restore AF scan (see [scanAndHoldFocus]) is still running. */
+    @Volatile private var focusRestorePending = false
+    /**
+     * LEGACY Camera2 HALs only accept focus distance 0 (infinity), so a saved lock position cannot
+     * be applied as a distance there; restoring it means scanning once and holding the result.
+     */
+    private val legacyHardware: Boolean by lazy {
+        try {
+            val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val id = logicalCameraId?.takeIf { it in cm.cameraIdList }
+                ?: cm.cameraIdList.firstOrNull { candidate ->
+                    cm.getCameraCharacteristics(candidate).get(CameraCharacteristics.LENS_FACING) ==
+                        if (front) CameraCharacteristics.LENS_FACING_FRONT
+                        else CameraCharacteristics.LENS_FACING_BACK
+                }
+            id != null &&
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) ==
+                CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
+        } catch (_: Exception) { false }
+    }
     private val main = ContextCompat.getMainExecutor(ctx)
     private val analysisExec = Executors.newSingleThreadExecutor()
     @Volatile private var sensorIsoMax: Int? = null
@@ -179,6 +201,7 @@ class CameraXCapture(
                         result: TotalCaptureResult,
                     ) {
                         result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
+                        result.get(CaptureResult.LENS_STATE)?.let { lastLensState = it }
                         CameraLightMeter.reportAe(
                             result.get(CaptureResult.SENSOR_SENSITIVITY),
                             sensorIsoMax,
@@ -198,6 +221,9 @@ class CameraXCapture(
                 }
                 analysisUseCase = aBuilder.build()
                     .also { a -> a.setAnalyzer(analysisExec) { img ->
+                        if (img.width != width || img.height != height) {
+                            Log.i(TAG, "analysis size ${img.width}x${img.height} (desired ${desired.width}x${desired.height})")
+                        }
                         width = img.width; height = img.height
                         hasProducedFrame = true
                         lastFrameAtMs = SystemClock.elapsedRealtime()
@@ -225,6 +251,18 @@ class CameraXCapture(
                 val imageCaptureBuilder = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setTargetRotation(Surface.ROTATION_0)
+                // On LEGACY HALs the default (full-sensor) still surface can bust the concurrent
+                // stream budget, and CameraX then silently downgrades ImageAnalysis to 640x480
+                // instead of failing the bind. Cap the still at the stream size there so the
+                // requested analysis resolution sticks; modern HALs keep full-res stills.
+                if (legacyHardware) {
+                    imageCaptureBuilder.setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy(ratio, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+                            .setResolutionStrategy(ResolutionStrategy(desired, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                            .build()
+                    )
+                }
                 Camera2Interop.Extender(imageCaptureBuilder).setPhysicalCameraIdIfSupported(physicalCameraId)
                 imageCapture = imageCaptureBuilder.build()
                 previewSurfaceProvider?.let { pv ->
@@ -326,7 +364,7 @@ class CameraXCapture(
         if (torchEnabled && hasFlashUnit) setTorch(true)
         zoomRatio?.let { applyZoomWithRetry(it) }
         exposureIndex?.let { try { cc?.setExposureCompensationIndex(it) } catch (_: Exception) {} }
-        if (focusLocked) applyFocusLock()
+        if (focusLocked) applyFocusLock(fromRestore = lockedFocusDistance != null)
         else manualFocus?.let { setManualFocus(it) }
     }
 
@@ -405,10 +443,27 @@ class CameraXCapture(
                     }
                 })
             }
+            // A fresh lock/manual restore moves the lens over several frames; taking the still
+            // mid-move gives a blurry photo even though the repeating stream settles sharp a
+            // moment later. Wait briefly for the lens to stop (bounded by the watchdog above).
+            var settleChecks = 0
+            val shootWhenSettled = object : Runnable {
+                override fun run() {
+                    if (finished || released) return
+                    val waiting = (focusLocked || manualFocus != null) &&
+                        (focusRestorePending || lastLensState == CameraMetadata.LENS_STATE_MOVING)
+                    if (waiting && settleChecks < 30) {
+                        settleChecks++
+                        mainHandler.postDelayed(this, 100)
+                    } else {
+                        shoot.run()
+                    }
+                }
+            }
             // Wait for the re-applied zoom to actually take effect, else the still would be captured
             // at the reset (1.0x) zoom.
             val zoomFuture = zoomRatio?.let { r -> try { camera?.cameraControl?.setZoomRatio(r) } catch (_: Exception) { applyZoomWithRetry(r); null } }
-            if (zoomFuture != null) zoomFuture.addListener(shoot, main) else shoot.run()
+            if (zoomFuture != null) zoomFuture.addListener(shootWhenSettled, main) else shootWhenSettled.run()
         }
     }
 
@@ -475,6 +530,7 @@ class CameraXCapture(
     override fun triggerAutoFocus() {
         focusLocked = false
         lockedFocusDistance = null
+        focusRestorePending = false
         try {
             val cam = camera ?: return
             // Drop any manual-focus override, else the lingering CONTROL_AF_MODE_OFF
@@ -497,6 +553,7 @@ class CameraXCapture(
     override fun setManualFocus(distance: Float) {
         focusLocked = false
         lockedFocusDistance = null
+        focusRestorePending = false
         val cam = camera ?: run { manualFocus = distance.takeIf { it >= 0f }; return }
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
@@ -527,9 +584,17 @@ class CameraXCapture(
      * Apply the cached lock position. [CaptureRequest.LENS_FOCUS_DISTANCE] comes from the saved
      * lock (or the latest capture result), so restoring a lock after a camera restart puts the
      * lens back where it was instead of freezing it at the reboot default.
+     *
+     * LEGACY HALs ignore any non-zero focus distance, so a *restored* lock there scans once and
+     * holds the result instead (see [scanAndHoldFocus]); a fresh lock taken on the live stream
+     * still just freezes the current position by switching AF off.
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
-    private fun applyFocusLock() {
+    private fun applyFocusLock(fromRestore: Boolean) {
+        if (fromRestore && legacyHardware && lockedFocusDistance != null) {
+            scanAndHoldFocus()
+            return
+        }
         val cam = camera ?: return
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
@@ -551,6 +616,36 @@ class CameraXCapture(
     }
 
     /**
+     * LEGACY restore: run one AF scan on the fresh session and hold the result (auto-cancel
+     * disabled, so CameraX does not resume continuous AF). Mirrors the Camera1 restore path.
+     */
+    @AndroidXOptIn(ExperimentalCamera2Interop::class)
+    private fun scanAndHoldFocus() {
+        val cam = camera ?: return
+        try {
+            try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            manualFocus = null
+            val pt = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
+            focusRestorePending = true
+            Log.i(TAG, "legacy focus restore: AF scan and hold (saved ${lockedFocusDistance} D cannot be applied directly)")
+            val future = cam.cameraControl.startFocusAndMetering(
+                FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF)
+                    .disableAutoCancel()
+                    .build())
+            future.addListener({
+                focusRestorePending = false
+                try {
+                    Log.i(TAG, "legacy focus restore scan done success=${future.get().isFocusSuccessful}")
+                } catch (_: Exception) {}
+            }, main)
+        } catch (e: Exception) {
+            focusRestorePending = false
+            Log.w(TAG, "legacy focus restore: ${e.message}")
+            applyFocusLock(fromRestore = false)
+        }
+    }
+
+    /**
      * Freeze autofocus at the lens' current position. The latest reported distance is cached so
      * the same position can be restored after the camera is reinitialised (viewer connect, a
      * resolution change, or an On-demand camera waking up).
@@ -558,6 +653,7 @@ class CameraXCapture(
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setFocusLock(locked: Boolean) {
         focusLocked = locked
+        focusRestorePending = false
         if (!locked) {
             lockedFocusDistance = null
             val cam = camera ?: return
@@ -566,7 +662,7 @@ class CameraXCapture(
         }
         manualFocus = null
         lockedFocusDistance = lastFocusDistance
-        applyFocusLock()
+        applyFocusLock(fromRestore = false)
     }
 
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
@@ -574,7 +670,7 @@ class CameraXCapture(
         focusLocked = true
         manualFocus = null
         lockedFocusDistance = distance ?: lastFocusDistance
-        applyFocusLock()
+        applyFocusLock(fromRestore = true)
     }
 
     /** The advertised AE range that best matches the configured stream FPS. Preferring the tightest

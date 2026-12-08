@@ -139,6 +139,8 @@ class StreamingService : LifecycleService() {
     @Volatile private var glPipe: CameraGlPipe? = null          // Camera1 H.264 GL pipe
     @Volatile private var cameraXGlPipe: CameraGlPipe? = null   // CameraX H.264 GL pipe
     @Volatile private var backend: CaptureBackend? = null   // CameraXCapture (default) or Camera1Capture (legacy)
+    /** Backend whose stored controls (exposure/zoom/focus) have been applied; snapshots wait for it. */
+    @Volatile private var storedControlsFor: CaptureBackend? = null
     @Volatile private var captureRunning = false
     /**
      * True while the camera is open *only* to keep the torch lit. The camera is otherwise opened on
@@ -1951,7 +1953,10 @@ class StreamingService : LifecycleService() {
             // never configures ImageAnalysis/ImageCapture. The backend choice only matters when
             // frames are actually needed (clients / recording / snapshot in flight): then honor the
             // API preference and a recent CameraX start without frames, which route to the Camera1 backend.
-            val useCamera1 = demand.frames && (api == "camera1" || cameraXMissed)
+            // An explicit CameraX choice wins over the miss hold: the user asked for the
+            // preview pipeline (e.g. stable focus on a LEGACY phone), and a Camera1 snapshot
+            // start would reintroduce exactly the video-AF hunting they opted out of.
+            val useCamera1 = demand.frames && (api == "camera1" || (api == "auto" && cameraXMissed))
             if (useCamera1) {
                 if (cameraXMissed) {
                     Log.i(TAG, "CameraX recently bound without frames on this device and frames are needed, using Camera1 backend")
@@ -3115,6 +3120,7 @@ class StreamingService : LifecycleService() {
         } else {
             focus?.toFloatOrNull()?.let { b.setManualFocus(it) }
         }
+        storedControlsFor = b
     }
 
     /** Rear camera id that owns the flash unit (usually the main lens). Auxiliary rear lenses on
@@ -3240,6 +3246,26 @@ class StreamingService : LifecycleService() {
         }
     }
 
+    /**
+     * Wait until the stored controls for [b] have been applied by the start that created it.
+     * Stored controls are applied from a background coroutine after the backend binds, so a
+     * snapshot taken right after a fresh (On-demand) start could otherwise race ahead of the
+     * focus restore and capture at the session-default lens position. Bounded by [deadlineMs].
+     */
+    private fun awaitStoredControls(b: CaptureBackend, deadlineMs: Long) {
+        val waitedDeadline = minOf(deadlineMs, System.currentTimeMillis() + 3_000L)
+        while (storedControlsFor !== b && System.currentTimeMillis() < waitedDeadline) {
+            try {
+                Thread.sleep(50)
+            } catch (_: Exception) {
+                break
+            }
+        }
+        if (storedControlsFor !== b) {
+            Log.w(TAG, "snapshot: stored controls not yet applied to ${b.javaClass.simpleName}")
+        }
+    }
+
     // ---------------- snapshot (full resolution) ----------------
 
     /**
@@ -3274,6 +3300,7 @@ class StreamingService : LifecycleService() {
                     val origCameraId = selectedCameraId
                     selectCamera(targetFront, targetCameraId)
                     switchAndWait(force = true, deadline)   // starts the camera even with no live viewers
+                    backend?.let { awaitStoredControls(it, deadline) }
                     val jpeg = backend?.let {
                         captureFrom(it, key, deadline, scaleToStream = snapshotRes == "stream")
                     }
@@ -3317,6 +3344,7 @@ class StreamingService : LifecycleService() {
                             waited += 100
                         }
                         if (live.hasProducedFrame) {
+                            awaitStoredControls(live, deadline)
                             return captureFrom(
                                 live,
                                 key,
@@ -3332,6 +3360,7 @@ class StreamingService : LifecycleService() {
                         }
                         return captureViaRebind()
                     }
+                    awaitStoredControls(live, deadline)
                     return captureFrom(
                         live,
                         key,
