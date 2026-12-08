@@ -3788,6 +3788,9 @@ class StreamingService : LifecycleService() {
                 AutoNightMode.setMode(this, mode)
                 applyNightModeActive(NightMode.isActive(this))
                 if (mode == AutoNightMode.MODE_OFF) {
+                    // The GPS prompt is only needed while a GPS mode is selected; the non-off
+                    // branch above cancels it when location is already granted, so off must too.
+                    cancelLocationPermissionNotification(this)
                     autoNightScheduleOn = null
                     AutoNightMode.setCurrentDark(null)
                     applyGrayscaleState()
