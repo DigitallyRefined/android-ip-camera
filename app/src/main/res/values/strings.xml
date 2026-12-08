@@ -54,6 +54,8 @@
     <string name="pref_enable_auth_summary">Require username/password to access the stream</string>
     <string name="pref_enable_rtsp">Enable RTSP</string>
     <string name="pref_enable_tls">Enable TLS/HTTPS</string>
+    <string name="pref_plain_nvr_endpoints">Serve RTSP and ONVIF without TLS</string>
+    <string name="pref_plain_nvr_endpoints_summary">Keep HTTPS for the web control panel, but serve the RTSP stream and the ONVIF service in the clear. UniFi Protect and most hardware NVRs cannot use an HTTPS ONVIF service or an rtsps:// stream.</string>
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
     <string name="pref_full_screen_notifications">Full-screen notifications</string>
     <string name="pref_full_screen_notifications_summary">Allow to reopen the app and restore the camera after a background update</string>

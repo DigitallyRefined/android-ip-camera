@@ -250,6 +250,7 @@ class SettingsActivity : AppCompatActivity() {
             val tlsCheckbox = findPreference<androidx.preference.TwoStatePreference>("tls_enabled")
             fun updateTlsVisibility(enabled: Boolean) {
                 findPreference<androidx.preference.ListPreference>("tls_version")?.isVisible = enabled
+                findPreference<Preference>(TlsHelper.PREF_PLAIN_NVR_ENDPOINTS)?.isVisible = enabled
                 findPreference<Preference>("certificate_path")?.isVisible = enabled
                 findPreference<EditTextPreference>("certificate_password")?.isVisible = enabled
                 findPreference<Preference>("test_certificate")?.isVisible = enabled
@@ -261,6 +262,11 @@ class SettingsActivity : AppCompatActivity() {
                 restartStreamingServer()
                 true
             }
+            findPreference<androidx.preference.TwoStatePreference>(TlsHelper.PREF_PLAIN_NVR_ENDPOINTS)
+                ?.setOnPreferenceChangeListener { _, _ ->
+                    restartStreamingServer()
+                    true
+                }
             findPreference<androidx.preference.ListPreference>("tls_version")?.setOnPreferenceChangeListener { _, _ ->
                 restartStreamingServer()
                 true
@@ -400,7 +406,10 @@ class SettingsActivity : AppCompatActivity() {
                 setRtspOptionsVisible(isChecked)
                 setOnvifOptionsVisible(isChecked)
                 summaryProvider = Preference.SummaryProvider<androidx.preference.TwoStatePreference> {
-                    getString(R.string.pref_rtsp_summary, if (TlsHelper.isEnabled(requireContext())) "rtsps" else "rtsp")
+                    getString(
+                        R.string.pref_rtsp_summary,
+                        if (TlsHelper.isEnabledForNvrEndpoints(requireContext())) "rtsps" else "rtsp"
+                    )
                 }
 
                 setOnPreferenceChangeListener { _, newValue ->

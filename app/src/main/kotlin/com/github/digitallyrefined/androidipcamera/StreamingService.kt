@@ -1141,8 +1141,9 @@ class StreamingService : LifecycleService() {
                     streamingEnabled = { streamingServerHelper?.isStreamingEnabled() != false }
                 ),
                 DeviceMemoryHelper.rtspSendQueueCapacity(this),
-                // Same certificate as the web server; null when TLS is disabled.
-                tls = { TlsHelper.serverConfig(this) }
+                // Same certificate as the web server; null when TLS is disabled, or when the
+                // NVR endpoints are deliberately served in the clear.
+                tls = { TlsHelper.nvrServerConfig(this) }
             )
             h264StreamingEncoder?.rtspServer = rtspServer
         }
@@ -1219,7 +1220,7 @@ class StreamingService : LifecycleService() {
                 val size = actualStreamSize() ?: desiredSize()
                 val fps = (prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
                 val enc = StreamEncoding.encoderConfig(prefs, size.width, size.height, fps)
-                val scheme = if (TlsHelper.isEnabled(this)) "rtsps" else "rtsp"
+                val scheme = if (TlsHelper.isEnabledForNvrEndpoints(this)) "rtsps" else "rtsp"
                 OnvifStreamInfo(
                     rtspUrl = "$scheme://${getLocalIpAddress()}:$rtspPort${RtspServer.PATH}",
                     width = size.width, height = size.height, fps = fps,
@@ -1233,8 +1234,9 @@ class StreamingService : LifecycleService() {
             // stream is running (a snapshot opens the camera on demand and restores the stream).
             snapshot = { snapshot(camId()) },
             onLog = { Log.i(TAG, "ONVIF: $it"); onLog?.invoke("ONVIF: $it") },
-            // Same certificate as the web server; null when TLS is disabled.
-            tls = { TlsHelper.serverConfig(this) },
+            // Same certificate as the web server; null when TLS is disabled, or when the NVR
+            // endpoints are deliberately served in the clear.
+            tls = { TlsHelper.nvrServerConfig(this) },
             bindAddress = ListenInterface.resolve(this)
         )
         try {

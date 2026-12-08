@@ -158,6 +158,12 @@
             android:summary="@string/pref_enable_tls_summary"
             android:defaultValue="true"
             app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat
+            android:key="tls_plain_nvr_endpoints"
+            android:title="@string/pref_plain_nvr_endpoints"
+            android:summary="@string/pref_plain_nvr_endpoints_summary"
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
         <ListPreference
             android:key="tls_version"
             android:title="@string/pref_tls_version"

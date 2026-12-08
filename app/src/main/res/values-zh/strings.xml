@@ -50,6 +50,8 @@
     <string name="pref_enable_auth_summary">访问视频流时需要输入用户名和密码</string>
     <string name="pref_enable_rtsp">启用 RTSP</string>
     <string name="pref_enable_tls">启用 TLS/HTTPS</string>
+    <string name="pref_plain_nvr_endpoints">RTSP 与 ONVIF 不使用 TLS</string>
+    <string name="pref_plain_nvr_endpoints_summary">Web 控制面板继续使用 HTTPS，但 RTSP 视频流和 ONVIF 服务以明文提供。UniFi Protect 和大多数硬件 NVR 无法使用 HTTPS 的 ONVIF 服务或 rtsps:// 视频流。</string>
     <string name="pref_enable_tls_summary">Web 服务、RTSPS 和 ONVIF 共用同一份证书</string>
     <string name="pref_full_screen_notifications">全屏通知</string>
     <string name="pref_full_screen_notifications_summary">允许在后台更新后重新打开应用并恢复摄像头</string>

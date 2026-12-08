@@ -278,9 +278,10 @@ ONVIF lets NVRs and home automation systems discover and control the camera as a
 
 #### UniFi Protect
 
-1. If the phone is on the same network as the console, it shows up under third-party cameras. Otherwise, use **UniFi Devices > ? > Try advanced adoption** and enter `[ip_address]:8000` with the app's username and password.
-2. In the camera's Protect settings, turn **off audio recording** if audio is disabled in the app.
-3. Protect needs a motion zone for third-party cameras before it creates motion events. If none exists, add a full-frame one through the Protect API (the settings UI doesn't offer zones for third-party cameras).
+1. Protect cannot adopt an HTTPS ONVIF service and cannot play an `rtsps://` stream. TLS is on by default, so before adopting, enable **Settings > Certificate Settings > Serve RTSP and ONVIF without TLS** (the web control panel keeps HTTPS), or turn TLS off entirely. Discovery is unencrypted either way, so the camera appears in Protect's list even when adoption cannot work, and Protect reports the failure as invalid credentials.
+2. If the phone is on the same network as the console, it shows up under third-party cameras. Otherwise, use **UniFi Devices > ? > Try advanced adoption** and enter `[ip_address]:8000` with the app's username and password.
+3. In the camera's Protect settings, turn **off audio recording** if audio is disabled in the app.
+4. Protect needs a motion zone for third-party cameras before it creates motion events. If none exists, add a full-frame one through the Protect API (the settings UI doesn't offer zones for third-party cameras).
 
 #### Home Assistant
 
@@ -293,6 +294,8 @@ Add the phone with the **ONVIF** integration (host `https://[phone-ip]`, port `8
 To protect the stream and the password from being sent in plain-text, a certificate can be used to start the web stream over HTTPS.
 
 When TLS is enabled, the **same certificate** is also used by the RTSP (`rtsps://`) and ONVIF (`https://`) endpoints. If the certificate cannot be loaded, those servers refuse to start rather than falling back to plaintext.
+
+Most NVRs, UniFi Protect included, speak plain ONVIF over HTTP and play plain `rtsp://` only. **Serve RTSP and ONVIF without TLS** keeps the certificate on the web control panel while serving those two endpoints in the clear, so the camera can be adopted without giving up HTTPS on the panel.
 
 The app will automatically generate a self-signed certificate on first launch, but if you have your own domain you can use [Let's Encrypt](https://letsencrypt.org) to generate a trusted certificate and skip the self-signed security warning message, by changing the TLS certificate in the settings.
 

@@ -51,6 +51,7 @@ class TlsServerConfig(
 object TlsHelper {
     private const val TAG = "TlsHelper"
     const val PREF_TLS_ENABLED = "tls_enabled"
+    const val PREF_PLAIN_NVR_ENDPOINTS = "tls_plain_nvr_endpoints"
     const val PREF_TLS_VERSION = "tls_version"
     const val PREF_CERTIFICATE_PATH = "certificate_path"
     const val DEFAULT_TLS_VERSION = "1.3"
@@ -61,6 +62,20 @@ object TlsHelper {
         // Default to enabled for backward compatibility with existing installs that never set it.
         return prefs.getBoolean(PREF_TLS_ENABLED, true)
     }
+
+    /**
+     * Whether the RTSP and ONVIF endpoints should use the certificate. UniFi Protect and most
+     * hardware NVRs cannot adopt an HTTPS ONVIF service or play an `rtsps://` stream, so they can
+     * be served in the clear while the web control panel keeps TLS.
+     */
+    fun isEnabledForNvrEndpoints(context: Context): Boolean =
+        isEnabled(context) &&
+            !PreferenceManager.getDefaultSharedPreferences(context)
+                .getBoolean(PREF_PLAIN_NVR_ENDPOINTS, false)
+
+    /** TLS material for the RTSP and ONVIF endpoints, or null when they are served in the clear. */
+    fun nvrServerConfig(context: Context, onLog: (String) -> Unit = {}): TlsServerConfig? =
+        if (isEnabledForNvrEndpoints(context)) serverConfig(context, onLog) else null
 
     fun tlsVersion(context: Context): String =
         PreferenceManager.getDefaultSharedPreferences(context)
