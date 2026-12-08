@@ -82,7 +82,7 @@ class SirenPlayer {
             running.set(false)
             SirenState.active = false
             track = null
-            runCatching { player?.release() }
+            try { player?.release() } catch (_: Exception) {}
         }
     }
 
@@ -93,9 +93,9 @@ class SirenPlayer {
         }
         thread?.interrupt()
         thread = null
-        runCatching { track?.pause() }
-        runCatching { track?.flush() }
-        runCatching { track?.release() }
+        try { track?.pause() } catch (_: Exception) {}
+        try { track?.flush() } catch (_: Exception) {}
+        try { track?.release() } catch (_: Exception) {}
         track = null
         SirenState.active = false
         Log.d(TAG, "Siren stopped")

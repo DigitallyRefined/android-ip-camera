@@ -164,7 +164,7 @@ class FtpUploadWorker(
             }
             if (!login) {
                 FtpSettings.setStatus(applicationContext, "error", "login failed")
-                runCatching { client.disconnect() }
+                try { client.disconnect() } catch (_: Exception) {}
                 return Result.failure()
             }
             client.setFileType(FTP.BINARY_FILE_TYPE)
@@ -182,7 +182,7 @@ class FtpUploadWorker(
             }
             FtpSettings.setStatus(applicationContext, "done", uploaded = path)
             if (config.deleteAfterUpload) {
-                runCatching { RecordingsHelper.delete(applicationContext, path) }
+                try { RecordingsHelper.delete(applicationContext, path) } catch (_: Exception) {}
             }
             return Result.success()
         } catch (e: Exception) {
@@ -190,8 +190,8 @@ class FtpUploadWorker(
             return if (e is IOException || e is javax.net.ssl.SSLException) Result.retry() else Result.failure()
         } finally {
             opened.stream.close()
-            runCatching { client?.logout() }
-            runCatching { client?.disconnect() }
+            try { client?.logout() } catch (_: Exception) {}
+            try { client?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -228,8 +228,8 @@ object FtpConnectionTester {
             } catch (e: Exception) {
                 onResult(false, e.message ?: e.javaClass.simpleName)
             } finally {
-                runCatching { client?.logout() }
-                runCatching { client?.disconnect() }
+                try { client?.logout() } catch (_: Exception) {}
+                try { client?.disconnect() } catch (_: Exception) {}
             }
         }, "FtpConnectionTest").apply { isDaemon = true }.start()
     }
