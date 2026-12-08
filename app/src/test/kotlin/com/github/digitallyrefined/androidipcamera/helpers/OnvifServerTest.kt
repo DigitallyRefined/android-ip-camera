@@ -94,6 +94,43 @@ class OnvifServerTest {
         assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = text).status)
     }
 
+    /** A UsernameToken with no Type attribute, which the spec says means PasswordText. */
+    private fun untypedToken(password: String, nonce: ByteArray? = null, created: String? = null): String {
+        val extra = if (nonce != null && created != null) {
+            "<wsse:Nonce>${OnvifBase64.encode(nonce)}</wsse:Nonce><wsu:Created>$created</wsu:Created>"
+        } else {
+            ""
+        }
+        return "<wsse:Security xmlns:wsse=\"${OnvifNs.WSSE}\" xmlns:wsu=\"${OnvifNs.WSU}\"><wsse:UsernameToken>" +
+            "<wsse:Username>$user</wsse:Username><wsse:Password>$password</wsse:Password>$extra" +
+            "</wsse:UsernameToken></wsse:Security>"
+    }
+
+    @Test fun `an untyped password is read as text, as the spec requires`() {
+        val s = newServer()
+        assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(pass)).status)
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken("wrong")).status)
+    }
+
+    @Test fun `an untyped password carrying a nonce and created is read as a digest`() {
+        val s = newServer()
+        val nonce = ByteArray(16) { (it * 7).toByte() }
+        val created = "2026-10-19T12:00:00Z"
+        val digest = OnvifXml.passwordDigest(nonce, created, pass)
+        assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(digest, nonce, created)).status)
+        val wrong = OnvifXml.passwordDigest(nonce, created, "wrong")
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(wrong, nonce, created)).status)
+    }
+
+    @Test fun `a digest token without its nonce is rejected`() {
+        val s = newServer()
+        val header = "<wsse:Security xmlns:wsse=\"${OnvifNs.WSSE}\"><wsse:UsernameToken>" +
+            "<wsse:Username>$user</wsse:Username>" +
+            "<wsse:Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">$pass</wsse:Password>" +
+            "</wsse:UsernameToken></wsse:Security>"
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = header).status)
+    }
+
     @Test fun `missing credentials gives 401 with digest challenge, but date and time is open`() {
         val s = newServer()
         val r = call(s, "<tds:GetDeviceInformation/>", header = "")

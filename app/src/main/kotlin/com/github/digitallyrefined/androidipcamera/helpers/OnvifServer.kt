@@ -402,14 +402,20 @@ class OnvifServer(
         val pw = pwEl.textContent?.trim().orEmpty()
         if (!OnvifXml.constantTimeEquals(user, c.first)) return false
         val type = pwEl.getAttribute("Type").orEmpty()
-        return if (type.endsWith("#PasswordText")) {
-            OnvifXml.constantTimeEquals(pw, c.second)
-        } else {
-            // Default/#PasswordDigest. Clock skew is common on cameras, so Created isn't range-checked.
-            val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) } ?: return false
-            val created = OnvifXml.text(token, "Created") ?: return false
-            OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.second))
+        val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) }
+        val created = OnvifXml.text(token, "Created")
+        // WS-Security UsernameToken Profile 1.1 section 3.1: with no Type the password is text,
+        // not a digest. Decide from what the token actually carries, so an untyped token is read
+        // as a digest only when it brings the Nonce and Created a digest is made of.
+        val digest = when {
+            type.endsWith("#PasswordDigest") -> true
+            type.endsWith("#PasswordText") -> false
+            else -> nonce != null && created != null
         }
+        if (!digest) return OnvifXml.constantTimeEquals(pw, c.second)
+        // Clock skew is common on cameras, so Created isn't range-checked.
+        if (nonce == null || created == null) return false
+        return OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.second))
     }
 
     internal fun httpAuthOk(method: String, uri: String, headers: Map<String, String>): Boolean {
