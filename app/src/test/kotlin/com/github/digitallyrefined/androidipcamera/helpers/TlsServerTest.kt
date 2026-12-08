@@ -138,7 +138,7 @@ class TlsServerTest {
             host = { "192.168.3.194" },
             info = { OnvifDeviceInfo("Google", "Pixel Tablet", "0.14.0", "SER123", "tangorpro", "a1b2c3d4e5f6", "Living Room Tablet") },
             stream = { OnvifStreamInfo("rtsp://192.168.3.194:8554/live", 1920, 1080, 30, 6000) },
-            credentials = { null },
+            credentials = { OnvifCredentials.Disabled },
             snapshot = { byteArrayOf(1, 2, 3) },
             enableDiscovery = false,
             tls = { material.config }

@@ -1228,7 +1228,7 @@ class StreamingService : LifecycleService() {
                     cbr = enc.bitrateMode == MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
                 )
             },
-            credentials = { streamCredentials() },
+            credentials = { onvifCredentials() },
             // Snapshots use the regular still-capture path, so they work whether or not a
             // stream is running (a snapshot opens the camera on demand and restores the stream).
             snapshot = { snapshot(camId()) },
@@ -1258,6 +1258,17 @@ class StreamingService : LifecycleService() {
                 multicastLock = null
             }
         }
+    }
+
+    /**
+     * ONVIF needs to tell "authentication is off" apart from "authentication is on but the stored
+     * credentials are unusable": the first serves requests openly, the second must refuse them.
+     */
+    private fun onvifCredentials(): OnvifCredentials {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (!prefs.getBoolean("enable_auth", true)) return OnvifCredentials.Disabled
+        val (username, password) = streamCredentials() ?: return OnvifCredentials.NotConfigured
+        return OnvifCredentials.Required(username, password)
     }
 
     private fun streamCredentials(): Pair<String, String>? {

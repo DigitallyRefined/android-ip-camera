@@ -35,6 +35,20 @@ data class OnvifDeviceInfo(
     val name: String
 )
 
+/**
+ * Credentials ONVIF requests are checked against, mirroring the RTSP server's model so that
+ * "authentication is off" and "authentication is on but unusable" cannot be confused.
+ */
+sealed class OnvifCredentials {
+    /** Authentication is switched off in the settings: requests are served unauthenticated. */
+    object Disabled : OnvifCredentials()
+
+    /** Authentication is on but no valid username/password is stored: every request is refused. */
+    object NotConfigured : OnvifCredentials()
+
+    data class Required(val username: String, val password: String) : OnvifCredentials()
+}
+
 data class OnvifStreamInfo(
     val rtspUrl: String,   // no credentials embedded
     val width: Int,
@@ -59,7 +73,7 @@ class OnvifServer(
     private val host: () -> String,
     private val info: () -> OnvifDeviceInfo,
     private val stream: () -> OnvifStreamInfo,
-    private val credentials: () -> Pair<String, String>?,
+    private val credentials: () -> OnvifCredentials,
     private val snapshot: (() -> ByteArray?)? = null,
     private val onLog: (String) -> Unit = {},
     private val discoveryPort: Int = 3702,
@@ -276,7 +290,7 @@ class OnvifServer(
     }
 
     private fun writeResponse(out: OutputStream, r: HttpResponse, keepAlive: Boolean, headRequest: Boolean = false) {
-        val reason = when (r.status) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 503 -> "Service Unavailable"; else -> "Internal Server Error" }
+        val reason = when (r.status) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 503 -> "Service Unavailable"; else -> "Internal Server Error" }
         val sb = StringBuilder("HTTP/1.1 ${r.status} $reason\r\n")
         sb.append("Content-Type: ${r.contentType}\r\n")
         // For HEAD, Content-Length must describe the body a GET would return (RFC 9110 §9.3.2),
@@ -297,6 +311,9 @@ class OnvifServer(
         val path = rawPath.substringBefore('?')
         if (path == "/onvif/snapshot.jpg" || path == "/snapshot.jpg") {
             if (method != "GET" && method != "HEAD") return HttpResponse(405, ByteArray(0), "text/plain")
+            if (creds() is OnvifCredentials.NotConfigured) {
+                return credentialsNotConfigured("text/plain", "Forbidden".toByteArray())
+            }
             if (!httpAuthOk(method, rawPath, headers)) return unauthorized("text/plain", "Unauthorized".toByteArray())
             val jpeg = try { snapshot?.invoke() } catch (_: Exception) { null }
                 ?: return HttpResponse(503, "No snapshot available".toByteArray(), "text/plain")
@@ -324,6 +341,12 @@ class OnvifServer(
                     OnvifXml.fault("ter:NotAuthorized", "Sender not authorized").toByteArray()
                 )
                 AuthResult.BAD -> return soapFault("ter:NotAuthorized", "Sender not authorized", 400)
+                // Authentication is on but unusable: refuse outright instead of serving the
+                // request unauthenticated, the way the web and RTSP servers already do.
+                AuthResult.UNAVAILABLE -> return credentialsNotConfigured(
+                    "application/soap+xml; charset=utf-8",
+                    OnvifXml.fault("ter:NotAuthorized", "Sender not authorized").toByteArray()
+                )
             }
         }
 
@@ -382,53 +405,78 @@ class OnvifServer(
         ))
     }
 
+    private fun credentialsNotConfigured(ct: String, body: ByteArray): HttpResponse {
+        onLog("SECURITY: ONVIF request rejected - authentication credentials not configured")
+        return HttpResponse(403, body, ct)
+    }
+
     // ===================================================================== auth
 
-    internal enum class AuthResult { OK, MISSING, BAD }
+    internal enum class AuthResult { OK, MISSING, BAD, UNAVAILABLE }
 
-    private fun creds(): Pair<String, String>? = credentials()?.takeIf { it.first.isNotBlank() }
+    /** Stored credentials, with a blank username or password treated as not configured. */
+    private fun creds(): OnvifCredentials = when (val state = credentials()) {
+        is OnvifCredentials.Required ->
+            if (state.username.isBlank() || state.password.isBlank()) OnvifCredentials.NotConfigured else state
+        else -> state
+    }
 
     internal fun checkAuth(header: Element?, method: String, uri: String, headers: Map<String, String>): AuthResult {
-        val c = creds() ?: return AuthResult.OK
+        val c = when (val state = creds()) {
+            OnvifCredentials.Disabled -> return AuthResult.OK
+            OnvifCredentials.NotConfigured -> return AuthResult.UNAVAILABLE
+            is OnvifCredentials.Required -> state
+        }
         val token = OnvifXml.find(header, "UsernameToken")
         if (token != null) return if (verifyUsernameToken(token, c)) AuthResult.OK else AuthResult.BAD
         if (headers["authorization"] != null) return if (httpAuthOk(method, uri, headers)) AuthResult.OK else AuthResult.BAD
         return AuthResult.MISSING
     }
 
-    internal fun verifyUsernameToken(token: Element, c: Pair<String, String>): Boolean {
+    internal fun verifyUsernameToken(token: Element, c: OnvifCredentials.Required): Boolean {
         val user = OnvifXml.text(token, "Username") ?: return false
         val pwEl = OnvifXml.find(token, "Password") ?: return false
         val pw = pwEl.textContent?.trim().orEmpty()
-        if (!OnvifXml.constantTimeEquals(user, c.first)) return false
+        if (!OnvifXml.constantTimeEquals(user, c.username)) return false
         val type = pwEl.getAttribute("Type").orEmpty()
         return if (type.endsWith("#PasswordText")) {
-            OnvifXml.constantTimeEquals(pw, c.second)
+            OnvifXml.constantTimeEquals(pw, c.password)
         } else {
             // Default/#PasswordDigest. Clock skew is common on cameras, so Created isn't range-checked.
             val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) } ?: return false
             val created = OnvifXml.text(token, "Created") ?: return false
-            OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.second))
+            OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.password))
         }
     }
 
-    internal fun httpAuthOk(method: String, uri: String, headers: Map<String, String>): Boolean {
-        val c = creds() ?: return true
+    internal fun httpAuthOk(method: String, uri: String, headers: Map<String, String>): Boolean =
+        when (val state = creds()) {
+            OnvifCredentials.Disabled -> true
+            OnvifCredentials.NotConfigured -> false
+            is OnvifCredentials.Required -> httpAuthOk(method, uri, headers, state)
+        }
+
+    private fun httpAuthOk(
+        method: String,
+        uri: String,
+        headers: Map<String, String>,
+        c: OnvifCredentials.Required
+    ): Boolean {
         val auth = headers["authorization"] ?: return false
         return when {
             auth.startsWith("Basic ", true) -> {
                 val dec = OnvifBase64.decode(auth.substring(6).trim())?.toString(Charsets.UTF_8) ?: return false
                 val i = dec.indexOf(':')
-                i > 0 && OnvifXml.constantTimeEquals(dec.substring(0, i), c.first) &&
-                    OnvifXml.constantTimeEquals(dec.substring(i + 1), c.second)
+                i > 0 && OnvifXml.constantTimeEquals(dec.substring(0, i), c.username) &&
+                    OnvifXml.constantTimeEquals(dec.substring(i + 1), c.password)
             }
             auth.startsWith("Digest ", true) -> {
                 val p = parseAuthParams(auth.substring(7))
-                if (p["username"] != c.first) return false
+                if (p["username"] != c.username) return false
                 val nonce = p["nonce"] ?: return false
                 if (synchronized(issuedNonces) { !issuedNonces.containsKey(nonce) }) return false
                 val realm = p["realm"] ?: REALM
-                val ha1 = OnvifXml.md5Hex("${c.first}:$realm:${c.second}")
+                val ha1 = OnvifXml.md5Hex("${c.username}:$realm:${c.password}")
                 val ha2 = OnvifXml.md5Hex("$method:${p["uri"] ?: uri}")
                 val expected = if (p["qop"] != null)
                     OnvifXml.md5Hex("$ha1:$nonce:${p["nc"]}:${p["cnonce"]}:${p["qop"]}:$ha2")
@@ -532,7 +580,7 @@ class OnvifServer(
             "GetNetworkDefaultGateway" -> "<tds:GetNetworkDefaultGatewayResponse><tds:NetworkGateway/></tds:GetNetworkDefaultGatewayResponse>"
             "GetZeroConfiguration" -> "<tds:GetZeroConfigurationResponse><tds:ZeroConfiguration><tt:InterfaceToken>eth0</tt:InterfaceToken><tt:Enabled>false</tt:Enabled></tds:ZeroConfiguration></tds:GetZeroConfigurationResponse>"
             "GetDiscoveryMode" -> "<tds:GetDiscoveryModeResponse><tds:DiscoveryMode>Discoverable</tds:DiscoveryMode></tds:GetDiscoveryModeResponse>"
-            "GetUsers" -> "<tds:GetUsersResponse>" + (creds()?.let { "<tds:User><tt:Username>${e(it.first)}</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>" } ?: "") + "</tds:GetUsersResponse>"
+            "GetUsers" -> "<tds:GetUsersResponse>" + ((creds() as? OnvifCredentials.Required)?.let { "<tds:User><tt:Username>${e(it.username)}</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>" } ?: "") + "</tds:GetUsersResponse>"
             "GetWsdlUrl" -> "<tds:GetWsdlUrlResponse><tds:WsdlUrl>http://www.onvif.org/</tds:WsdlUrl></tds:GetWsdlUrlResponse>"
             "GetRelayOutputs" -> "<tds:GetRelayOutputsResponse/>"
             "GetEndpointReference" -> "<tds:GetEndpointReferenceResponse><tds:GUID>${e(endpointUuid())}</tds:GUID></tds:GetEndpointReferenceResponse>"
