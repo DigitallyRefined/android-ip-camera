@@ -1,0 +1,4 @@
+## What's Changed
+* Camera focus/snapshots: focus lock restored after restarts, autofocus on idle preview, snapshot focus waits, CameraX resolution kept on legacy devices, snapshot resolution honoured, crop matched to stream aspect #208, #222, #223
+* Background reliability: HTTP server is now self-healing/watchdog-restarted, camera keeps working screen-off when mic is denied, and the app relaunches/restarts its server after external updates #225, #215
+...
