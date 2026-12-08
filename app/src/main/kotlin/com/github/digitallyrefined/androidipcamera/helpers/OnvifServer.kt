@@ -220,7 +220,7 @@ class OnvifServer(
             val input = BufferedInputStream(sock.getInputStream())
             val out = sock.getOutputStream()
             while (running) {
-                val req = try { readRequest(input) } catch (_: SocketTimeoutException) { null } ?: break
+                val req = try { readRequest(input, out) } catch (_: SocketTimeoutException) { null } ?: break
                 val resp = try {
                     handle(req.method, req.path, req.headers, req.body)
                 } catch (e: Exception) {
@@ -251,7 +251,7 @@ class OnvifServer(
         }
     }
 
-    private fun readRequest(input: InputStream): Req? {
+    private fun readRequest(input: InputStream, out: OutputStream? = null): Req? {
         var line = readLine(input) ?: return null
         while (line.isEmpty()) line = readLine(input) ?: return null
         val parts = line.split(' ')
@@ -263,16 +263,58 @@ class OnvifServer(
             val i = h.indexOf(':')
             if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim()
         }
-        val len = headers["content-length"]?.toIntOrNull() ?: 0
-        if (len < 0 || len > MAX_BODY) throw IllegalStateException("body too large")
-        val body = ByteArray(len)
-        var off = 0
-        while (off < len) {
-            val n = input.read(body, off, len - off)
-            if (n < 0) break
-            off += n
+        // A client that announces Expect: 100-continue waits for this before sending the body.
+        // Without it the request still arrives, but only after the client's own timeout expires.
+        if (out != null && headers["expect"]?.contains("100-continue", ignoreCase = true) == true) {
+            out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }
+        val body = if (headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true) {
+            readChunkedBody(input)
+        } else {
+            val len = headers["content-length"]?.toIntOrNull() ?: 0
+            if (len < 0 || len > MAX_BODY) throw IllegalStateException("body too large")
+            ByteArray(len).also { buffer ->
+                var off = 0
+                while (off < len) {
+                    val n = input.read(buffer, off, len - off)
+                    if (n < 0) break
+                    off += n
+                }
+            }
         }
         return Req(parts[0].uppercase(), parts[1], parts.getOrElse(2) { "HTTP/1.1" }, headers, body)
+    }
+
+    /**
+     * Chunked request body (RFC 9112), bounded by [MAX_BODY]. Clients that stream their SOAP
+     * envelope, gSOAP with SOAP_IO_CHUNK among them, send no Content-Length; reading only that
+     * header left the body empty and the connection out of frame for the next request.
+     */
+    private fun readChunkedBody(input: InputStream): ByteArray {
+        val body = java.io.ByteArrayOutputStream()
+        while (true) {
+            val header = readLine(input) ?: throw IllegalStateException("truncated chunked body")
+            if (header.isEmpty()) continue
+            val size = header.substringBefore(';').trim().toIntOrNull(16)
+                ?: throw IllegalStateException("invalid chunk size")
+            if (size < 0 || body.size() + size > MAX_BODY) throw IllegalStateException("body too large")
+            if (size == 0) break
+            val chunk = ByteArray(size)
+            var off = 0
+            while (off < size) {
+                val n = input.read(chunk, off, size - off)
+                if (n < 0) throw IllegalStateException("truncated chunk")
+                off += n
+            }
+            body.write(chunk)
+            readLine(input) // the CRLF that closes the chunk
+        }
+        // Trailer section, if any: header lines up to the blank line that ends the message.
+        while (true) {
+            if (readLine(input).isNullOrEmpty()) break
+        }
+        return body.toByteArray()
     }
 
     private fun writeResponse(out: OutputStream, r: HttpResponse, keepAlive: Boolean, headRequest: Boolean = false) {

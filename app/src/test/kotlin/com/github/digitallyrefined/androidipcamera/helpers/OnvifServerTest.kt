@@ -276,6 +276,102 @@ class OnvifServerTest {
         assertEquals(200, call(s, "<trt:GetProfiles/>", "/onvif/media_service", header = "").status)
     }
 
+    private fun requestHead(extra: String) =
+        "POST /onvif/device_service HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            "Content-Type: application/soap+xml\r\n" + extra + "\r\n"
+
+    private fun plainRequest(body: ByteArray) =
+        requestHead("Content-Length: ${body.size}\r\n").toByteArray() + body
+
+    /** The same envelope split into small chunks, as a client that streams its body sends it. */
+    private fun chunkedRequest(body: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(requestHead("Transfer-Encoding: chunked\r\n").toByteArray())
+        var i = 0
+        while (i < body.size) {
+            val n = minOf(64, body.size - i)
+            out.write("${n.toString(16)}\r\n".toByteArray())
+            out.write(body, i, n)
+            out.write("\r\n".toByteArray())
+            i += n
+        }
+        out.write("0\r\n\r\n".toByteArray())
+        return out.toByteArray()
+    }
+
+    private fun line(input: InputStream): String {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0 || c == '\n'.code) break
+            if (c != '\r'.code) sb.append(c.toChar())
+        }
+        return sb.toString()
+    }
+
+    private fun readResponse(input: InputStream): Pair<String, String> {
+        val status = line(input)
+        var length = 0
+        while (true) {
+            val header = line(input)
+            if (header.isEmpty()) break
+            if (header.startsWith("Content-Length:", ignoreCase = true)) {
+                length = header.substringAfter(':').trim().toInt()
+            }
+        }
+        val body = ByteArray(length)
+        var off = 0
+        while (off < length) {
+            val n = input.read(body, off, length - off)
+            if (n < 0) break
+            off += n
+        }
+        return status to String(body, Charsets.UTF_8)
+    }
+
+    @Test fun `a chunked request is read and leaves the connection in frame`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            out.write(chunkedRequest(envelope)); out.flush()
+            val first = readResponse(input)
+            assertEquals(first.second, "HTTP/1.1 200 OK", first.first)
+            assertTrue(first.second.contains("Pixel Tablet"))
+
+            // The chunk framing must be fully consumed, or this is parsed from the wrong offset.
+            out.write(plainRequest(envelope)); out.flush()
+            val second = readResponse(input)
+            assertEquals(second.second, "HTTP/1.1 200 OK", second.first)
+            assertTrue(second.second.contains("Pixel Tablet"))
+        }
+    }
+
+    @Test fun `expect 100-continue is answered before the body arrives`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            out.write(requestHead("Content-Length: ${envelope.size}\r\nExpect: 100-continue\r\n").toByteArray())
+            out.flush()
+            assertEquals("HTTP/1.1 100 Continue", line(input))
+            assertEquals("", line(input))
+
+            out.write(envelope); out.flush()
+            val response = readResponse(input)
+            assertEquals(response.second, "HTTP/1.1 200 OK", response.first)
+            assertTrue(response.second.contains("Pixel Tablet"))
+        }
+    }
+
     @Test fun `http server serves SOAP and snapshot over sockets`() {
         val s = newServer(withCreds = false, snapshot = { byteArrayOf(9, 8, 7) })
         s.start()
