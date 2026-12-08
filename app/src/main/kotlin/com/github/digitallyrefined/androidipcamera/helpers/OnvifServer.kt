@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -80,6 +81,25 @@ class OnvifServer(
         private const val TOPIC_CELL = "tns1:RuleEngine/CellMotionDetector/Motion"
         private const val TOPIC_ALARM = "tns1:VideoSource/MotionAlarm"
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
+
+        /**
+         * IPv4 address of the interface a request arrived on, which is by definition one the
+         * client can reach, or null when it says nothing useful. A wildcard or loopback binding
+         * carries no routing information, and every URL this service advertises is IPv4 today.
+         */
+        internal fun advertisedHost(local: InetAddress?): String? =
+            (local as? Inet4Address)
+                ?.takeIf { !it.isAnyLocalAddress && !it.isLoopbackAddress }
+                ?.hostAddress
+
+        /** Swaps the host in `scheme://host[:port]/path`, leaving the rest of the URL alone. */
+        internal fun replaceHost(url: String, host: String): String = try {
+            val uri = URI(url)
+            if (uri.host == null) url
+            else URI(uri.scheme, uri.userInfo, host, uri.port, uri.path, uri.query, uri.fragment).toString()
+        } catch (_: Exception) {
+            url
+        }
 
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
         private val UNAUTHENTICATED = setOf(
@@ -211,8 +231,17 @@ class OnvifServer(
 
     private val remoteHost = ThreadLocal<String>()
 
+    /**
+     * Address the connection being served arrived on. The configured host is the first
+     * non-loopback IPv4 address of the device, which on a phone with a VPN, tethering or mobile
+     * data alongside Wi-Fi can belong to an interface the client cannot reach; the address it
+     * actually connected to always can.
+     */
+    private val connectionHost = ThreadLocal<String>()
+
     private fun serve(sock: Socket) {
         remoteHost.set(sock.inetAddress?.hostAddress ?: "?")
+        connectionHost.set(advertisedHost(sock.localAddress))
         openSockets += sock
         try {
             sock.soTimeout = 30_000
@@ -233,6 +262,8 @@ class OnvifServer(
             }
         } catch (_: Exception) {
         } finally {
+            // Pooled threads outlive the connection: a stale address must not leak into the next.
+            connectionHost.remove()
             openSockets -= sock
             try { sock.close() } catch (_: Exception) {}
         }
@@ -449,7 +480,8 @@ class OnvifServer(
 
     // ===================================================================== helpers
 
-    private fun baseUrl() = "${if (secure) "https" else "http"}://${host()}:$localPort"
+    private fun baseUrl() =
+        "${if (secure) "https" else "http"}://${connectionHost.get() ?: host()}:$localPort"
     private fun endpointUuid() = info().let { OnvifDiscovery.uuidFor(it.mac.ifBlank { it.serial }) }
     private fun scopes() = info().let { OnvifDiscovery.defaultScopes(it.name, it.model) }
     private fun e(s: String?) = OnvifXml.esc(s)
@@ -580,7 +612,10 @@ class OnvifServer(
 
     private fun streamUri(): String {
         val url = stream().rtspUrl
-        return if (secure) url.replaceFirst("rtsp://", "rtsps://") else url
+        val scheme = if (secure) url.replaceFirst("rtsp://", "rtsps://") else url
+        // The stream is served by the same device over the same interface, so the address the
+        // client reached this service on is the one it can reach the stream on.
+        return connectionHost.get()?.let { replaceHost(scheme, it) } ?: scheme
     }
 
     private fun media(action: String, op: Element): String? {
