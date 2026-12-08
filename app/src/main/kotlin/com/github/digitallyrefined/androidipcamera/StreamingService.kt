@@ -313,6 +313,7 @@ class StreamingService : LifecycleService() {
             }
         }
         private const val PREF_CAMERA_ID = "camera_id"
+        private const val PREF_ONVIF_ENABLED = "onvif_enabled"
         private const val PREF_ONVIF_NAME = "onvif_name"
         private const val PREF_ONVIF_PORT = "onvif_port"
         /** "on"/"off". Already surfaced by /info.json, which until now reported a value nobody wrote. */
@@ -1181,11 +1182,16 @@ class StreamingService : LifecycleService() {
         multicastLock = null
     }
 
-    /** ONVIF runs when RTSP is enabled or any always-on recording mode is selected. */
-    private fun onvifEnabled(): Boolean =
-        MotionMonitor.isEnabled(this) ||
-            PreferenceManager.getDefaultSharedPreferences(this)
-                .getBoolean(RtspServer.PREF_ENABLED, false)
+    /**
+     * ONVIF needs a stream to point at, so it runs only when RTSP is enabled or an always-on
+     * recording mode is selected, and only when it has not been switched off. The switch defaults
+     * to on so that installs made before it existed keep the behaviour they had.
+     */
+    private fun onvifEnabled(): Boolean {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (!prefs.getBoolean(PREF_ONVIF_ENABLED, true)) return false
+        return MotionMonitor.isEnabled(this) || prefs.getBoolean(RtspServer.PREF_ENABLED, false)
+    }
 
     /** Starts the ONVIF service when RTSP is enabled or an always-on recording mode needs it.
      *  It never keeps the camera open by itself: video viewers (RTSP/HTTP) and motion detection

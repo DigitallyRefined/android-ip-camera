@@ -89,6 +89,12 @@
             android:summary="@string/pref_rtsp_port_summary"
             android:defaultValue="8554"
             app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat
+            android:key="onvif_enabled"
+            android:title="@string/pref_enable_onvif"
+            android:summary="@string/pref_enable_onvif_summary"
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="onvif_name"
             android:title="@string/pref_onvif_name"

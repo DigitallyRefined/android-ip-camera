@@ -48,6 +48,8 @@
     <string name="pref_disconnect_associate_summary">断开连接并删除公网网址</string>
     <string name="pref_enable_auth">启用身份验证</string>
     <string name="pref_enable_auth_summary">访问视频流时需要输入用户名和密码</string>
+    <string name="pref_enable_onvif">启用 ONVIF</string>
+    <string name="pref_enable_onvif_summary">通过 ONVIF 发现广播本摄像头并响应 ONVIF 控制请求，适用于 UniFi Protect、Home Assistant 等 NVR。关闭后仅提供 RTSP 视频流。</string>
     <string name="pref_enable_rtsp">启用 RTSP</string>
     <string name="pref_enable_tls">启用 TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Web 服务、RTSPS 和 ONVIF 共用同一份证书</string>
@@ -81,7 +83,7 @@
     <string name="pref_rtsp_category">RTSP / ONVIF</string>
     <string name="pref_rtsp_port">RTSP 端口</string>
     <string name="pref_rtsp_port_summary">RTSP 服务端口（默认：8554）</string>
-    <string name="pref_rtsp_summary">在 %1$s://[ip_address]:[port]/live 提供画面（H.264 视频、AAC 音频），并启用 ONVIF 发现与控制，支持 VLC、Frigate、NVR 和 Home Assistant，使用相同的用户名和密码</string>
+    <string name="pref_rtsp_summary">在 %1$s://[ip_address]:[port]/live 提供画面（H.264 视频、AAC 音频），支持 VLC、Frigate、NVR 和 Home Assistant，使用相同的用户名和密码</string>
     <string name="pref_sponsor_category">赞助支持</string>
     <string name="pref_start_on_boot">开机自启</string>
     <string name="pref_start_on_boot_summary">Android 13 及以下自动启动；Android 14+ 将显示通知提醒</string>

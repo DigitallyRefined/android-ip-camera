@@ -98,6 +98,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         companion object {
+            private const val PREF_ONVIF_ENABLED = "onvif_enabled"
             private const val PREF_ONVIF_NAME = "onvif_name"
             private const val PREF_ONVIF_PORT = "onvif_port"
             // Common ports blocked by Chromium/Firefox/Safari (WHATWG Fetch bad port list).
@@ -394,8 +395,8 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            // Optional RTSP/ONVIF server: shares the camera, encoder and credentials with the HTTP
-            // server. ONVIF is part of this switch.
+            // Optional RTSP server: shares the camera, encoder and credentials with the HTTP
+            // server. ONVIF rides on it but has its own switch below.
             findPreference<androidx.preference.TwoStatePreference>(RtspServer.PREF_ENABLED)?.apply {
                 setRtspOptionsVisible(isChecked)
                 setOnvifOptionsVisible(isChecked)
@@ -985,7 +986,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         private fun setOnvifOptionsVisible(visible: Boolean) {
-            listOf(PREF_ONVIF_NAME, PREF_ONVIF_PORT)
+            listOf(PREF_ONVIF_ENABLED, PREF_ONVIF_NAME, PREF_ONVIF_PORT)
                 .forEach { findPreference<Preference>(it)?.isVisible = visible }
         }
 
