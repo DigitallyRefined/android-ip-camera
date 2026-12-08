@@ -131,6 +131,68 @@ class TlsServerTest {
     }
 
     @Test
+    fun `a cleartext client against the rtsp tls listener is reported`() {
+        val material = material()
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = RtspServer(FakeRtspHost { logs += it }, tls = { material.config })
+        server.start()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (server.boundPort() == null && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        val port = server.boundPort() ?: throw AssertionError("RTSP server did not bind")
+        try {
+            // Plain RTSP against an RTSPS port, which is what an NVR that cannot do TLS sends.
+            java.net.Socket("127.0.0.1", port).use {
+                it.soTimeout = 5_000
+                it.outputStream.write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray())
+                it.outputStream.flush()
+                it.inputStream.read()
+            }
+            val warned = System.currentTimeMillis() + 5_000
+            while (logs.none { it.contains("TLS handshake failed") } && System.currentTimeMillis() < warned) {
+                Thread.sleep(10)
+            }
+            assertTrue("expected a TLS handshake warning, got $logs",
+                logs.any { it.contains("TLS handshake failed") && it.contains("without TLS") })
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a cleartext client against the onvif tls listener is reported`() {
+        val material = material()
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = OnvifServer(
+            port = 0,
+            host = { "127.0.0.1" },
+            info = { OnvifDeviceInfo("Google", "Pixel Tablet", "0.14.0", "SER123", "tangorpro", "a1b2c3d4e5f6", "Living Room Tablet") },
+            stream = { OnvifStreamInfo("rtsp://127.0.0.1:8554/live", 1920, 1080, 30, 6000) },
+            credentials = { null },
+            onLog = { logs += it },
+            enableDiscovery = false,
+            tls = { material.config }
+        )
+        server.start()
+        try {
+            // Plain HTTP against an HTTPS port: what UniFi Protect and similar NVRs send.
+            java.net.Socket("127.0.0.1", server.localPort).use {
+                it.soTimeout = 5_000
+                it.outputStream.write("POST /onvif/device_service HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray())
+                it.outputStream.flush()
+                it.inputStream.read()
+            }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (logs.none { it.contains("TLS handshake failed") } && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+            }
+            assertTrue("expected a TLS handshake warning, got $logs",
+                logs.any { it.contains("TLS handshake failed") && it.contains("without TLS") })
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `onvif server serves https and advertises tls URLs`() {
         val material = material()
         val server = OnvifServer(
@@ -187,7 +249,7 @@ class TlsServerTest {
         ("<s:Envelope xmlns:s=\"${OnvifNs.SOAP}\" xmlns:tds=\"${OnvifNs.TDS}\" xmlns:trt=\"${OnvifNs.TRT}\" " +
             "xmlns:tt=\"${OnvifNs.TT}\"><s:Header/><s:Body>$body</s:Body></s:Envelope>").toByteArray()
 
-    private class FakeRtspHost : RtspServer.Host {
+    private class FakeRtspHost(private val onLog: (String) -> Unit = {}) : RtspServer.Host {
         override fun port() = 0
         override fun credentials(): RtspCredentials = RtspCredentials.Disabled
         override fun isStreamingEnabled() = true
@@ -196,6 +258,6 @@ class TlsServerTest {
         override fun onClientConnected() {}
         override fun onClientDisconnected() {}
         override fun requestKeyFrame(stream: RtspStream) {}
-        override fun log(message: String) {}
+        override fun log(message: String) = onLog(message)
     }
 }

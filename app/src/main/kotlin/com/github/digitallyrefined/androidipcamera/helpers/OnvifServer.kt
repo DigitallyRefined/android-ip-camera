@@ -24,6 +24,8 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
 
 data class OnvifDeviceInfo(
     val manufacturer: String,
@@ -80,6 +82,8 @@ class OnvifServer(
         private const val TOPIC_CELL = "tns1:RuleEngine/CellMotionDetector/Motion"
         private const val TOPIC_ALARM = "tns1:VideoSource/MotionAlarm"
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
+        /** One TLS warning per this window: a retrying client must not fill the log. */
+        private const val TLS_WARNING_INTERVAL_NS = 30_000_000_000L
 
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
         private val UNAUTHENTICATED = setOf(
@@ -231,11 +235,31 @@ class OnvifServer(
                 writeResponse(out, resp, keepAlive, headRequest = req.method == "HEAD")
                 if (!keepAlive) break
             }
+        } catch (e: SSLException) {
+            logTlsHandshakeFailure(sock.inetAddress?.hostAddress ?: "?", e)
         } catch (_: Exception) {
         } finally {
             openSockets -= sock
             try { sock.close() } catch (_: Exception) {}
         }
+    }
+
+    private val lastTlsWarningNs = AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * A cleartext client against a TLS listener fails here, during the handshake, and that is the
+     * usual reason an NVR cannot talk to this service. Without this the failure is invisible: the
+     * connection is dropped, nothing is logged, and the NVR reports it as a credentials problem.
+     */
+    private fun logTlsHandshakeFailure(remote: String, e: SSLException) {
+        val now = System.nanoTime()
+        val last = lastTlsWarningNs.get()
+        if (last != Long.MIN_VALUE && now - last < TLS_WARNING_INTERVAL_NS) return
+        if (!lastTlsWarningNs.compareAndSet(last, now)) return
+        onLog(
+            "TLS handshake failed from $remote (${e.message}). A client speaking plain HTTP to an " +
+                "HTTPS port fails this way; most NVRs need ONVIF and RTSP served without TLS."
+        )
     }
 
     private class Req(val method: String, val path: String, val version: String, val headers: Map<String, String>, val body: ByteArray)
