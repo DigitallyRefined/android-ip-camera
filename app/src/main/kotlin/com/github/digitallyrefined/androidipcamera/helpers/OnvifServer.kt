@@ -807,7 +807,13 @@ class OnvifServer(
                 conn.setRequestProperty("Content-Type", "application/soap+xml; charset=utf-8")
                 conn.outputStream.use { it.write(xml.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
-                (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() }
+                (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { stream ->
+                    // Drain the response body so the connection can be reused.
+                    val buffer = ByteArray(8192)
+                    while (stream.read(buffer) != -1) {
+                        // Discard the response body.
+                    }
+                }
                 if (code !in 200..299) onLog("ONVIF Notify to $url rejected with HTTP $code")
             } finally {
                 conn.disconnect()

@@ -529,7 +529,9 @@ class Camera1Capture private constructor(
         if (focusRestoreWaiters.isEmpty()) return
         val waiters = focusRestoreWaiters.toList()
         focusRestoreWaiters.clear()
-        waiters.forEach { runCatching { it() } }
+        waiters.forEach {
+            try { it() } catch (_: Exception) {}
+        }
     }
 
     private fun live(block: (Camera.Parameters) -> Unit) {
