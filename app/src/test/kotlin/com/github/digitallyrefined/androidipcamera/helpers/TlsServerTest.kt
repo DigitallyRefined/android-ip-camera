@@ -31,7 +31,10 @@ class TlsServerTest {
 
     private class Material(val config: TlsServerConfig, val certificate: X509Certificate)
 
-    private fun material(): Material {
+    private fun material(
+        contextProtocol: String = protocol,
+        accepted: List<String> = listOf(contextProtocol)
+    ): Material {
         if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
             Security.addProvider(BouncyCastleProvider())
         }
@@ -55,9 +58,12 @@ class TlsServerTest {
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
             init(keyStore, "changeit".toCharArray())
         }.keyManagers
-        val context = SSLContext.getInstance(protocol)
+        val context = SSLContext.getInstance(contextProtocol)
         context.init(keyManagers, null, null)
-        return Material(TlsServerConfig(protocol, context.serverSocketFactory), certificate)
+        return Material(
+            TlsServerConfig(contextProtocol, context.serverSocketFactory, accepted),
+            certificate
+        )
     }
 
     private fun trustAllContext(): SSLContext {
@@ -97,6 +103,40 @@ class TlsServerTest {
                 val peer = socket.session.peerCertificates.first() as X509Certificate
                 assertTrue("server presented a different certificate", peer.encoded.contentEquals(material.certificate.encoded))
                 assertEquals(protocol, socket.session.protocol)
+                socket.outputStream.write(1)
+                socket.outputStream.flush()
+            }
+        } finally {
+            accepted.join(5_000)
+        }
+        failure[0]?.let { throw AssertionError("TLS accept failed", it) }
+    }
+
+    @Test
+    fun `a listener offering the newest version still accepts the older one`() {
+        // A TLS 1.3 context that also accepts 1.2, which is what TlsHelper now builds.
+        val material = material(contextProtocol = "TLSv1.3", accepted = listOf("TLSv1.3", "TLSv1.2"))
+        val listener = material.config.createServerSocket(0)
+        val port = listener.localPort
+        val failure = arrayOfNulls<Throwable>(1)
+        val accepted = Thread {
+            try {
+                listener.accept().use { socket -> socket.getInputStream().read() }
+            } catch (e: Throwable) {
+                failure[0] = e
+            } finally {
+                listener.close()
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            // A client that knows nothing newer than TLS 1.2, like many embedded NVR stacks.
+            val client = trustAllContext().socketFactory.createSocket("127.0.0.1", port) as SSLSocket
+            client.use { socket ->
+                socket.enabledProtocols = arrayOf("TLSv1.2")
+                socket.soTimeout = 5_000
+                socket.startHandshake()
+                assertEquals("TLSv1.2", socket.session.protocol)
                 socket.outputStream.write(1)
                 socket.outputStream.flush()
             }
