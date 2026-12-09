@@ -283,6 +283,157 @@ class OnvifServerTest {
         assertEquals(200, call(s, "<trt:GetProfiles/>", "/onvif/media_service", header = "").status)
     }
 
+    private fun requestHead(extra: String) =
+        "POST /onvif/device_service HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            "Content-Type: application/soap+xml\r\n" + extra + "\r\n"
+
+    private fun plainRequest(body: ByteArray) =
+        requestHead("Content-Length: ${body.size}\r\n").toByteArray() + body
+
+    /** The same envelope split into small chunks, as a client that streams its body sends it. */
+    private fun chunkedRequest(body: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(requestHead("Transfer-Encoding: chunked\r\n").toByteArray())
+        var i = 0
+        while (i < body.size) {
+            val n = minOf(64, body.size - i)
+            out.write("${n.toString(16)}\r\n".toByteArray())
+            out.write(body, i, n)
+            out.write("\r\n".toByteArray())
+            i += n
+        }
+        out.write("0\r\n\r\n".toByteArray())
+        return out.toByteArray()
+    }
+
+    private fun line(input: InputStream): String {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0 || c == '\n'.code) break
+            if (c != '\r'.code) sb.append(c.toChar())
+        }
+        return sb.toString()
+    }
+
+    private fun readResponse(input: InputStream): Pair<String, String> {
+        val status = line(input)
+        var length = 0
+        while (true) {
+            val header = line(input)
+            if (header.isEmpty()) break
+            if (header.startsWith("Content-Length:", ignoreCase = true)) {
+                length = header.substringAfter(':').trim().toInt()
+            }
+        }
+        val body = ByteArray(length)
+        var off = 0
+        while (off < length) {
+            val n = input.read(body, off, length - off)
+            if (n < 0) break
+            off += n
+        }
+        return status to String(body, Charsets.UTF_8)
+    }
+
+    @Test fun `a chunked request is read and leaves the connection in frame`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            out.write(chunkedRequest(envelope)); out.flush()
+            val first = readResponse(input)
+            assertEquals("HTTP/1.1 200 OK", first.first)
+            assertTrue(first.second.contains("Pixel Tablet"))
+
+            // The chunk framing must be fully consumed, or this is parsed from the wrong offset.
+            out.write(plainRequest(envelope)); out.flush()
+            val second = readResponse(input)
+            assertEquals("HTTP/1.1 200 OK", second.first)
+            assertTrue(second.second.contains("Pixel Tablet"))
+        }
+    }
+
+    @Test fun `expect 100-continue is answered before the body arrives`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            out.write(requestHead("Content-Length: ${envelope.size}\r\nExpect: 100-continue\r\n").toByteArray())
+            out.flush()
+            assertEquals("HTTP/1.1 100 Continue", line(input))
+            assertEquals("", line(input))
+
+            out.write(envelope); out.flush()
+            val response = readResponse(input)
+            assertEquals("HTTP/1.1 200 OK", response.first)
+            assertTrue(response.second.contains("Pixel Tablet"))
+        }
+    }
+
+    /** Reads until the peer closes; a reset is just as good a rejection as a clean EOF. */
+    private fun assertClosedOrReset(input: InputStream) {
+        val result = runCatching { input.read() }
+        val error = result.exceptionOrNull()
+        // A timeout means the server was still waiting for data, i.e. it did not reject anything.
+        assertFalse("timed out waiting for the server to close the connection", error is java.net.SocketTimeoutException)
+        assertTrue(
+            "expected the connection to be closed, got ${result.getOrNull()}",
+            error != null || result.getOrNull() == -1
+        )
+    }
+
+    @Test fun `an absurd chunk size is rejected before allocating it`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            // 0x7fffffff is a positive Int but far beyond MAX_BODY; Int arithmetic would overflow.
+            out.write((requestHead("Transfer-Encoding: chunked\r\n") + "7fffffff\r\n").toByteArray())
+            out.flush()
+            assertClosedOrReset(input)
+        }
+        // Rejecting the request must not take the server down with it.
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            sock.getOutputStream().also { it.write(plainRequest(envelope)); it.flush() }
+            val response = readResponse(BufferedInputStream(sock.getInputStream()))
+            assertEquals("HTTP/1.1 200 OK", response.first)
+        }
+    }
+
+    @Test fun `an oversized trailer section is rejected`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            val request = java.io.ByteArrayOutputStream()
+            request.write(requestHead("Transfer-Encoding: chunked\r\n").toByteArray())
+            request.write("${envelope.size.toString(16)}\r\n".toByteArray())
+            request.write(envelope)
+            request.write("\r\n0\r\n".toByteArray())
+            repeat(32) { request.write(("X-Pad: " + "a".repeat(1_000) + "\r\n").toByteArray()) }
+            request.write("\r\n".toByteArray())
+            // The server may reset while we are still writing the trailers.
+            try { out.write(request.toByteArray()); out.flush() } catch (_: java.io.IOException) {}
+            assertClosedOrReset(input)
+        }
+    }
+
     @Test fun `the advertised host comes from the interface a request arrived on`() {
         assertEquals("192.168.3.194", OnvifServer.advertisedHost(InetAddress.getByName("192.168.3.194")))
         // Nothing routable to learn from these, so the configured address stays in use.
