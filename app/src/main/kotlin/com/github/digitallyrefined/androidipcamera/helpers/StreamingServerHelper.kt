@@ -613,7 +613,7 @@ class StreamingServerHelper(
                 null
             }
             val password = if (enableAuth) {
-                InputValidator.validateAndSanitizePassword(rawPassword)
+                InputValidator.validatePassword(rawPassword)
             } else {
                 null
             }
