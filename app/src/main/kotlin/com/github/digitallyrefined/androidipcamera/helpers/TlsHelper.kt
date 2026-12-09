@@ -41,16 +41,32 @@ class TlsServerConfig(
         val socket = serverSocketFactory.createServerSocket(port, backlog, address) as SSLServerSocket
         socket.reuseAddress = true
         // Negotiate the configured version, and any older one this listener also accepts, like
-        // the web server does. Intersecting with the socket's own list keeps a version the
-        // platform lacks from throwing here.
-        val supported = socket.supportedProtocols.toSet()
-        val enabled = protocols.filter { it in supported }.ifEmpty { listOf(protocol) }
-        socket.enabledProtocols = enabled.toTypedArray()
+        // the web server does. Filtering by the socket's own list keeps a version the platform
+        // lacks from throwing here. If none survive, keep the platform defaults instead of
+        // re-adding an unsupported version, which would throw on assignment.
+        val enabled = negotiateTlsProtocols(protocols, socket.supportedProtocols.toSet())
+        if (enabled.isEmpty()) {
+            Log.w(TAG, "Platform supports none of ${protocols.joinToString()}; keeping defaults")
+        } else {
+            socket.enabledProtocols = enabled.toTypedArray()
+        }
         // Don't restrict cipher suites - let the system negotiate.
         socket.soTimeout = soTimeout
         return socket
     }
+
+    private companion object {
+        const val TAG = "TlsServerConfig"
+    }
 }
+
+/**
+ * Versions a listener may actually enable: the requested ones the platform supports, best first.
+ * An empty result means none of them are available; callers must leave the socket defaults alone
+ * rather than assigning a version the platform does not support.
+ */
+internal fun negotiateTlsProtocols(requested: List<String>, supported: Set<String>): List<String> =
+    requested.filter { it in supported }
 
 /**
  * Loads the certificate the web server already uses so RTSP and ONVIF can serve TLS with it:
@@ -175,7 +191,7 @@ object TlsHelper {
      * is a deliberate choice and stays exact. Clients that speak only TLS 1.2, which includes
      * plenty of NVR stacks, could not connect at all while 1.3 was the single enabled version.
      */
-    private fun acceptedProtocols(protocol: String): List<String> =
+    internal fun acceptedProtocols(protocol: String): List<String> =
         if (protocol == "TLSv1.3") listOf("TLSv1.3", "TLSv1.2") else listOf(protocol)
 
     private fun generateCertificatePassword(): String {

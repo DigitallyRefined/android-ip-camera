@@ -6,6 +6,7 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedReader
@@ -21,6 +22,7 @@ import java.util.Date
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
@@ -144,6 +146,36 @@ class TlsServerTest {
             accepted.join(5_000)
         }
         failure[0]?.let { throw AssertionError("TLS accept failed", it) }
+    }
+
+    @Test
+    fun `version selection offers tls 12 alongside 13 but pins 12`() {
+        assertEquals(listOf("TLSv1.3", "TLSv1.2"), TlsHelper.acceptedProtocols("TLSv1.3"))
+        assertEquals(listOf("TLSv1.2"), TlsHelper.acceptedProtocols("TLSv1.2"))
+    }
+
+    @Test
+    fun `listener drops accepted versions the platform does not support`() {
+        val material = material(contextProtocol = "TLSv1.2", accepted = listOf("TLSv1.2", "TLSv1.99"))
+        val listener = material.config.createServerSocket(0)
+        try {
+            val enabled = (listener as SSLServerSocket).enabledProtocols.toSet()
+            assertTrue("TLSv1.2 should remain enabled", "TLSv1.2" in enabled)
+            assertFalse("an unsupported version must not be enabled", "TLSv1.99" in enabled)
+        } finally {
+            listener.close()
+        }
+    }
+
+    @Test
+    fun `no supported accepted version yields no override`() {
+        // An empty result makes the listener keep its platform defaults instead of assigning a
+        // protocol the platform does not support, which would throw.
+        assertTrue(negotiateTlsProtocols(listOf("TLSv1.3", "TLSv1.99"), setOf("TLSv1.2")).isEmpty())
+        assertEquals(
+            listOf("TLSv1.3", "TLSv1.2"),
+            negotiateTlsProtocols(listOf("TLSv1.3", "TLSv1.2"), setOf("TLSv1.3", "TLSv1.2"))
+        )
     }
 
     @Test
