@@ -1276,7 +1276,7 @@ class StreamingService : LifecycleService() {
         if (!prefs.getBoolean("enable_auth", true)) return null
         val ss = SecureStorage(this)
         val u = InputValidator.validateAndSanitizeUsername(ss.getSecureString(SecureStorage.KEY_USERNAME, "") ?: "")
-        val p = InputValidator.validateAndSanitizePassword(ss.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
+        val p = InputValidator.validatePassword(ss.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
         return if (u.isNullOrBlank() || p.isNullOrBlank()) null else u to p
     }
 

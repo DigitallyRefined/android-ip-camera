@@ -10,16 +10,16 @@ class InputValidatorTest {
         // The settings screen validates and stores the raw input, so whatever isValidPassword
         // accepts must survive the server-side check unchanged, punctuation included.
         for (password in listOf("Abc&12345", "Pa55word<>", "He said \"Hi1\"", "O'Brien99X", "Plain12345")) {
-            assertEquals(password, InputValidator.validateAndSanitizePassword(password))
+            assertEquals(password, InputValidator.validatePassword(password))
         }
     }
 
     @Test fun `passwords that fail the complexity rules are rejected`() {
-        assertNull(InputValidator.validateAndSanitizePassword("Ab&c123"))      // 7 characters
-        assertNull(InputValidator.validateAndSanitizePassword("abc12345"))     // no uppercase
-        assertNull(InputValidator.validateAndSanitizePassword("ABC12345"))     // no lowercase
-        assertNull(InputValidator.validateAndSanitizePassword("Abcdefgh"))     // no digit
-        assertNull(InputValidator.validateAndSanitizePassword(""))
+        assertNull(InputValidator.validatePassword("Ab&c123"))      // 7 characters
+        assertNull(InputValidator.validatePassword("abc12345"))     // no uppercase
+        assertNull(InputValidator.validatePassword("ABC12345"))     // no lowercase
+        assertNull(InputValidator.validatePassword("Abcdefgh"))     // no digit
+        assertNull(InputValidator.validatePassword(""))
     }
 
     @Test fun `usernames keep their existing character restrictions`() {

@@ -26,7 +26,8 @@ class OnvifServerTest {
         withCreds: Boolean = true,
         snapshot: (() -> ByteArray?)? = { byteArrayOf(1, 2, 3) },
         credentials: OnvifCredentials =
-            if (withCreds) OnvifCredentials.Required(user, pass) else OnvifCredentials.Disabled
+            if (withCreds) OnvifCredentials.Required(user, pass) else OnvifCredentials.Disabled,
+        onLog: (String) -> Unit = {}
     ) = OnvifServer(
         port = 0,
         host = { "192.168.3.194" },
@@ -34,6 +35,7 @@ class OnvifServerTest {
         stream = { OnvifStreamInfo("rtsp://192.168.3.194:8554/live", 1920, 1080, 30, 6000) },
         credentials = { credentials },
         snapshot = snapshot,
+        onLog = onLog,
         enableDiscovery = false
     ).also { server = it }
 
@@ -289,6 +291,14 @@ class OnvifServerTest {
         // A correct-looking token must not open it either: there is nothing valid to match.
         assertEquals(403, call(s, "<tds:GetDeviceInformation/>").status)
         assertEquals(403, s.handle("GET", "/onvif/snapshot.jpg", emptyMap(), ByteArray(0)).status)
+    }
+
+    @Test fun `rejection warning is logged for the first request and then throttled`() {
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val s = newServer(credentials = OnvifCredentials.NotConfigured, onLog = { logs += it })
+        repeat(3) { assertEquals(403, call(s, "<tds:GetDeviceInformation/>", header = "").status) }
+        assertEquals(403, s.handle("GET", "/onvif/snapshot.jpg", emptyMap(), ByteArray(0)).status)
+        assertEquals(1, logs.count { it.startsWith("SECURITY: ONVIF request rejected") })
     }
 
     @Test fun `a blank stored username or password counts as not configured`() {

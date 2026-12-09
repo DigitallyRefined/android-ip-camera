@@ -155,6 +155,6 @@ object InputValidator {
     // validated exactly as the settings screen stored it. Sanitising here would make the servers
     // compare against a different string from the one the user set, so any password containing a
     // stripped character could never authenticate.
-    fun validateAndSanitizePassword(password: String): String? =
+    fun validatePassword(password: String): String? =
         if (isValidPassword(password)) password else null
 }

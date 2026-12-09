@@ -24,6 +24,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class OnvifDeviceInfo(
     val manufacturer: String,
@@ -95,6 +96,9 @@ class OnvifServer(
         private const val TOPIC_ALARM = "tns1:VideoSource/MotionAlarm"
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
 
+        /** One "credentials not configured" warning per this window: a LAN peer must not fill the log. */
+        private const val AUTH_REJECT_WARNING_INTERVAL_NS = 30_000_000_000L
+
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
         private val UNAUTHENTICATED = setOf(
             "GetSystemDateAndTime", "GetServices", "GetServiceCapabilities", "GetCapabilities",
@@ -137,6 +141,7 @@ class OnvifServer(
     @Volatile private var motion = false
     @Volatile private var secure = false
     private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val lastAuthRejectWarningNs = AtomicLong(Long.MIN_VALUE)
 
     /** Actual bound TCP port (useful when constructed with port 0). */
     val localPort: Int get() = serverSocket?.localPort ?: port
@@ -406,7 +411,13 @@ class OnvifServer(
     }
 
     private fun credentialsNotConfigured(ct: String, body: ByteArray): HttpResponse {
-        onLog("SECURITY: ONVIF request rejected - authentication credentials not configured")
+        val now = System.nanoTime()
+        val last = lastAuthRejectWarningNs.get()
+        if (last == Long.MIN_VALUE || now - last >= AUTH_REJECT_WARNING_INTERVAL_NS) {
+            if (lastAuthRejectWarningNs.compareAndSet(last, now)) {
+                onLog("SECURITY: ONVIF request rejected - authentication credentials not configured")
+            }
+        }
         return HttpResponse(403, body, ct)
     }
 
