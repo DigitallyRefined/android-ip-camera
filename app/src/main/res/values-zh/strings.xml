@@ -50,9 +50,7 @@
     <string name="pref_enable_auth_summary">访问视频流时需要输入用户名和密码</string>
     <string name="pref_enable_rtsp">启用 RTSP</string>
     <string name="pref_enable_tls">启用 TLS/HTTPS</string>
-    <string name="pref_plain_nvr_endpoints">RTSP 与 ONVIF 不使用 TLS</string>
-    <string name="pref_plain_nvr_endpoints_summary">Web 控制面板继续使用 HTTPS，但 RTSP 视频流和 ONVIF 服务以明文提供。UniFi Protect 和大多数硬件 NVR 无法使用 HTTPS 的 ONVIF 服务或 rtsps:// 视频流。</string>
-    <string name="pref_enable_tls_summary">Web 服务、RTSPS 和 ONVIF 共用同一份证书</string>
+    <string name="pref_enable_tls_summary">Web 服务使用该证书；RTSPS 和 ONVIF 端点也共用该证书（除非它们不使用 TLS）</string>
     <string name="pref_full_screen_notifications">全屏通知</string>
     <string name="pref_full_screen_notifications_summary">允许在后台更新后重新打开应用并恢复摄像头</string>
     <string name="pref_hide_sponsor">隐藏赞助按钮</string>
@@ -73,6 +71,8 @@
     <string name="pref_opentunnel_server">OpenTunnel 服务器</string>
     <string name="pref_opentunnel_server_summary">隧道服务器地址（默认：https://opentunnel.xyz）</string>
     <string name="pref_password">密码</string>
+    <string name="pref_plain_nvr_endpoints">RTSP 与 ONVIF 不使用 TLS</string>
+    <string name="pref_plain_nvr_endpoints_summary">Web 控制面板继续使用 HTTPS，但 RTSP 视频流和 ONVIF 服务以明文提供。UniFi Protect 和大多数硬件 NVR 无法使用 HTTPS 的 ONVIF 服务或 rtsps:// 视频流。</string>
     <string name="pref_recording_category">录像</string>
     <string name="pref_recording_storage">录像保存位置</string>
     <string name="pref_recording_storage_summary">录像默认保存在内部存储的 Movies/AndroidIPCamera。点击可选择其他目录（例如 SD 卡）。</string>

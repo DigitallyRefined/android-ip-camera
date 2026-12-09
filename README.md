@@ -293,9 +293,9 @@ Add the phone with the **ONVIF** integration (host `https://[phone-ip]`, port `8
 
 To protect the stream and the password from being sent in plain-text, a certificate can be used to start the web stream over HTTPS.
 
-When TLS is enabled, the **same certificate** is also used by the RTSP (`rtsps://`) and ONVIF (`https://`) endpoints. If the certificate cannot be loaded, those servers refuse to start rather than falling back to plaintext.
+When TLS is enabled, the **same certificate** is also used by the RTSP (`rtsps://`) and ONVIF (`https://`) endpoints, unless they are served without TLS. If the certificate cannot be loaded, those servers refuse to start rather than falling back to plaintext.
 
-Most NVRs, UniFi Protect included, speak plain ONVIF over HTTP and play plain `rtsp://` only. **Serve RTSP and ONVIF without TLS** keeps the certificate on the web control panel while serving those two endpoints in the clear, so the camera can be adopted without giving up HTTPS on the panel.
+Most NVRs, UniFi Protect included, speak plain ONVIF over HTTP and play plain `rtsp://` only. **Serve RTSP and ONVIF without TLS** keeps the certificate on the web control panel while serving those two endpoints in the clear, so the camera can be adopted without giving up HTTPS on the panel. With that option on, the RTSP/ONVIF digest credentials and video cross the LAN unencrypted, so only use it on a trusted network or through a VPN.
 
 The app will automatically generate a self-signed certificate on first launch, but if you have your own domain you can use [Let's Encrypt](https://letsencrypt.org) to generate a trusted certificate and skip the self-signed security warning message, by changing the TLS certificate in the settings.
 

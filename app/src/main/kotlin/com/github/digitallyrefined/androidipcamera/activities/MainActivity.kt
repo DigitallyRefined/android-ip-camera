@@ -41,6 +41,7 @@ import com.github.digitallyrefined.androidipcamera.helpers.AutoNightMode
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
+import com.github.digitallyrefined.androidipcamera.helpers.TlsHelper
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelConfig
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelController
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelStatus
@@ -501,16 +502,19 @@ class MainActivity : AppCompatActivity() {
         val ipAddressText = findViewById<TextView>(R.id.ipAddressText)
         val ipAddress = getLocalIpAddress()
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        val tlsEnabled = prefs.getBoolean("tls_enabled", true)
-        val protocol = if (tlsEnabled) "https" else "http"
-        val rtspProtocol = if (tlsEnabled) "rtsps" else "rtsp"
+        // The web panel follows tls_enabled, while RTSP/ONVIF may be served in the clear
+        // independently when the plain NVR endpoints option is on.
+        val protocol = if (TlsHelper.isEnabled(this)) "https" else "http"
+        val nvrTlsEnabled = TlsHelper.isEnabledForNvrEndpoints(this)
+        val rtspProtocol = if (nvrTlsEnabled) "rtsps" else "rtsp"
+        val onvifProtocol = if (nvrTlsEnabled) "https" else "http"
         val port = prefs.getString("server_port", "4444")?.toIntOrNull() ?: 4444
         val rtspPort = prefs.getString(RtspServer.PREF_PORT, null)?.toIntOrNull() ?: RtspServer.DEFAULT_PORT
         val rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false)
         val onvifPort = prefs.getString("onvif_port", null)?.toIntOrNull() ?: 8000
         val rtspUrls = if (rtspEnabled) {
             "\n$rtspProtocol://$ipAddress:$rtspPort${RtspServer.PATH} (& ${RtspServer.SUB_PATH})" +
-                "\nONVIF $protocol://$ipAddress:$onvifPort"
+                "\nONVIF $onvifProtocol://$ipAddress:$onvifPort"
         } else {
             ""
         }
