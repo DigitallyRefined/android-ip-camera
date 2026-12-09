@@ -72,6 +72,8 @@ class OnvifServer(
     companion object {
         private const val REALM = "AndroidIPCamera"
         private const val MAX_BODY = 1 shl 20
+        /** Total bytes allowed in the trailer section of a chunked request. */
+        private const val MAX_TRAILER_BYTES = 8 * 1024
         private const val MAX_SUBSCRIPTIONS = 16
         private const val MAX_QUEUED = 200
         private const val DEFAULT_SUB_MS = 10 * 60_000L
@@ -295,10 +297,16 @@ class OnvifServer(
         val body = java.io.ByteArrayOutputStream()
         while (true) {
             val header = readLine(input) ?: throw IllegalStateException("truncated chunked body")
-            if (header.isEmpty()) continue
+            // Chunk-size lines are not allowed to be blank; tolerating them would let malformed
+            // framing drift and desynchronise the connection.
+            if (header.isEmpty()) throw IllegalStateException("invalid chunk size")
             val size = header.substringBefore(';').trim().toIntOrNull(16)
                 ?: throw IllegalStateException("invalid chunk size")
-            if (size < 0 || body.size() + size > MAX_BODY) throw IllegalStateException("body too large")
+            // Long arithmetic: a chunk size like 0x7fffffff would overflow Int and slip past the
+            // bound, then fail allocating the chunk before the request is authenticated.
+            if (size < 0 || body.size().toLong() + size > MAX_BODY) {
+                throw IllegalStateException("body too large")
+            }
             if (size == 0) break
             val chunk = ByteArray(size)
             var off = 0
@@ -311,8 +319,13 @@ class OnvifServer(
             readLine(input) // the CRLF that closes the chunk
         }
         // Trailer section, if any: header lines up to the blank line that ends the message.
+        // Bound it so a client cannot keep the connection busy with endless trailer lines.
+        var trailerBytes = 0
         while (true) {
-            if (readLine(input).isNullOrEmpty()) break
+            val trailer = readLine(input) ?: break
+            if (trailer.isEmpty()) break
+            trailerBytes += trailer.length + 2
+            if (trailerBytes > MAX_TRAILER_BYTES) throw IllegalStateException("trailer too large")
         }
         return body.toByteArray()
     }

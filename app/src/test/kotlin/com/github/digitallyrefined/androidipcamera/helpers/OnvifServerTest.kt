@@ -340,13 +340,13 @@ class OnvifServerTest {
 
             out.write(chunkedRequest(envelope)); out.flush()
             val first = readResponse(input)
-            assertEquals(first.second, "HTTP/1.1 200 OK", first.first)
+            assertEquals("HTTP/1.1 200 OK", first.first)
             assertTrue(first.second.contains("Pixel Tablet"))
 
             // The chunk framing must be fully consumed, or this is parsed from the wrong offset.
             out.write(plainRequest(envelope)); out.flush()
             val second = readResponse(input)
-            assertEquals(second.second, "HTTP/1.1 200 OK", second.first)
+            assertEquals("HTTP/1.1 200 OK", second.first)
             assertTrue(second.second.contains("Pixel Tablet"))
         }
     }
@@ -367,8 +367,63 @@ class OnvifServerTest {
 
             out.write(envelope); out.flush()
             val response = readResponse(input)
-            assertEquals(response.second, "HTTP/1.1 200 OK", response.first)
+            assertEquals("HTTP/1.1 200 OK", response.first)
             assertTrue(response.second.contains("Pixel Tablet"))
+        }
+    }
+
+    /** Reads until the peer closes; a reset is just as good a rejection as a clean EOF. */
+    private fun assertClosedOrReset(input: InputStream) {
+        val result = runCatching { input.read() }
+        val error = result.exceptionOrNull()
+        // A timeout means the server was still waiting for data, i.e. it did not reject anything.
+        assertFalse("timed out waiting for the server to close the connection", error is java.net.SocketTimeoutException)
+        assertTrue(
+            "expected the connection to be closed, got ${result.getOrNull()}",
+            error != null || result.getOrNull() == -1
+        )
+    }
+
+    @Test fun `an absurd chunk size is rejected before allocating it`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            // 0x7fffffff is a positive Int but far beyond MAX_BODY; Int arithmetic would overflow.
+            out.write((requestHead("Transfer-Encoding: chunked\r\n") + "7fffffff\r\n").toByteArray())
+            out.flush()
+            assertClosedOrReset(input)
+        }
+        // Rejecting the request must not take the server down with it.
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            sock.getOutputStream().also { it.write(plainRequest(envelope)); it.flush() }
+            val response = readResponse(BufferedInputStream(sock.getInputStream()))
+            assertEquals("HTTP/1.1 200 OK", response.first)
+        }
+    }
+
+    @Test fun `an oversized trailer section is rejected`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            val request = java.io.ByteArrayOutputStream()
+            request.write(requestHead("Transfer-Encoding: chunked\r\n").toByteArray())
+            request.write("${envelope.size.toString(16)}\r\n".toByteArray())
+            request.write(envelope)
+            request.write("\r\n0\r\n".toByteArray())
+            repeat(32) { request.write(("X-Pad: " + "a".repeat(1_000) + "\r\n").toByteArray()) }
+            request.write("\r\n".toByteArray())
+            // The server may reset while we are still writing the trailers.
+            try { out.write(request.toByteArray()); out.flush() } catch (_: java.io.IOException) {}
+            assertClosedOrReset(input)
         }
     }
 
