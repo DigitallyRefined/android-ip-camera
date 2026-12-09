@@ -1181,11 +1181,8 @@ class StreamingService : LifecycleService() {
         multicastLock = null
     }
 
-    /** ONVIF runs when RTSP is enabled or any always-on recording mode is selected. */
-    private fun onvifEnabled(): Boolean =
-        MotionMonitor.isEnabled(this) ||
-            PreferenceManager.getDefaultSharedPreferences(this)
-                .getBoolean(RtspServer.PREF_ENABLED, false)
+    /** ONVIF follows the shared switch plus the RTSP / always-on recording gate. */
+    private fun onvifEnabled(): Boolean = OnvifConfig.isEnabled(this)
 
     /** Starts the ONVIF service when RTSP is enabled or an always-on recording mode needs it.
      *  It never keeps the camera open by itself: video viewers (RTSP/HTTP) and motion detection
@@ -1228,7 +1225,7 @@ class StreamingService : LifecycleService() {
                     cbr = enc.bitrateMode == MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
                 )
             },
-            credentials = { streamCredentials() },
+            credentials = { onvifCredentials() },
             // Snapshots use the regular still-capture path, so they work whether or not a
             // stream is running (a snapshot opens the camera on demand and restores the stream).
             snapshot = { snapshot(camId()) },
@@ -1260,12 +1257,23 @@ class StreamingService : LifecycleService() {
         }
     }
 
+    /**
+     * ONVIF needs to tell "authentication is off" apart from "authentication is on but the stored
+     * credentials are unusable": the first serves requests openly, the second must refuse them.
+     */
+    private fun onvifCredentials(): OnvifCredentials {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (!prefs.getBoolean("enable_auth", true)) return OnvifCredentials.Disabled
+        val (username, password) = streamCredentials() ?: return OnvifCredentials.NotConfigured
+        return OnvifCredentials.Required(username, password)
+    }
+
     private fun streamCredentials(): Pair<String, String>? {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         if (!prefs.getBoolean("enable_auth", true)) return null
         val ss = SecureStorage(this)
         val u = InputValidator.validateAndSanitizeUsername(ss.getSecureString(SecureStorage.KEY_USERNAME, "") ?: "")
-        val p = InputValidator.validateAndSanitizePassword(ss.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
+        val p = InputValidator.validatePassword(ss.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
         return if (u.isNullOrBlank() || p.isNullOrBlank()) null else u to p
     }
 
@@ -4348,6 +4356,7 @@ class StreamingService : LifecycleService() {
                     putBoolean(MotionMonitor.PREF_ENABLED, enabled)
                     putString(MotionMonitor.PREF_MODE, mode)
                     putBoolean(MotionMonitor.PREF_NOTIFY, enabled)
+                    if (enabled) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
                 motionMonitor?.onSettingsChanged()
                 applyRecordingMode(mode)
@@ -4366,6 +4375,9 @@ class StreamingService : LifecycleService() {
                     putString(MotionMonitor.PREF_MODE, mode)
                     putBoolean(MotionMonitor.PREF_ENABLED, mode != MotionMonitor.MODE_OFF)
                     putBoolean(MotionMonitor.PREF_NOTIFY, notify)
+                    // Modes that force notifications (Motion clips and legacy Notify) need ONVIF
+                    // to publish the events, so keep its switch on for them.
+                    if (notify) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
                 motionMonitor?.onSettingsChanged()
                 if (!notify) onvifServer?.setMotion(false)
@@ -4383,8 +4395,15 @@ class StreamingService : LifecycleService() {
                     MotionMonitor.MODE_MOTION -> true
                     else -> requested
                 }
+                // Motion notifications are delivered over ONVIF, so checking Notify on motion
+                // turns the ONVIF switch on instead of silently leaving it unavailable.
+                val enableOnvif = requested && enabled
                 val wasDetecting = motionMonitor?.motionDetection == true
-                prefs.edit { putBoolean(MotionMonitor.PREF_NOTIFY, enabled) }
+                prefs.edit {
+                    putBoolean(MotionMonitor.PREF_NOTIFY, enabled)
+                    if (enableOnvif) putBoolean(OnvifConfig.PREF_ENABLED, true)
+                }
+                if (enableOnvif) startOnvifIfEnabled()
                 val nowDetecting = motionMonitor?.motionDetection == true
                 if (wasDetecting != nowDetecting) motionMonitor?.onSettingsChanged()
                 if (!nowDetecting) {
@@ -4392,6 +4411,28 @@ class StreamingService : LifecycleService() {
                 } else if (motionMonitor?.detector?.active == true) {
                     onvifServer?.setMotion(true)
                 }
+            }
+            OnvifConfig.PREF_ENABLED -> {
+                val enabled = when (value.lowercase()) {
+                    "true", "on", "1" -> true
+                    "false", "off", "0" -> false
+                    else -> return
+                }
+                // ONVIF carries the motion events Notify on motion promises, so turning the
+                // switch off also clears that setting. Motion clips still records on motion.
+                val wasDetecting = motionMonitor?.motionDetection == true
+                prefs.edit {
+                    putBoolean(OnvifConfig.PREF_ENABLED, enabled)
+                    if (!enabled) putBoolean(MotionMonitor.PREF_NOTIFY, false)
+                }
+                if (enabled) {
+                    startOnvifIfEnabled()
+                } else {
+                    stopOnvif()
+                }
+                val nowDetecting = motionMonitor?.motionDetection == true
+                if (wasDetecting != nowDetecting) motionMonitor?.onSettingsChanged()
+                if (!nowDetecting) onvifServer?.setMotion(false)
             }
             MotionMonitor.PREF_SENSITIVITY -> {
                 val sensitivity = value.toIntOrNull()?.coerceIn(1, 10) ?: return

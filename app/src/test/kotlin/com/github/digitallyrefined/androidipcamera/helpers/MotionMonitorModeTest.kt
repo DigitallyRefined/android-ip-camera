@@ -51,6 +51,16 @@ class MotionMonitorModeTest {
     }
 
     @Test
+    fun `notify on motion requires onvif`() {
+        assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_ALWAYS_ON, true, false))
+        assertTrue(MotionMonitor.notifyEnabled(MotionMonitor.MODE_ALWAYS_ON, true, true))
+        assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_ALWAYS_ON, false, true))
+        assertTrue(MotionMonitor.notifyEnabled(MotionMonitor.MODE_MOTION, false, true))
+        assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_MOTION, false, false))
+        assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_OFF, true, true))
+    }
+
+    @Test
     fun `unknown modes are rejected`() {
         assertNull(MotionMonitor.normalizeMode(null))
         assertNull(MotionMonitor.normalizeMode(""))

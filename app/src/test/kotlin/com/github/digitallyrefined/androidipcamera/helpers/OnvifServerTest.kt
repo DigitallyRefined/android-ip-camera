@@ -22,13 +22,20 @@ class OnvifServerTest {
     private val pass = "secret"
     private var server: OnvifServer? = null
 
-    private fun newServer(withCreds: Boolean = true, snapshot: (() -> ByteArray?)? = { byteArrayOf(1, 2, 3) }) = OnvifServer(
+    private fun newServer(
+        withCreds: Boolean = true,
+        snapshot: (() -> ByteArray?)? = { byteArrayOf(1, 2, 3) },
+        credentials: OnvifCredentials =
+            if (withCreds) OnvifCredentials.Required(user, pass) else OnvifCredentials.Disabled,
+        onLog: (String) -> Unit = {}
+    ) = OnvifServer(
         port = 0,
         host = { "192.168.3.194" },
         info = { OnvifDeviceInfo("Google", "Pixel Tablet", "0.14.0", "SER123", "tangorpro", "a1b2c3d4e5f6", "Living Room Tablet") },
         stream = { OnvifStreamInfo("rtsp://192.168.3.194:8554/live", 1920, 1080, 30, 6000) },
-        credentials = { if (withCreds) user to pass else null },
+        credentials = { credentials },
         snapshot = snapshot,
+        onLog = onLog,
         enableDiscovery = false
     ).also { server = it }
 
@@ -271,7 +278,7 @@ class OnvifServerTest {
         assertTrue(r.text.contains("ter:InvalidArgVal"))
     }
 
-    @Test fun `no credentials configured means open access`() {
+    @Test fun `authentication disabled means open access`() {
         val s = newServer(withCreds = false)
         assertEquals(200, call(s, "<trt:GetProfiles/>", "/onvif/media_service", header = "").status)
     }
@@ -290,6 +297,32 @@ class OnvifServerTest {
         assertEquals("rtsps://10.0.0.5:8554/live/sub", OnvifServer.replaceHost("rtsps://192.168.3.194:8554/live/sub", "10.0.0.5"))
         assertEquals("http://10.0.0.5:8000/onvif/snapshot.jpg", OnvifServer.replaceHost("http://1.2.3.4:8000/onvif/snapshot.jpg", "10.0.0.5"))
         assertEquals("not a url", OnvifServer.replaceHost("not a url", "10.0.0.5"))
+    }
+
+    @Test fun `credentials configured but unusable refuses instead of serving openly`() {
+        val s = newServer(credentials = OnvifCredentials.NotConfigured)
+        val r = call(s, "<tds:GetDeviceInformation/>", header = "")
+        assertEquals(403, r.status)
+        assertTrue(r.text.contains("ter:NotAuthorized"))
+        // A correct-looking token must not open it either: there is nothing valid to match.
+        assertEquals(403, call(s, "<tds:GetDeviceInformation/>").status)
+        assertEquals(403, s.handle("GET", "/onvif/snapshot.jpg", emptyMap(), ByteArray(0)).status)
+    }
+
+    @Test fun `rejection warning is logged for the first request and then throttled`() {
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val s = newServer(credentials = OnvifCredentials.NotConfigured, onLog = { logs += it })
+        repeat(3) { assertEquals(403, call(s, "<tds:GetDeviceInformation/>", header = "").status) }
+        assertEquals(403, s.handle("GET", "/onvif/snapshot.jpg", emptyMap(), ByteArray(0)).status)
+        assertEquals(1, logs.count { it.startsWith("SECURITY: ONVIF request rejected") })
+    }
+
+    @Test fun `a blank stored username or password counts as not configured`() {
+        val blankUser = newServer(credentials = OnvifCredentials.Required("", pass))
+        assertEquals(403, call(blankUser, "<tds:GetDeviceInformation/>", header = "").status)
+        blankUser.stop()
+        val blankPass = newServer(credentials = OnvifCredentials.Required(user, ""))
+        assertEquals(403, call(blankPass, "<tds:GetDeviceInformation/>", header = "").status)
     }
 
     @Test fun `http server serves SOAP and snapshot over sockets`() {
