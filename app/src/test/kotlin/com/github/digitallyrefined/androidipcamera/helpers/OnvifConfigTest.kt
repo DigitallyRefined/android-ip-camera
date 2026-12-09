@@ -16,7 +16,7 @@ class OnvifConfigTest {
     }
 
     @Test
-    fun `the switch stays on by default for existing installs`() {
-        assertTrue(OnvifConfig.DEFAULT_ENABLED)
+    fun `the switch is off by default`() {
+        assertFalse(OnvifConfig.DEFAULT_ENABLED)
     }
 }

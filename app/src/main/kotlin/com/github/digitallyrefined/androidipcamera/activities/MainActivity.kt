@@ -40,6 +40,7 @@ import com.github.digitallyrefined.androidipcamera.databinding.ActivityMainBindi
 import com.github.digitallyrefined.androidipcamera.helpers.AutoNightMode
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
+import com.github.digitallyrefined.androidipcamera.helpers.OnvifConfig
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelConfig
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelController
@@ -507,14 +508,17 @@ class MainActivity : AppCompatActivity() {
         val port = prefs.getString("server_port", "4444")?.toIntOrNull() ?: 4444
         val rtspPort = prefs.getString(RtspServer.PREF_PORT, null)?.toIntOrNull() ?: RtspServer.DEFAULT_PORT
         val rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false)
+        val onvifEnabled = OnvifConfig.isEnabled(this)
         val onvifPort = prefs.getString("onvif_port", null)?.toIntOrNull() ?: 8000
-        val rtspUrls = if (rtspEnabled) {
-            "\n$rtspProtocol://$ipAddress:$rtspPort${RtspServer.PATH} (& ${RtspServer.SUB_PATH})" +
-                "\nONVIF $protocol://$ipAddress:$onvifPort"
-        } else {
-            ""
+        val urls = buildString {
+            if (rtspEnabled) {
+                append("\n$rtspProtocol://$ipAddress:$rtspPort${RtspServer.PATH} (& ${RtspServer.SUB_PATH})")
+            }
+            if (onvifEnabled) {
+                append("\nONVIF $protocol://$ipAddress:$onvifPort")
+            }
         }
-        ipAddressText.text = getString(R.string.stream_urls, protocol, ipAddress, port, rtspUrls)
+        ipAddressText.text = getString(R.string.stream_urls, protocol, ipAddress, port, urls)
     }
 
     private fun startOpenTunnelPolling() {

@@ -93,7 +93,7 @@
             android:key="onvif_enabled"
             android:title="@string/pref_enable_onvif"
             android:summary="@string/pref_enable_onvif_summary"
-            android:defaultValue="true"
+            android:defaultValue="false"
             app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
             android:key="onvif_name"

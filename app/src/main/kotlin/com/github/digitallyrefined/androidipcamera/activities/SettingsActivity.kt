@@ -425,6 +425,15 @@ class SettingsActivity : AppCompatActivity() {
                             Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
+                    if (enabled) {
+                        // RTSP provides the stream ONVIF advertises, so enabling RTSP also turns
+                        // ONVIF on. Write it before refreshing visibility so the name/port appear.
+                        PreferenceManager.getDefaultSharedPreferences(requireContext()).edit {
+                            putBoolean(OnvifConfig.PREF_ENABLED, true)
+                        }
+                        findPreference<androidx.preference.TwoStatePreference>(OnvifConfig.PREF_ENABLED)
+                            ?.isChecked = true
+                    }
                     setRtspOptionsVisible(enabled)
                     setOnvifOptionsVisible(enabled)
                     restartStreamingServer()
@@ -458,9 +467,18 @@ class SettingsActivity : AppCompatActivity() {
             }
 
             // ONVIF has its own switch, but it still needs RTSP or an always-on recording mode
-            // to point at. Restarting the server starts or stops it immediately.
+            // to point at. Restarting the server starts or stops it immediately. Notify on motion
+            // is delivered over ONVIF, so turning the switch off also clears that setting.
             findPreference<androidx.preference.TwoStatePreference>(OnvifConfig.PREF_ENABLED)?.apply {
-                setOnPreferenceChangeListener { _, _ ->
+                setOnPreferenceChangeListener { _, newValue ->
+                    val enabled = newValue == true
+                    // Write the switch before restarting so the service reads the new value even
+                    // though the preference framework persists it only after this listener returns.
+                    PreferenceManager.getDefaultSharedPreferences(requireContext()).edit {
+                        putBoolean(OnvifConfig.PREF_ENABLED, enabled)
+                        if (!enabled) putBoolean(MotionMonitor.PREF_NOTIFY, false)
+                    }
+                    setOnvifOptionsVisible(isRtspEnabled())
                     restartStreamingServer()
                     true
                 }
@@ -998,12 +1016,15 @@ class SettingsActivity : AppCompatActivity() {
         /**
          * ONVIF can run when RTSP is enabled or an always-on recording mode keeps the camera
          * available, matching StreamingService.onvifEnabled(). Pass the pending RTSP state while
-         * its switch is changing because the preference has not been saved yet.
+         * its switch is changing because the preference has not been saved yet. The name and port
+         * only matter while the ONVIF switch itself is on.
          */
         private fun setOnvifOptionsVisible(rtspEnabled: Boolean) {
-            val visible = rtspEnabled || MotionMonitor.isEnabled(requireContext())
-            listOf(OnvifConfig.PREF_ENABLED, PREF_ONVIF_NAME, PREF_ONVIF_PORT)
-                .forEach { findPreference<Preference>(it)?.isVisible = visible }
+            val canRun = rtspEnabled || MotionMonitor.isEnabled(requireContext())
+            findPreference<Preference>(OnvifConfig.PREF_ENABLED)?.isVisible = canRun
+            val detailsVisible = canRun && isOnvifEnabled()
+            listOf(PREF_ONVIF_NAME, PREF_ONVIF_PORT)
+                .forEach { findPreference<Preference>(it)?.isVisible = detailsVisible }
         }
 
         private fun configuredHttpPort(): Int =
@@ -1018,6 +1039,11 @@ class SettingsActivity : AppCompatActivity() {
 
         private fun isRtspEnabled(): Boolean =
             preferenceManager.sharedPreferences?.getBoolean(RtspServer.PREF_ENABLED, false) == true
+
+        private fun isOnvifEnabled(): Boolean =
+            preferenceManager.sharedPreferences
+                ?.getBoolean(OnvifConfig.PREF_ENABLED, OnvifConfig.DEFAULT_ENABLED)
+                ?: OnvifConfig.DEFAULT_ENABLED
 
         private fun restartStreamingServer() {
             val intent = Intent(requireContext(), StreamingService::class.java).apply {
