@@ -151,8 +151,10 @@ object InputValidator {
         return if (isValidUsername(sanitized)) sanitized else null
     }
 
-    fun validateAndSanitizePassword(password: String): String? {
-        val sanitized = sanitizeString(password)
-        return if (isValidPassword(sanitized)) sanitized else null
-    }
+    // The password is only ever compared or hashed, never written into HTML or XML, so it is
+    // validated exactly as the settings screen stored it. Sanitising here would make the servers
+    // compare against a different string from the one the user set, so any password containing a
+    // stripped character could never authenticate.
+    fun validatePassword(password: String): String? =
+        if (isValidPassword(password)) password else null
 }
