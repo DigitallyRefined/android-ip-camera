@@ -3033,6 +3033,9 @@
       }
       notifyOnMotion = !!enabled;
       setRecordingModeUi(recordingMode, notifyOnMotion);
+      // Motion notifications are published over ONVIF, so checking this switch turns the
+      // ONVIF service on automatically instead of leaving it silently unable to notify.
+      if (notifyOnMotion) sendControl('onvif_enabled', 'true');
       sendControl('notify_on_motion', notifyOnMotion ? 'true' : 'false');
     }
 
@@ -3057,7 +3060,7 @@
       // Motion detection and RTSP/substream settings are global, not lens settings.
       if (param === 'motion_detection_enabled' || param === 'motion_sensitivity' ||
         param === 'motion_record_stop_delay' || param === 'recording_mode' ||
-        param === 'notify_on_motion' ||
+        param === 'notify_on_motion' || param === 'onvif_enabled' ||
         param === 'recording_segment_minutes' ||
         param === 'recording_storage_limit_percent' || param.startsWith('rtsp_') ||
         param === 'stream_bitrate' || param === 'stream_bitrate_mode' ||
