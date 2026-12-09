@@ -2121,8 +2121,7 @@ class StreamingServerHelper(
                 MotionMonitor.PREF_STORAGE_LIMIT_PERCENT,
                 MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString()
             ) ?: MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString(),
-            onvifEnabled = MotionMonitor.isEnabled(context) ||
-                prefs.getBoolean(RtspServer.PREF_ENABLED, false),
+            onvifEnabled = OnvifConfig.isEnabled(context),
             rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false),
             rtspAudio = prefs.getBoolean(RtspServer.PREF_AUDIO, true),
             rtspSubSize = prefs.getString(RtspServer.PREF_SUB_SIZE, null)
