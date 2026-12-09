@@ -96,13 +96,10 @@ class OnvifServerTest {
 
     /** A UsernameToken with no Type attribute, which the spec says means PasswordText. */
     private fun untypedToken(password: String, nonce: ByteArray? = null, created: String? = null): String {
-        val extra = if (nonce != null && created != null) {
-            "<wsse:Nonce>${OnvifBase64.encode(nonce)}</wsse:Nonce><wsu:Created>$created</wsu:Created>"
-        } else {
-            ""
-        }
+        val nonceXml = nonce?.let { "<wsse:Nonce>${OnvifBase64.encode(it)}</wsse:Nonce>" }.orEmpty()
+        val createdXml = created?.let { "<wsu:Created>$it</wsu:Created>" }.orEmpty()
         return "<wsse:Security xmlns:wsse=\"${OnvifNs.WSSE}\" xmlns:wsu=\"${OnvifNs.WSU}\"><wsse:UsernameToken>" +
-            "<wsse:Username>$user</wsse:Username><wsse:Password>$password</wsse:Password>$extra" +
+            "<wsse:Username>$user</wsse:Username><wsse:Password>$password</wsse:Password>$nonceXml$createdXml" +
             "</wsse:UsernameToken></wsse:Security>"
     }
 
@@ -120,6 +117,25 @@ class OnvifServerTest {
         assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(digest, nonce, created)).status)
         val wrong = OnvifXml.passwordDigest(nonce, created, "wrong")
         assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(wrong, nonce, created)).status)
+    }
+
+    @Test fun `an untyped password carrying only a nonce is read as text`() {
+        val s = newServer()
+        val nonce = ByteArray(16) { (it * 7).toByte() }
+        assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(pass, nonce = nonce)).status)
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken("wrong", nonce = nonce)).status)
+    }
+
+    @Test fun `an untyped password carrying only a created is read as text`() {
+        val s = newServer()
+        assertEquals(
+            200,
+            call(s, "<tds:GetDeviceInformation/>", header = untypedToken(pass, created = "2026-10-19T12:00:00Z")).status,
+        )
+        assertEquals(
+            400,
+            call(s, "<tds:GetDeviceInformation/>", header = untypedToken("wrong", created = "2026-10-19T12:00:00Z")).status,
+        )
     }
 
     @Test fun `a digest token without its nonce is rejected`() {

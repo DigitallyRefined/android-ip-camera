@@ -407,6 +407,10 @@ class OnvifServer(
         // WS-Security UsernameToken Profile 1.1 section 3.1: with no Type the password is text,
         // not a digest. Decide from what the token actually carries, so an untyped token is read
         // as a digest only when it brings the Nonce and Created a digest is made of.
+        // Deliberately stricter than the literal spec (which demands text whenever Type is
+        // absent): some already-supported clients send untyped digests, so requiring both Nonce
+        // and Created keeps them working without treating partial tokens as digests. Do not
+        // "fix" this to always-text without checking backward compatibility.
         val digest = when {
             type.endsWith("#PasswordDigest") -> true
             type.endsWith("#PasswordText") -> false
