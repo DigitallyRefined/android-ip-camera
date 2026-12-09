@@ -283,6 +283,22 @@ class OnvifServerTest {
         assertEquals(200, call(s, "<trt:GetProfiles/>", "/onvif/media_service", header = "").status)
     }
 
+    @Test fun `the advertised host comes from the interface a request arrived on`() {
+        assertEquals("192.168.3.194", OnvifServer.advertisedHost(InetAddress.getByName("192.168.3.194")))
+        // Nothing routable to learn from these, so the configured address stays in use.
+        assertNull(OnvifServer.advertisedHost(InetAddress.getByName("127.0.0.1")))
+        assertNull(OnvifServer.advertisedHost(InetAddress.getByName("0.0.0.0")))
+        assertNull(OnvifServer.advertisedHost(InetAddress.getByName("::1")))
+        assertNull(OnvifServer.advertisedHost(null))
+    }
+
+    @Test fun `replacing the host leaves the rest of the stream URL alone`() {
+        assertEquals("rtsp://10.0.0.5:8554/live", OnvifServer.replaceHost("rtsp://192.168.3.194:8554/live", "10.0.0.5"))
+        assertEquals("rtsps://10.0.0.5:8554/live/sub", OnvifServer.replaceHost("rtsps://192.168.3.194:8554/live/sub", "10.0.0.5"))
+        assertEquals("http://10.0.0.5:8000/onvif/snapshot.jpg", OnvifServer.replaceHost("http://1.2.3.4:8000/onvif/snapshot.jpg", "10.0.0.5"))
+        assertEquals("not a url", OnvifServer.replaceHost("not a url", "10.0.0.5"))
+    }
+
     @Test fun `credentials configured but unusable refuses instead of serving openly`() {
         val s = newServer(credentials = OnvifCredentials.NotConfigured)
         val r = call(s, "<tds:GetDeviceInformation/>", header = "")
