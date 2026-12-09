@@ -21,7 +21,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
 /** Microphone capture feeding the RTSP audio track; started while any session plays audio. */
@@ -135,15 +134,14 @@ internal class RtspServer(
     /**
      * A cleartext client against an RTSPS listener fails during the handshake. Without this the
      * failure is invisible: the connection is dropped and nothing is logged, which is the usual
-     * reason a player or NVR "cannot connect" to a TLS-enabled camera.
+     * reason a player or NVR "cannot connect" to a TLS-enabled camera. Throttled per client so one
+     * noisy device cannot hide every other client's failure.
      */
     private fun logTlsHandshakeFailure(remote: String, e: SSLException) {
-        val now = System.nanoTime()
-        val last = lastTlsWarningNs.get()
-        if (last != Long.MIN_VALUE && now - last < TLS_WARNING_INTERVAL_NS) return
-        if (!lastTlsWarningNs.compareAndSet(last, now)) return
+        if (!tlsWarnings.allow(remote)) return
+        val reason = e.message ?: e.javaClass.simpleName
         host.log(
-            "RTSP: TLS handshake failed from $remote (${e.message}). A client speaking plain RTSP " +
+            "RTSP: TLS handshake failed from $remote ($reason). A client speaking plain RTSP " +
                 "to an RTSPS port fails this way; most NVRs need RTSP and ONVIF served without TLS."
         )
     }
@@ -164,7 +162,7 @@ internal class RtspServer(
     private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
     private val nonces = RtspNonces()
     private val random = SecureRandom()
-    private val lastTlsWarningNs = AtomicLong(Long.MIN_VALUE)
+    private val tlsWarnings = TlsWarningThrottle(TLS_WARNING_INTERVAL_NS)
     private val epochNs = System.nanoTime()
     private val audioClock = RtpMediaClock(bootClockNanos = host::bootClockNanos)
     private val audioLock = Any()

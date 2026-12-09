@@ -159,6 +159,36 @@ class TlsServerTest {
     }
 
     @Test
+    fun `repeated cleartext attempts from one rtsp client warn once`() {
+        val material = material()
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = RtspServer(FakeRtspHost { logs += it }, tls = { material.config })
+        server.start()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (server.boundPort() == null && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        val port = server.boundPort() ?: throw AssertionError("RTSP server did not bind")
+        try {
+            // The same noisy client retrying: all three connections share the loopback address.
+            repeat(3) {
+                java.net.Socket("127.0.0.1", port).use {
+                    it.soTimeout = 5_000
+                    it.outputStream.write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray())
+                    it.outputStream.flush()
+                    it.inputStream.read()
+                }
+            }
+            val warned = System.currentTimeMillis() + 5_000
+            while (logs.none { it.contains("TLS handshake failed") } && System.currentTimeMillis() < warned) {
+                Thread.sleep(10)
+            }
+            assertEquals("one client must be reported once, got $logs",
+                1, logs.count { it.contains("TLS handshake failed") })
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun `a cleartext client against the onvif tls listener is reported`() {
         val material = material()
         val logs = java.util.concurrent.CopyOnWriteArrayList<String>()

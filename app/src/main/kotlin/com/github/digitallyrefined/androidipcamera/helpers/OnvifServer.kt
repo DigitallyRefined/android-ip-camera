@@ -24,7 +24,6 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 
 data class OnvifDeviceInfo(
@@ -244,20 +243,19 @@ class OnvifServer(
         }
     }
 
-    private val lastTlsWarningNs = AtomicLong(Long.MIN_VALUE)
+    private val tlsWarnings = TlsWarningThrottle(TLS_WARNING_INTERVAL_NS)
 
     /**
      * A cleartext client against a TLS listener fails here, during the handshake, and that is the
      * usual reason an NVR cannot talk to this service. Without this the failure is invisible: the
      * connection is dropped, nothing is logged, and the NVR reports it as a credentials problem.
+     * Throttled per client so one noisy device cannot hide every other client's failure.
      */
     private fun logTlsHandshakeFailure(remote: String, e: SSLException) {
-        val now = System.nanoTime()
-        val last = lastTlsWarningNs.get()
-        if (last != Long.MIN_VALUE && now - last < TLS_WARNING_INTERVAL_NS) return
-        if (!lastTlsWarningNs.compareAndSet(last, now)) return
+        if (!tlsWarnings.allow(remote)) return
+        val reason = e.message ?: e.javaClass.simpleName
         onLog(
-            "TLS handshake failed from $remote (${e.message}). A client speaking plain HTTP to an " +
+            "TLS handshake failed from $remote ($reason). A client speaking plain HTTP to an " +
                 "HTTPS port fails this way; most NVRs need ONVIF and RTSP served without TLS."
         )
     }
