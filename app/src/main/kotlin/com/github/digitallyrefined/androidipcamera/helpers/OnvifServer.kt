@@ -536,14 +536,24 @@ class OnvifServer(
         val pw = pwEl.textContent?.trim().orEmpty()
         if (!OnvifXml.constantTimeEquals(user, c.username)) return false
         val type = pwEl.getAttribute("Type").orEmpty()
-        return if (type.endsWith("#PasswordText")) {
-            OnvifXml.constantTimeEquals(pw, c.password)
-        } else {
-            // Default/#PasswordDigest. Clock skew is common on cameras, so Created isn't range-checked.
-            val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) } ?: return false
-            val created = OnvifXml.text(token, "Created") ?: return false
-            OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.password))
+        val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) }
+        val created = OnvifXml.text(token, "Created")
+        // WS-Security UsernameToken Profile 1.1 section 3.1: with no Type the password is text,
+        // not a digest. Decide from what the token actually carries, so an untyped token is read
+        // as a digest only when it brings the Nonce and Created a digest is made of.
+        // Deliberately stricter than the literal spec (which demands text whenever Type is
+        // absent): some already-supported clients send untyped digests, so requiring both Nonce
+        // and Created keeps them working without treating partial tokens as digests. Do not
+        // "fix" this to always-text without checking backward compatibility.
+        val digest = when {
+            type.endsWith("#PasswordDigest") -> true
+            type.endsWith("#PasswordText") -> false
+            else -> nonce != null && created != null
         }
+        if (!digest) return OnvifXml.constantTimeEquals(pw, c.password)
+        // Clock skew is common on cameras, so Created isn't range-checked.
+        if (nonce == null || created == null) return false
+        return OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.password))
     }
 
     internal fun httpAuthOk(method: String, uri: String, headers: Map<String, String>): Boolean =
