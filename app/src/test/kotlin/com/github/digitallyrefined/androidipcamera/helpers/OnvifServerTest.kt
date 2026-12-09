@@ -22,13 +22,20 @@ class OnvifServerTest {
     private val pass = "secret"
     private var server: OnvifServer? = null
 
-    private fun newServer(withCreds: Boolean = true, snapshot: (() -> ByteArray?)? = { byteArrayOf(1, 2, 3) }) = OnvifServer(
+    private fun newServer(
+        withCreds: Boolean = true,
+        snapshot: (() -> ByteArray?)? = { byteArrayOf(1, 2, 3) },
+        credentials: OnvifCredentials =
+            if (withCreds) OnvifCredentials.Required(user, pass) else OnvifCredentials.Disabled,
+        onLog: (String) -> Unit = {}
+    ) = OnvifServer(
         port = 0,
         host = { "192.168.3.194" },
         info = { OnvifDeviceInfo("Google", "Pixel Tablet", "0.14.0", "SER123", "tangorpro", "a1b2c3d4e5f6", "Living Room Tablet") },
         stream = { OnvifStreamInfo("rtsp://192.168.3.194:8554/live", 1920, 1080, 30, 6000) },
-        credentials = { if (withCreds) user to pass else null },
+        credentials = { credentials },
         snapshot = snapshot,
+        onLog = onLog,
         enableDiscovery = false
     ).also { server = it }
 
@@ -92,6 +99,59 @@ class OnvifServerTest {
         val text = "<wsse:Security xmlns:wsse=\"${OnvifNs.WSSE}\"><wsse:UsernameToken><wsse:Username>$user</wsse:Username>" +
             "<wsse:Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText\">$pass</wsse:Password></wsse:UsernameToken></wsse:Security>"
         assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = text).status)
+    }
+
+    /** A UsernameToken with no Type attribute, which the spec says means PasswordText. */
+    private fun untypedToken(password: String, nonce: ByteArray? = null, created: String? = null): String {
+        val nonceXml = nonce?.let { "<wsse:Nonce>${OnvifBase64.encode(it)}</wsse:Nonce>" }.orEmpty()
+        val createdXml = created?.let { "<wsu:Created>$it</wsu:Created>" }.orEmpty()
+        return "<wsse:Security xmlns:wsse=\"${OnvifNs.WSSE}\" xmlns:wsu=\"${OnvifNs.WSU}\"><wsse:UsernameToken>" +
+            "<wsse:Username>$user</wsse:Username><wsse:Password>$password</wsse:Password>$nonceXml$createdXml" +
+            "</wsse:UsernameToken></wsse:Security>"
+    }
+
+    @Test fun `an untyped password is read as text, as the spec requires`() {
+        val s = newServer()
+        assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(pass)).status)
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken("wrong")).status)
+    }
+
+    @Test fun `an untyped password carrying a nonce and created is read as a digest`() {
+        val s = newServer()
+        val nonce = ByteArray(16) { (it * 7).toByte() }
+        val created = "2026-10-19T12:00:00Z"
+        val digest = OnvifXml.passwordDigest(nonce, created, pass)
+        assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(digest, nonce, created)).status)
+        val wrong = OnvifXml.passwordDigest(nonce, created, "wrong")
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(wrong, nonce, created)).status)
+    }
+
+    @Test fun `an untyped password carrying only a nonce is read as text`() {
+        val s = newServer()
+        val nonce = ByteArray(16) { (it * 7).toByte() }
+        assertEquals(200, call(s, "<tds:GetDeviceInformation/>", header = untypedToken(pass, nonce = nonce)).status)
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = untypedToken("wrong", nonce = nonce)).status)
+    }
+
+    @Test fun `an untyped password carrying only a created is read as text`() {
+        val s = newServer()
+        assertEquals(
+            200,
+            call(s, "<tds:GetDeviceInformation/>", header = untypedToken(pass, created = "2026-10-19T12:00:00Z")).status,
+        )
+        assertEquals(
+            400,
+            call(s, "<tds:GetDeviceInformation/>", header = untypedToken("wrong", created = "2026-10-19T12:00:00Z")).status,
+        )
+    }
+
+    @Test fun `a digest token without its nonce is rejected`() {
+        val s = newServer()
+        val header = "<wsse:Security xmlns:wsse=\"${OnvifNs.WSSE}\"><wsse:UsernameToken>" +
+            "<wsse:Username>$user</wsse:Username>" +
+            "<wsse:Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">$pass</wsse:Password>" +
+            "</wsse:UsernameToken></wsse:Security>"
+        assertEquals(400, call(s, "<tds:GetDeviceInformation/>", header = header).status)
     }
 
     @Test fun `missing credentials gives 401 with digest challenge, but date and time is open`() {
@@ -327,9 +387,202 @@ class OnvifServerTest {
         assertTrue(r.text.contains("ter:InvalidArgVal"))
     }
 
-    @Test fun `no credentials configured means open access`() {
+    @Test fun `authentication disabled means open access`() {
         val s = newServer(withCreds = false)
         assertEquals(200, call(s, "<trt:GetProfiles/>", "/onvif/media_service", header = "").status)
+    }
+
+    private fun requestHead(extra: String) =
+        "POST /onvif/device_service HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            "Content-Type: application/soap+xml\r\n" + extra + "\r\n"
+
+    private fun plainRequest(body: ByteArray) =
+        requestHead("Content-Length: ${body.size}\r\n").toByteArray() + body
+
+    /** The same envelope split into small chunks, as a client that streams its body sends it. */
+    private fun chunkedRequest(body: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(requestHead("Transfer-Encoding: chunked\r\n").toByteArray())
+        var i = 0
+        while (i < body.size) {
+            val n = minOf(64, body.size - i)
+            out.write("${n.toString(16)}\r\n".toByteArray())
+            out.write(body, i, n)
+            out.write("\r\n".toByteArray())
+            i += n
+        }
+        out.write("0\r\n\r\n".toByteArray())
+        return out.toByteArray()
+    }
+
+    private fun line(input: InputStream): String {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0 || c == '\n'.code) break
+            if (c != '\r'.code) sb.append(c.toChar())
+        }
+        return sb.toString()
+    }
+
+    private fun readResponse(input: InputStream): Pair<String, String> {
+        val status = line(input)
+        var length = 0
+        while (true) {
+            val header = line(input)
+            if (header.isEmpty()) break
+            if (header.startsWith("Content-Length:", ignoreCase = true)) {
+                length = header.substringAfter(':').trim().toInt()
+            }
+        }
+        val body = ByteArray(length)
+        var off = 0
+        while (off < length) {
+            val n = input.read(body, off, length - off)
+            if (n < 0) break
+            off += n
+        }
+        return status to String(body, Charsets.UTF_8)
+    }
+
+    @Test fun `a chunked request is read and leaves the connection in frame`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            out.write(chunkedRequest(envelope)); out.flush()
+            val first = readResponse(input)
+            assertEquals("HTTP/1.1 200 OK", first.first)
+            assertTrue(first.second.contains("Pixel Tablet"))
+
+            // The chunk framing must be fully consumed, or this is parsed from the wrong offset.
+            out.write(plainRequest(envelope)); out.flush()
+            val second = readResponse(input)
+            assertEquals("HTTP/1.1 200 OK", second.first)
+            assertTrue(second.second.contains("Pixel Tablet"))
+        }
+    }
+
+    @Test fun `expect 100-continue is answered before the body arrives`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+
+            out.write(requestHead("Content-Length: ${envelope.size}\r\nExpect: 100-continue\r\n").toByteArray())
+            out.flush()
+            assertEquals("HTTP/1.1 100 Continue", line(input))
+            assertEquals("", line(input))
+
+            out.write(envelope); out.flush()
+            val response = readResponse(input)
+            assertEquals("HTTP/1.1 200 OK", response.first)
+            assertTrue(response.second.contains("Pixel Tablet"))
+        }
+    }
+
+    /** Reads until the peer closes; a reset is just as good a rejection as a clean EOF. */
+    private fun assertClosedOrReset(input: InputStream) {
+        val result = runCatching { input.read() }
+        val error = result.exceptionOrNull()
+        // A timeout means the server was still waiting for data, i.e. it did not reject anything.
+        assertFalse("timed out waiting for the server to close the connection", error is java.net.SocketTimeoutException)
+        assertTrue(
+            "expected the connection to be closed, got ${result.getOrNull()}",
+            error != null || result.getOrNull() == -1
+        )
+    }
+
+    @Test fun `an absurd chunk size is rejected before allocating it`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            // 0x7fffffff is a positive Int but far beyond MAX_BODY; Int arithmetic would overflow.
+            out.write((requestHead("Transfer-Encoding: chunked\r\n") + "7fffffff\r\n").toByteArray())
+            out.flush()
+            assertClosedOrReset(input)
+        }
+        // Rejecting the request must not take the server down with it.
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            sock.getOutputStream().also { it.write(plainRequest(envelope)); it.flush() }
+            val response = readResponse(BufferedInputStream(sock.getInputStream()))
+            assertEquals("HTTP/1.1 200 OK", response.first)
+        }
+    }
+
+    @Test fun `an oversized trailer section is rejected`() {
+        val s = newServer(withCreds = false)
+        s.start()
+        val envelope = soap("<tds:GetDeviceInformation/>", "").toByteArray()
+        java.net.Socket("127.0.0.1", s.localPort).use { sock ->
+            sock.soTimeout = 5_000
+            val out = sock.getOutputStream()
+            val input = BufferedInputStream(sock.getInputStream())
+            val request = java.io.ByteArrayOutputStream()
+            request.write(requestHead("Transfer-Encoding: chunked\r\n").toByteArray())
+            request.write("${envelope.size.toString(16)}\r\n".toByteArray())
+            request.write(envelope)
+            request.write("\r\n0\r\n".toByteArray())
+            repeat(32) { request.write(("X-Pad: " + "a".repeat(1_000) + "\r\n").toByteArray()) }
+            request.write("\r\n".toByteArray())
+            // The server may reset while we are still writing the trailers.
+            try { out.write(request.toByteArray()); out.flush() } catch (_: java.io.IOException) {}
+            assertClosedOrReset(input)
+        }
+    }
+
+    @Test fun `the advertised host comes from the interface a request arrived on`() {
+        assertEquals("192.168.3.194", OnvifServer.advertisedHost(InetAddress.getByName("192.168.3.194")))
+        // Nothing routable to learn from these, so the configured address stays in use.
+        assertNull(OnvifServer.advertisedHost(InetAddress.getByName("127.0.0.1")))
+        assertNull(OnvifServer.advertisedHost(InetAddress.getByName("0.0.0.0")))
+        assertNull(OnvifServer.advertisedHost(InetAddress.getByName("::1")))
+        assertNull(OnvifServer.advertisedHost(null))
+    }
+
+    @Test fun `replacing the host leaves the rest of the stream URL alone`() {
+        assertEquals("rtsp://10.0.0.5:8554/live", OnvifServer.replaceHost("rtsp://192.168.3.194:8554/live", "10.0.0.5"))
+        assertEquals("rtsps://10.0.0.5:8554/live/sub", OnvifServer.replaceHost("rtsps://192.168.3.194:8554/live/sub", "10.0.0.5"))
+        assertEquals("http://10.0.0.5:8000/onvif/snapshot.jpg", OnvifServer.replaceHost("http://1.2.3.4:8000/onvif/snapshot.jpg", "10.0.0.5"))
+        assertEquals("not a url", OnvifServer.replaceHost("not a url", "10.0.0.5"))
+    }
+
+    @Test fun `credentials configured but unusable refuses instead of serving openly`() {
+        val s = newServer(credentials = OnvifCredentials.NotConfigured)
+        val r = call(s, "<tds:GetDeviceInformation/>", header = "")
+        assertEquals(403, r.status)
+        assertTrue(r.text.contains("ter:NotAuthorized"))
+        // A correct-looking token must not open it either: there is nothing valid to match.
+        assertEquals(403, call(s, "<tds:GetDeviceInformation/>").status)
+        assertEquals(403, s.handle("GET", "/onvif/snapshot.jpg", emptyMap(), ByteArray(0)).status)
+    }
+
+    @Test fun `rejection warning is logged for the first request and then throttled`() {
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val s = newServer(credentials = OnvifCredentials.NotConfigured, onLog = { logs += it })
+        repeat(3) { assertEquals(403, call(s, "<tds:GetDeviceInformation/>", header = "").status) }
+        assertEquals(403, s.handle("GET", "/onvif/snapshot.jpg", emptyMap(), ByteArray(0)).status)
+        assertEquals(1, logs.count { it.startsWith("SECURITY: ONVIF request rejected") })
+    }
+
+    @Test fun `a blank stored username or password counts as not configured`() {
+        val blankUser = newServer(credentials = OnvifCredentials.Required("", pass))
+        assertEquals(403, call(blankUser, "<tds:GetDeviceInformation/>", header = "").status)
+        blankUser.stop()
+        val blankPass = newServer(credentials = OnvifCredentials.Required(user, ""))
+        assertEquals(403, call(blankPass, "<tds:GetDeviceInformation/>", header = "").status)
     }
 
     @Test fun `http server serves SOAP and snapshot over sockets`() {

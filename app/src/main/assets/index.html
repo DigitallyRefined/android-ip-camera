@@ -3804,6 +3804,9 @@
       }
       notifyOnMotion = !!enabled;
       setRecordingModeUi(recordingMode, notifyOnMotion);
+      // Motion notifications are published over ONVIF, so checking this switch turns the
+      // ONVIF service on automatically instead of leaving it silently unable to notify.
+      if (notifyOnMotion) sendControl('onvif_enabled', 'true');
       sendControl('notify_on_motion', notifyOnMotion ? 'true' : 'false');
     }
 
@@ -3830,7 +3833,7 @@
     ]);
     const GLOBAL_CONTROL_PREFIXES = [
       'motion_', 'masking_', 'recording_', 'ftp_', 'ml_', 'sound_', 'rtsp_',
-      'night_', 'auto_night_', 'osd_', 'stream_',
+      'night_', 'auto_night_', 'osd_', 'stream_', 'onvif_',
     ];
     const GLOBAL_CONTROL_PARAMS = new Set([
       'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'notify_on_motion',

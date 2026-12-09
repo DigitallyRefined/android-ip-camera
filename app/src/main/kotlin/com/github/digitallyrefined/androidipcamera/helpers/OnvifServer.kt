@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -24,6 +25,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class OnvifDeviceInfo(
     val manufacturer: String,
@@ -34,6 +36,20 @@ data class OnvifDeviceInfo(
     val mac: String,
     val name: String
 )
+
+/**
+ * Credentials ONVIF requests are checked against, mirroring the RTSP server's model so that
+ * "authentication is off" and "authentication is on but unusable" cannot be confused.
+ */
+sealed class OnvifCredentials {
+    /** Authentication is switched off in the settings: requests are served unauthenticated. */
+    object Disabled : OnvifCredentials()
+
+    /** Authentication is on but no valid username/password is stored: every request is refused. */
+    object NotConfigured : OnvifCredentials()
+
+    data class Required(val username: String, val password: String) : OnvifCredentials()
+}
 
 data class OnvifStreamInfo(
     val rtspUrl: String,   // no credentials embedded
@@ -59,7 +75,7 @@ class OnvifServer(
     private val host: () -> String,
     private val info: () -> OnvifDeviceInfo,
     private val stream: () -> OnvifStreamInfo,
-    private val credentials: () -> Pair<String, String>?,
+    private val credentials: () -> OnvifCredentials,
     private val snapshot: (() -> ByteArray?)? = null,
     private val onLog: (String) -> Unit = {},
     private val discoveryPort: Int = 3702,
@@ -72,6 +88,8 @@ class OnvifServer(
     companion object {
         private const val REALM = "AndroidIPCamera"
         private const val MAX_BODY = 1 shl 20
+        /** Total bytes allowed in the trailer section of a chunked request. */
+        private const val MAX_TRAILER_BYTES = 8 * 1024
         private const val MAX_SUBSCRIPTIONS = 16
         private const val MAX_QUEUED = 200
         private const val DEFAULT_SUB_MS = 10 * 60_000L
@@ -93,6 +111,28 @@ class OnvifServer(
         /** Home Assistant's "Detected Sound" binary sensor topic. */
         private const val TOPIC_SOUND_HA = "tns1:AudioAnalytics/Audio/DetectedSound"
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
+
+        /**
+         * IPv4 address of the interface a request arrived on, which is by definition one the
+         * client can reach, or null when it says nothing useful. A wildcard or loopback binding
+         * carries no routing information, and every URL this service advertises is IPv4 today.
+         */
+        internal fun advertisedHost(local: InetAddress?): String? =
+            (local as? Inet4Address)
+                ?.takeIf { !it.isAnyLocalAddress && !it.isLoopbackAddress }
+                ?.hostAddress
+
+        /** Swaps the host in `scheme://host[:port]/path`, leaving the rest of the URL alone. */
+        internal fun replaceHost(url: String, host: String): String = try {
+            val uri = URI(url)
+            if (uri.host == null) url
+            else URI(uri.scheme, uri.userInfo, host, uri.port, uri.path, uri.query, uri.fragment).toString()
+        } catch (_: Exception) {
+            url
+        }
+
+        /** One "credentials not configured" warning per this window: a LAN peer must not fill the log. */
+        private const val AUTH_REJECT_WARNING_INTERVAL_NS = 30_000_000_000L
 
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
         private val UNAUTHENTICATED = setOf(
@@ -140,6 +180,7 @@ class OnvifServer(
     @Volatile private var motion = false
     @Volatile private var secure = false
     private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val lastAuthRejectWarningNs = AtomicLong(Long.MIN_VALUE)
 
     /** Actual bound TCP port (useful when constructed with port 0). */
     val localPort: Int get() = serverSocket?.localPort ?: port
@@ -349,8 +390,17 @@ class OnvifServer(
 
     private val remoteHost = ThreadLocal<String>()
 
+    /**
+     * Address the connection being served arrived on. The configured host is the first
+     * non-loopback IPv4 address of the device, which on a phone with a VPN, tethering or mobile
+     * data alongside Wi-Fi can belong to an interface the client cannot reach; the address it
+     * actually connected to always can.
+     */
+    private val connectionHost = ThreadLocal<String>()
+
     private fun serve(sock: Socket) {
         remoteHost.set(sock.inetAddress?.hostAddress ?: "?")
+        connectionHost.set(advertisedHost(sock.localAddress))
         openSockets += sock
         try {
             sock.soTimeout = 30_000
@@ -358,7 +408,7 @@ class OnvifServer(
             val input = BufferedInputStream(sock.getInputStream())
             val out = sock.getOutputStream()
             while (running) {
-                val req = try { readRequest(input) } catch (_: SocketTimeoutException) { null } ?: break
+                val req = try { readRequest(input, out) } catch (_: SocketTimeoutException) { null } ?: break
                 val resp = try {
                     handle(req.method, req.path, req.headers, req.body)
                 } catch (e: Exception) {
@@ -371,6 +421,8 @@ class OnvifServer(
             }
         } catch (_: Exception) {
         } finally {
+            // Pooled threads outlive the connection: a stale address must not leak into the next.
+            connectionHost.remove()
             openSockets -= sock
             try { sock.close() } catch (_: Exception) {}
         }
@@ -389,7 +441,7 @@ class OnvifServer(
         }
     }
 
-    private fun readRequest(input: InputStream): Req? {
+    private fun readRequest(input: InputStream, out: OutputStream? = null): Req? {
         var line = readLine(input) ?: return null
         while (line.isEmpty()) line = readLine(input) ?: return null
         val parts = line.split(' ')
@@ -401,20 +453,73 @@ class OnvifServer(
             val i = h.indexOf(':')
             if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim()
         }
-        val len = headers["content-length"]?.toIntOrNull() ?: 0
-        if (len < 0 || len > MAX_BODY) throw IllegalStateException("body too large")
-        val body = ByteArray(len)
-        var off = 0
-        while (off < len) {
-            val n = input.read(body, off, len - off)
-            if (n < 0) break
-            off += n
+        // A client that announces Expect: 100-continue waits for this before sending the body.
+        // Without it the request still arrives, but only after the client's own timeout expires.
+        if (out != null && headers["expect"]?.contains("100-continue", ignoreCase = true) == true) {
+            out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        }
+        val body = if (headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true) {
+            readChunkedBody(input)
+        } else {
+            val len = headers["content-length"]?.toIntOrNull() ?: 0
+            if (len < 0 || len > MAX_BODY) throw IllegalStateException("body too large")
+            ByteArray(len).also { buffer ->
+                var off = 0
+                while (off < len) {
+                    val n = input.read(buffer, off, len - off)
+                    if (n < 0) break
+                    off += n
+                }
+            }
         }
         return Req(parts[0].uppercase(), parts[1], parts.getOrElse(2) { "HTTP/1.1" }, headers, body)
     }
 
+    /**
+     * Chunked request body (RFC 9112), bounded by [MAX_BODY]. Clients that stream their SOAP
+     * envelope, gSOAP with SOAP_IO_CHUNK among them, send no Content-Length; reading only that
+     * header left the body empty and the connection out of frame for the next request.
+     */
+    private fun readChunkedBody(input: InputStream): ByteArray {
+        val body = java.io.ByteArrayOutputStream()
+        while (true) {
+            val header = readLine(input) ?: throw IllegalStateException("truncated chunked body")
+            // Chunk-size lines are not allowed to be blank; tolerating them would let malformed
+            // framing drift and desynchronise the connection.
+            if (header.isEmpty()) throw IllegalStateException("invalid chunk size")
+            val size = header.substringBefore(';').trim().toIntOrNull(16)
+                ?: throw IllegalStateException("invalid chunk size")
+            // Long arithmetic: a chunk size like 0x7fffffff would overflow Int and slip past the
+            // bound, then fail allocating the chunk before the request is authenticated.
+            if (size < 0 || body.size().toLong() + size > MAX_BODY) {
+                throw IllegalStateException("body too large")
+            }
+            if (size == 0) break
+            val chunk = ByteArray(size)
+            var off = 0
+            while (off < size) {
+                val n = input.read(chunk, off, size - off)
+                if (n < 0) throw IllegalStateException("truncated chunk")
+                off += n
+            }
+            body.write(chunk)
+            readLine(input) // the CRLF that closes the chunk
+        }
+        // Trailer section, if any: header lines up to the blank line that ends the message.
+        // Bound it so a client cannot keep the connection busy with endless trailer lines.
+        var trailerBytes = 0
+        while (true) {
+            val trailer = readLine(input) ?: break
+            if (trailer.isEmpty()) break
+            trailerBytes += trailer.length + 2
+            if (trailerBytes > MAX_TRAILER_BYTES) throw IllegalStateException("trailer too large")
+        }
+        return body.toByteArray()
+    }
+
     private fun writeResponse(out: OutputStream, r: HttpResponse, keepAlive: Boolean, headRequest: Boolean = false) {
-        val reason = when (r.status) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 503 -> "Service Unavailable"; else -> "Internal Server Error" }
+        val reason = when (r.status) { 200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"; 503 -> "Service Unavailable"; else -> "Internal Server Error" }
         val sb = StringBuilder("HTTP/1.1 ${r.status} $reason\r\n")
         sb.append("Content-Type: ${r.contentType}\r\n")
         // For HEAD, Content-Length must describe the body a GET would return (RFC 9110 §9.3.2),
@@ -435,6 +540,9 @@ class OnvifServer(
         val path = rawPath.substringBefore('?')
         if (path == "/onvif/snapshot.jpg" || path == "/snapshot.jpg") {
             if (method != "GET" && method != "HEAD") return HttpResponse(405, ByteArray(0), "text/plain")
+            if (creds() is OnvifCredentials.NotConfigured) {
+                return credentialsNotConfigured("text/plain", "Forbidden".toByteArray())
+            }
             if (!httpAuthOk(method, rawPath, headers)) return unauthorized("text/plain", "Unauthorized".toByteArray())
             val jpeg = try { snapshot?.invoke() } catch (_: Exception) { null }
                 ?: return HttpResponse(503, "No snapshot available".toByteArray(), "text/plain")
@@ -462,6 +570,12 @@ class OnvifServer(
                     OnvifXml.fault("ter:NotAuthorized", "Sender not authorized").toByteArray()
                 )
                 AuthResult.BAD -> return soapFault("ter:NotAuthorized", "Sender not authorized", 400)
+                // Authentication is on but unusable: refuse outright instead of serving the
+                // request unauthenticated, the way the web and RTSP servers already do.
+                AuthResult.UNAVAILABLE -> return credentialsNotConfigured(
+                    "application/soap+xml; charset=utf-8",
+                    OnvifXml.fault("ter:NotAuthorized", "Sender not authorized").toByteArray()
+                )
             }
         }
 
@@ -520,53 +634,94 @@ class OnvifServer(
         ))
     }
 
+    private fun credentialsNotConfigured(ct: String, body: ByteArray): HttpResponse {
+        val now = System.nanoTime()
+        val last = lastAuthRejectWarningNs.get()
+        if (last == Long.MIN_VALUE || now - last >= AUTH_REJECT_WARNING_INTERVAL_NS) {
+            if (lastAuthRejectWarningNs.compareAndSet(last, now)) {
+                onLog("SECURITY: ONVIF request rejected - authentication credentials not configured")
+            }
+        }
+        return HttpResponse(403, body, ct)
+    }
+
     // ===================================================================== auth
 
-    internal enum class AuthResult { OK, MISSING, BAD }
+    internal enum class AuthResult { OK, MISSING, BAD, UNAVAILABLE }
 
-    private fun creds(): Pair<String, String>? = credentials()?.takeIf { it.first.isNotBlank() }
+    /** Stored credentials, with a blank username or password treated as not configured. */
+    private fun creds(): OnvifCredentials = when (val state = credentials()) {
+        is OnvifCredentials.Required ->
+            if (state.username.isBlank() || state.password.isBlank()) OnvifCredentials.NotConfigured else state
+        else -> state
+    }
 
     internal fun checkAuth(header: Element?, method: String, uri: String, headers: Map<String, String>): AuthResult {
-        val c = creds() ?: return AuthResult.OK
+        val c = when (val state = creds()) {
+            OnvifCredentials.Disabled -> return AuthResult.OK
+            OnvifCredentials.NotConfigured -> return AuthResult.UNAVAILABLE
+            is OnvifCredentials.Required -> state
+        }
         val token = OnvifXml.find(header, "UsernameToken")
         if (token != null) return if (verifyUsernameToken(token, c)) AuthResult.OK else AuthResult.BAD
         if (headers["authorization"] != null) return if (httpAuthOk(method, uri, headers)) AuthResult.OK else AuthResult.BAD
         return AuthResult.MISSING
     }
 
-    internal fun verifyUsernameToken(token: Element, c: Pair<String, String>): Boolean {
+    internal fun verifyUsernameToken(token: Element, c: OnvifCredentials.Required): Boolean {
         val user = OnvifXml.text(token, "Username") ?: return false
         val pwEl = OnvifXml.find(token, "Password") ?: return false
         val pw = pwEl.textContent?.trim().orEmpty()
-        if (!OnvifXml.constantTimeEquals(user, c.first)) return false
+        if (!OnvifXml.constantTimeEquals(user, c.username)) return false
         val type = pwEl.getAttribute("Type").orEmpty()
-        return if (type.endsWith("#PasswordText")) {
-            OnvifXml.constantTimeEquals(pw, c.second)
-        } else {
-            // Default/#PasswordDigest. Clock skew is common on cameras, so Created isn't range-checked.
-            val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) } ?: return false
-            val created = OnvifXml.text(token, "Created") ?: return false
-            OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.second))
+        val nonce = OnvifXml.text(token, "Nonce")?.let { OnvifBase64.decode(it) }
+        val created = OnvifXml.text(token, "Created")
+        // WS-Security UsernameToken Profile 1.1 section 3.1: with no Type the password is text,
+        // not a digest. Decide from what the token actually carries, so an untyped token is read
+        // as a digest only when it brings the Nonce and Created a digest is made of.
+        // Deliberately stricter than the literal spec (which demands text whenever Type is
+        // absent): some already-supported clients send untyped digests, so requiring both Nonce
+        // and Created keeps them working without treating partial tokens as digests. Do not
+        // "fix" this to always-text without checking backward compatibility.
+        val digest = when {
+            type.endsWith("#PasswordDigest") -> true
+            type.endsWith("#PasswordText") -> false
+            else -> nonce != null && created != null
         }
+        if (!digest) return OnvifXml.constantTimeEquals(pw, c.password)
+        // Clock skew is common on cameras, so Created isn't range-checked.
+        if (nonce == null || created == null) return false
+        return OnvifXml.constantTimeEquals(pw, OnvifXml.passwordDigest(nonce, created, c.password))
     }
 
-    internal fun httpAuthOk(method: String, uri: String, headers: Map<String, String>): Boolean {
-        val c = creds() ?: return true
+    internal fun httpAuthOk(method: String, uri: String, headers: Map<String, String>): Boolean =
+        when (val state = creds()) {
+            OnvifCredentials.Disabled -> true
+            OnvifCredentials.NotConfigured -> false
+            is OnvifCredentials.Required -> httpAuthOk(method, uri, headers, state)
+        }
+
+    private fun httpAuthOk(
+        method: String,
+        uri: String,
+        headers: Map<String, String>,
+        c: OnvifCredentials.Required
+    ): Boolean {
         val auth = headers["authorization"] ?: return false
         return when {
             auth.startsWith("Basic ", true) -> {
                 val dec = OnvifBase64.decode(auth.substring(6).trim())?.toString(Charsets.UTF_8) ?: return false
                 val i = dec.indexOf(':')
-                i > 0 && OnvifXml.constantTimeEquals(dec.substring(0, i), c.first) &&
-                    OnvifXml.constantTimeEquals(dec.substring(i + 1), c.second)
+                i > 0 && OnvifXml.constantTimeEquals(dec.substring(0, i), c.username) &&
+                    OnvifXml.constantTimeEquals(dec.substring(i + 1), c.password)
             }
             auth.startsWith("Digest ", true) -> {
                 val p = parseAuthParams(auth.substring(7))
-                if (p["username"] != c.first) return false
+                if (p["username"] != c.username) return false
                 val nonce = p["nonce"] ?: return false
                 if (synchronized(issuedNonces) { !issuedNonces.containsKey(nonce) }) return false
                 val realm = p["realm"] ?: REALM
-                val ha1 = OnvifXml.md5Hex("${c.first}:$realm:${c.second}")
+                val ha1 = OnvifXml.md5Hex("${c.username}:$realm:${c.password}")
                 val ha2 = OnvifXml.md5Hex("$method:${p["uri"] ?: uri}")
                 val expected = if (p["qop"] != null)
                     OnvifXml.md5Hex("$ha1:$nonce:${p["nc"]}:${p["cnonce"]}:${p["qop"]}:$ha2")
@@ -587,7 +742,8 @@ class OnvifServer(
 
     // ===================================================================== helpers
 
-    private fun baseUrl() = "${if (secure) "https" else "http"}://${host()}:$localPort"
+    private fun baseUrl() =
+        "${if (secure) "https" else "http"}://${connectionHost.get() ?: host()}:$localPort"
     private fun endpointUuid() = info().let { OnvifDiscovery.uuidFor(it.mac.ifBlank { it.serial }) }
     private fun scopes() = info().let { OnvifDiscovery.defaultScopes(it.name, it.model) }
     private fun e(s: String?) = OnvifXml.esc(s)
@@ -670,7 +826,7 @@ class OnvifServer(
             "GetNetworkDefaultGateway" -> "<tds:GetNetworkDefaultGatewayResponse><tds:NetworkGateway/></tds:GetNetworkDefaultGatewayResponse>"
             "GetZeroConfiguration" -> "<tds:GetZeroConfigurationResponse><tds:ZeroConfiguration><tt:InterfaceToken>eth0</tt:InterfaceToken><tt:Enabled>false</tt:Enabled></tds:ZeroConfiguration></tds:GetZeroConfigurationResponse>"
             "GetDiscoveryMode" -> "<tds:GetDiscoveryModeResponse><tds:DiscoveryMode>Discoverable</tds:DiscoveryMode></tds:GetDiscoveryModeResponse>"
-            "GetUsers" -> "<tds:GetUsersResponse>" + (creds()?.let { "<tds:User><tt:Username>${e(it.first)}</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>" } ?: "") + "</tds:GetUsersResponse>"
+            "GetUsers" -> "<tds:GetUsersResponse>" + ((creds() as? OnvifCredentials.Required)?.let { "<tds:User><tt:Username>${e(it.username)}</tt:Username><tt:UserLevel>Administrator</tt:UserLevel></tds:User>" } ?: "") + "</tds:GetUsersResponse>"
             "GetWsdlUrl" -> "<tds:GetWsdlUrlResponse><tds:WsdlUrl>http://www.onvif.org/</tds:WsdlUrl></tds:GetWsdlUrlResponse>"
             "GetRelayOutputs" -> "<tds:GetRelayOutputsResponse/>"
             "GetEndpointReference" -> "<tds:GetEndpointReferenceResponse><tds:GUID>${e(endpointUuid())}</tds:GUID></tds:GetEndpointReferenceResponse>"
@@ -718,7 +874,10 @@ class OnvifServer(
 
     private fun streamUri(): String {
         val url = stream().rtspUrl
-        return if (secure) url.replaceFirst("rtsp://", "rtsps://") else url
+        val scheme = if (secure) url.replaceFirst("rtsp://", "rtsps://") else url
+        // The stream is served by the same device over the same interface, so the address the
+        // client reached this service on is the one it can reach the stream on.
+        return connectionHost.get()?.let { replaceHost(scheme, it) } ?: scheme
     }
 
     private fun media(action: String, op: Element): String? {

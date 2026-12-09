@@ -126,16 +126,24 @@ class MotionMonitor(
 
         /**
          * The effective Notify on motion state. Motion clips forces it on, On demand forces it off,
-         * and the other modes use the stored switch.
+         * and the other modes use the stored switch. Notifications are delivered through ONVIF, so
+         * they are never effective while its switch is off.
          */
         fun notifyEnabled(context: Context): Boolean {
             val mode = modeFor(context)
             if (mode == MODE_OFF) return false
-            if (mode == MODE_MOTION) return true
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            if (prefs.contains(PREF_NOTIFY)) return prefs.getBoolean(PREF_NOTIFY, false)
-            return legacyNotifyDefault(prefs.getString(PREF_MODE, null), mode)
+            val stored = if (prefs.contains(PREF_NOTIFY)) {
+                prefs.getBoolean(PREF_NOTIFY, false)
+            } else {
+                legacyNotifyDefault(prefs.getString(PREF_MODE, null), mode)
+            }
+            return notifyEnabled(mode, stored, OnvifConfig.isEnabled(context))
         }
+
+        /** Pure form of [notifyEnabled] for callers and tests that already know the inputs. */
+        fun notifyEnabled(mode: String, storedNotify: Boolean, onvifEnabled: Boolean): Boolean =
+            onvifEnabled && isMotionDetection(mode, storedNotify)
 
         /** True when the camera must stay on with no viewer (every mode except [MODE_OFF]). */
         fun isEnabled(context: Context): Boolean = when (val mode = modeFor(context)) {

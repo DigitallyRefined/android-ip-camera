@@ -615,7 +615,7 @@ class StreamingServerHelper(
                 null
             }
             val password = if (enableAuth) {
-                InputValidator.validateAndSanitizePassword(rawPassword)
+                InputValidator.validatePassword(rawPassword)
             } else {
                 null
             }
@@ -2284,8 +2284,7 @@ class StreamingServerHelper(
             recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
             recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),
             recordingScheduleActive = ScheduledRecordingPolicy.isActive(context),
-            onvifEnabled = MotionMonitor.isEnabled(context) ||
-                prefs.getBoolean(RtspServer.PREF_ENABLED, false),
+            onvifEnabled = OnvifConfig.isEnabled(context),
             rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false),
             rtspAudio = prefs.getBoolean(RtspServer.PREF_AUDIO, true),
             rtspSubSize = prefs.getString(RtspServer.PREF_SUB_SIZE, null)

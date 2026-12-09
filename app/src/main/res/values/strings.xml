@@ -56,6 +56,8 @@
     <string name="pref_disconnect_associate_summary">Disconnect and delete public URL</string>
     <string name="pref_enable_auth">Enable Authentication</string>
     <string name="pref_enable_auth_summary">Require username/password to access the stream</string>
+    <string name="pref_enable_onvif">Enable ONVIF</string>
+    <string name="pref_enable_onvif_summary">Announce the camera over ONVIF discovery and answer ONVIF control requests, for NVRs such as UniFi Protect and Home Assistant</string>
     <string name="pref_enable_rtsp">Enable RTSP</string>
     <string name="pref_enable_tls">Enable TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
@@ -89,7 +91,7 @@
     <string name="pref_rtsp_category">RTSP / ONVIF</string>
     <string name="pref_rtsp_port">RTSP Port</string>
     <string name="pref_rtsp_port_summary">Port for the RTSP server (default: 8554)</string>
-    <string name="pref_rtsp_summary">Serve the camera at %1$s://[ip_address]:[port]/live (H.264 video, AAC audio) and enable ONVIF discovery/control for VLC, Frigate, NVRs and Home Assistant, using the same username and password</string>
+    <string name="pref_rtsp_summary">Serve the camera at %1$s://[ip_address]:[port]/live (H.264 video, AAC audio) for VLC, Frigate, NVRs and Home Assistant, using the same username and password</string>
     <string name="pref_sponsor_category">Sponsor</string>
     <string name="pref_start_on_boot">Start on Boot</string>
     <string name="pref_start_on_boot_summary">Auto start on Android 13 and older. On Android 14+ a notification will be shown</string>

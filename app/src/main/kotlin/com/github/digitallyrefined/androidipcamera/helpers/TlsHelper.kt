@@ -22,7 +22,12 @@ import javax.net.ssl.SSLServerSocketFactory
  */
 class TlsServerConfig(
     val protocol: String,
-    private val serverSocketFactory: SSLServerSocketFactory
+    private val serverSocketFactory: SSLServerSocketFactory,
+    /**
+     * Versions a listener accepts, best first. Defaults to [protocol] alone; [TlsHelper] passes
+     * the older version alongside the newest one so clients that cannot speak it still connect.
+     */
+    private val protocols: List<String> = listOf(protocol)
 ) {
     /** Binds a TLS listening socket, matching the plain-socket setup used when TLS is disabled. */
     fun createServerSocket(
@@ -35,13 +40,33 @@ class TlsServerConfig(
         // the unbound no-argument variant is not.
         val socket = serverSocketFactory.createServerSocket(port, backlog, address) as SSLServerSocket
         socket.reuseAddress = true
-        // Negotiate only the configured version, like the web server does.
-        socket.enabledProtocols = arrayOf(protocol)
+        // Negotiate the configured version, and any older one this listener also accepts, like
+        // the web server does. Filtering by the socket's own list keeps a version the platform
+        // lacks from throwing here. If none survive, keep the platform defaults instead of
+        // re-adding an unsupported version, which would throw on assignment.
+        val enabled = negotiateTlsProtocols(protocols, socket.supportedProtocols.toSet())
+        if (enabled.isEmpty()) {
+            Log.w(TAG, "Platform supports none of ${protocols.joinToString()}; keeping defaults")
+        } else {
+            socket.enabledProtocols = enabled.toTypedArray()
+        }
         // Don't restrict cipher suites - let the system negotiate.
         socket.soTimeout = soTimeout
         return socket
     }
+
+    private companion object {
+        const val TAG = "TlsServerConfig"
+    }
 }
+
+/**
+ * Versions a listener may actually enable: the requested ones the platform supports, best first.
+ * An empty result means none of them are available; callers must leave the socket defaults alone
+ * rather than assigning a version the platform does not support.
+ */
+internal fun negotiateTlsProtocols(requested: List<String>, supported: Set<String>): List<String> =
+    requested.filter { it in supported }
 
 /**
  * Loads the certificate the web server already uses so RTSP and ONVIF can serve TLS with it:
@@ -149,8 +174,9 @@ object TlsHelper {
                 }.keyManagers
                 val sslContext = SSLContext.getInstance(protocol)
                 sslContext.init(keyManagers, null, null)
-                onLog("Shared TLS certificate loaded (${certFile.name}, $protocol)")
-                return TlsServerConfig(protocol, sslContext.serverSocketFactory)
+                val accepted = acceptedProtocols(protocol)
+                onLog("Shared TLS certificate loaded (${certFile.name}, ${accepted.joinToString(", ")})")
+                return TlsServerConfig(protocol, sslContext.serverSocketFactory, accepted)
             } catch (e: Exception) {
                 lastError = e
                 Log.w(TAG, "TLS $protocol setup failed", e)
@@ -158,6 +184,15 @@ object TlsHelper {
         }
         throw lastError ?: IOException("Failed to create an SSL context")
     }
+
+    /**
+     * Versions a listener accepts for the selected [protocol]. Choosing the newest version means
+     * "this one, or the next best", which is what the preference summary promises; pinning TLS 1.2
+     * is a deliberate choice and stays exact. Clients that speak only TLS 1.2, which includes
+     * plenty of NVR stacks, could not connect at all while 1.3 was the single enabled version.
+     */
+    internal fun acceptedProtocols(protocol: String): List<String> =
+        if (protocol == "TLSv1.3") listOf("TLSv1.3", "TLSv1.2") else listOf(protocol)
 
     private fun generateCertificatePassword(): String {
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"

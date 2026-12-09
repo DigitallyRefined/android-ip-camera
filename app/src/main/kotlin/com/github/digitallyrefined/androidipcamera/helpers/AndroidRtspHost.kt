@@ -24,7 +24,7 @@ internal class AndroidRtspHost(
         if (!prefs.getBoolean("enable_auth", true)) return RtspCredentials.Disabled
         val storage = SecureStorage(context)
         val username = InputValidator.validateAndSanitizeUsername(storage.getSecureString(SecureStorage.KEY_USERNAME, "") ?: "")
-        val password = InputValidator.validateAndSanitizePassword(storage.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
+        val password = InputValidator.validatePassword(storage.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
         return if (username.isNullOrEmpty() || password.isNullOrEmpty()) {
             RtspCredentials.NotConfigured
         } else {
