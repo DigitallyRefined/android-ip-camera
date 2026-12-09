@@ -29,6 +29,8 @@ import com.github.digitallyrefined.androidipcamera.StreamingService
 import com.github.digitallyrefined.androidipcamera.helpers.InputValidator
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
+import com.github.digitallyrefined.androidipcamera.helpers.MotionMonitor
+import com.github.digitallyrefined.androidipcamera.helpers.OnvifConfig
 import com.github.digitallyrefined.androidipcamera.helpers.RecordingsHelper
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
 import com.github.digitallyrefined.androidipcamera.helpers.SecureStorage
@@ -98,7 +100,6 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         companion object {
-            private const val PREF_ONVIF_ENABLED = "onvif_enabled"
             private const val PREF_ONVIF_NAME = "onvif_name"
             private const val PREF_ONVIF_PORT = "onvif_port"
             // Common ports blocked by Chromium/Firefox/Safari (WHATWG Fetch bad port list).
@@ -456,7 +457,16 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            // ONVIF follows the RTSP switch: it advertises the RTSP stream and motion events.
+            // ONVIF has its own switch, but it still needs RTSP or an always-on recording mode
+            // to point at. Restarting the server starts or stops it immediately.
+            findPreference<androidx.preference.TwoStatePreference>(OnvifConfig.PREF_ENABLED)?.apply {
+                setOnPreferenceChangeListener { _, _ ->
+                    restartStreamingServer()
+                    true
+                }
+            }
+
+            // ONVIF name and port apply whenever ONVIF runs, whether from RTSP or a recording mode.
             findPreference<EditTextPreference>(PREF_ONVIF_NAME)?.apply {
                 setOnPreferenceChangeListener { _, _ ->
                     restartStreamingServer()
@@ -985,8 +995,14 @@ class SettingsActivity : AppCompatActivity() {
                 .forEach { findPreference<Preference>(it)?.isVisible = visible }
         }
 
-        private fun setOnvifOptionsVisible(visible: Boolean) {
-            listOf(PREF_ONVIF_ENABLED, PREF_ONVIF_NAME, PREF_ONVIF_PORT)
+        /**
+         * ONVIF can run when RTSP is enabled or an always-on recording mode keeps the camera
+         * available, matching StreamingService.onvifEnabled(). Pass the pending RTSP state while
+         * its switch is changing because the preference has not been saved yet.
+         */
+        private fun setOnvifOptionsVisible(rtspEnabled: Boolean) {
+            val visible = rtspEnabled || MotionMonitor.isEnabled(requireContext())
+            listOf(OnvifConfig.PREF_ENABLED, PREF_ONVIF_NAME, PREF_ONVIF_PORT)
                 .forEach { findPreference<Preference>(it)?.isVisible = visible }
         }
 

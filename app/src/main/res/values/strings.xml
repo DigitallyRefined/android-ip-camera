@@ -53,7 +53,7 @@
     <string name="pref_enable_auth">Enable Authentication</string>
     <string name="pref_enable_auth_summary">Require username/password to access the stream</string>
     <string name="pref_enable_onvif">Enable ONVIF</string>
-    <string name="pref_enable_onvif_summary">Announce the camera over ONVIF discovery and answer ONVIF control requests, for NVRs such as UniFi Protect and Home Assistant. Turn this off to stream over RTSP only.</string>
+    <string name="pref_enable_onvif_summary">Announce the camera over ONVIF discovery and answer ONVIF control requests, for NVRs such as UniFi Protect and Home Assistant. Turn this off to use RTSP and recording without ONVIF.</string>
     <string name="pref_enable_rtsp">Enable RTSP</string>
     <string name="pref_enable_tls">Enable TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
