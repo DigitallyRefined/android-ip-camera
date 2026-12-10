@@ -5665,25 +5665,50 @@ class StreamingService : LifecycleService() {
         eventDetectionJob = lifecycleScope.launch(Dispatchers.IO) {
             while (isActive) {
                 try {
-                    val config = RecordingEventConfig.read(this@StreamingService)
-                    val needed = motionMonitor?.recordingOnMotion == true &&
-                        config.video && config.categories().isNotEmpty()
+                    val prefs = PreferenceManager.getDefaultSharedPreferences(this@StreamingService)
+                    val config = RecordingEventConfig.read(prefs)
+                    val mlEnabled = MlDetectionSettings.enabled(prefs)
+                    val eventNeeded = config.video && config.categories().isNotEmpty()
+                    val needed = captureRunning && (mlEnabled || eventNeeded)
                     if (needed && !eventInferenceBusy.get()) {
                         val frame = motionMonitor?.latestFrame()
                         if (frame != null) {
                             eventInferenceBusy.set(true)
                             mlExecutor.execute {
                                 try {
-                                    if (motionMonitor?.recordingOnMotion != true) return@execute
-                                    val prefs = PreferenceManager.getDefaultSharedPreferences(this@StreamingService)
+                                    if (!captureRunning) return@execute
                                     val result = objectDetector.classify(frame)
                                     if (result is ObjectDetectionEngine.Classification.Success) {
-                                        val labels = DetectionClassPolicy.filter(
-                                            result.detections,
-                                            MlDetectionSettings.confidence(prefs),
-                                            DetectionClassPolicy.classesFor(config.categories()),
+                                        val confidence = MlDetectionSettings.confidence(prefs)
+                                        val eventLabels = if (eventNeeded) {
+                                            DetectionClassPolicy.filter(
+                                                result.detections,
+                                                confidence,
+                                                DetectionClassPolicy.classesFor(config.categories()),
+                                            )
+                                        } else {
+                                            emptyList()
+                                        }
+                                        val alertLabels = if (mlEnabled) {
+                                            DetectionClassPolicy.filter(
+                                                result.detections,
+                                                confidence,
+                                                MlDetectionSettings.allowList(prefs),
+                                            )
+                                        } else {
+                                            emptyList()
+                                        }
+                                        if (eventLabels.isNotEmpty()) {
+                                            handleVideoEvent(
+                                                eventLabels
+                                                    .mapNotNull(DetectionClassPolicy::categoryFor)
+                                                    .distinct(),
+                                            )
+                                        }
+                                        onvifServer?.publishObject(
+                                            (alertLabels + eventLabels).distinct(),
+                                            confidence,
                                         )
-                                        handleVideoEvent(labels.mapNotNull(DetectionClassPolicy::categoryFor).distinct())
                                     }
                                 } finally {
                                     eventInferenceBusy.set(false)

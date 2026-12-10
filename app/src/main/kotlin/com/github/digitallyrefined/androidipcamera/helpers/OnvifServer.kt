@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -110,6 +111,8 @@ class OnvifServer(
         private const val TOPIC_VEHICLE = "tns1:RuleEngine/MyRuleDetector/VehicleDetect"
         /** Home Assistant's "Detected Sound" binary sensor topic. */
         private const val TOPIC_SOUND_HA = "tns1:AudioAnalytics/Audio/DetectedSound"
+        /** How long an object class stays active after its last detection before the false edge. */
+        private const val OBJECT_EVENT_HOLD_MS = 5_000L
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
 
         /**
@@ -177,6 +180,11 @@ class OnvifServer(
     private val resetPool = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "OnvifEventReset").apply { isDaemon = true }
     }
+    /** Object labels currently visible, and the delayed false edge for each HA class topic. */
+    private val objectLock = Any()
+    private val activeObjectLabels = HashSet<String>()
+    private val activeObjectTopics = HashMap<String, String>()
+    private val objectResetFutures = HashMap<String, ScheduledFuture<*>>()
     @Volatile private var motion = false
     @Volatile private var secure = false
     private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -227,6 +235,12 @@ class OnvifServer(
     fun stop() {
         notifyPool?.shutdownNow()
         notifyPool = null
+        synchronized(objectLock) {
+            objectResetFutures.values.forEach { it.cancel(false) }
+            objectResetFutures.clear()
+            activeObjectLabels.clear()
+            activeObjectTopics.clear()
+        }
         resetPool.shutdownNow()
         if (!running) return
         running = false
@@ -251,65 +265,128 @@ class OnvifServer(
         broadcast(motionMessages(active, "Changed", System.currentTimeMillis()))
     }
 
-    /** Publish a momentary object-detection event (one message per detected class). */
+    /**
+     * Publish object-detection state. A class stays active while repeated detections arrive and is
+     * cleared only after [OBJECT_EVENT_HOLD_MS] without a report, so Home Assistant binary sensors
+     * do not pulse off between inference frames.
+     */
     fun publishObject(labels: List<String>, confidence: Int) {
-        if (labels.isEmpty()) return
-        val now = System.currentTimeMillis()
-        val utc = OnvifXml.isoUtc(now)
+        val distinct = labels.distinct()
+        val utc = OnvifXml.isoUtc(System.currentTimeMillis())
         val confidenceText = confidence.coerceIn(0, 100).toString()
-        val generic = labels.distinct().map { label ->
-            notificationMessage(
-                TOPIC_OBJECT,
-                utc,
-                "Changed",
-                listOf(
-                    "VideoSourceConfigurationToken" to "vsc0",
-                    "VideoAnalyticsConfigurationToken" to "vac0",
-                    "Rule" to "ObjectDetectorRule",
-                ),
-                listOf(
-                    "ObjectType" to label,
-                    "Confidence" to confidenceText,
-                    "IsMotion" to "true",
-                ),
-            )
-        }
+        val source = listOf(
+            "VideoSourceConfigurationToken" to "vsc0",
+            "VideoAnalyticsConfigurationToken" to "vac0",
+            "Rule" to "ObjectDetectorRule",
+        )
         // Home Assistant's stock ONVIF integration only maps the MyRuleDetector class topics to
-        // per-class binary sensors. Publish those in addition to the generic topic, with a paired
-        // false edge so the binary sensor returns to off.
+        // per-class binary sensors.
         val haTopics = LinkedHashMap<String, String>()
-        for (label in labels.distinct()) {
+        for (label in distinct) {
             when {
                 label == "person" -> haTopics.putIfAbsent(TOPIC_PERSON, label)
                 label in VEHICLE_LABELS -> haTopics.putIfAbsent(TOPIC_VEHICLE, label)
                 label in PET_LABELS -> haTopics.putIfAbsent(TOPIC_PET, label)
             }
         }
-        val haTrue = haTopics.map { (topic, label) ->
-            notificationMessage(
-                topic,
-                utc,
-                "Changed",
-                listOf("Source" to "vs0"),
-                listOf(
-                    "IsMotion" to "true",
-                    "ObjectType" to label,
-                    "Confidence" to confidenceText,
-                ),
-            )
+
+        val messages = ArrayList<String>()
+        synchronized(objectLock) {
+            for (label in distinct) {
+                if (activeObjectLabels.add(label)) {
+                    messages += notificationMessage(
+                        TOPIC_OBJECT,
+                        utc,
+                        "Changed",
+                        source,
+                        listOf(
+                            "ObjectType" to label,
+                            "Confidence" to confidenceText,
+                            "IsMotion" to "true",
+                        ),
+                    )
+                }
+                scheduleObjectReset("object:$label") {
+                    val cleared = synchronized(objectLock) { activeObjectLabels.remove(label) }
+                    if (cleared) {
+                        broadcast(
+                            listOf(
+                                notificationMessage(
+                                    TOPIC_OBJECT,
+                                    OnvifXml.isoUtc(System.currentTimeMillis()),
+                                    "Changed",
+                                    source,
+                                    listOf(
+                                        "ObjectType" to label,
+                                        "Confidence" to "0",
+                                        "IsMotion" to "false",
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+
+            for ((topic, label) in haTopics) {
+                val previous = activeObjectTopics.put(topic, label)
+                if (previous != label) {
+                    messages += haObjectMessage(topic, label, utc, confidenceText, active = true)
+                }
+                scheduleObjectReset("ha:$topic") {
+                    val cleared = synchronized(objectLock) { activeObjectTopics.remove(topic) }
+                    if (cleared != null) {
+                        broadcast(
+                            listOf(
+                                haObjectMessage(
+                                    topic,
+                                    cleared,
+                                    OnvifXml.isoUtc(System.currentTimeMillis()),
+                                    "0",
+                                    active = false,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
         }
-        val haFalse = haTopics.keys.map { topic ->
-            notificationMessage(
-                topic,
-                utc,
-                "Changed",
-                listOf("Source" to "vs0"),
-                listOf("IsMotion" to "false"),
+        broadcast(messages)
+    }
+
+    private fun haObjectMessage(
+        topic: String,
+        label: String,
+        utc: String,
+        confidence: String,
+        active: Boolean,
+    ): String = notificationMessage(
+        topic,
+        utc,
+        "Changed",
+        listOf("Source" to "vs0"),
+        if (active) {
+            listOf(
+                "IsMotion" to "true",
+                "ObjectType" to label,
+                "Confidence" to confidence,
             )
-        }
-        broadcast(generic + haTrue)
-        if (haFalse.isNotEmpty()) {
-            resetPool.schedule({ broadcast(haFalse) }, 2, java.util.concurrent.TimeUnit.SECONDS)
+        } else {
+            listOf("IsMotion" to "false")
+        },
+    )
+
+    /** Must be called while holding [objectLock]. */
+    private fun scheduleObjectReset(key: String, action: () -> Unit) {
+        objectResetFutures.remove(key)?.cancel(false)
+        try {
+            objectResetFutures[key] = resetPool.schedule(
+                { action() },
+                OBJECT_EVENT_HOLD_MS,
+                TimeUnit.MILLISECONDS,
+            )
+        } catch (_: RejectedExecutionException) {
+            // Server is stopping; no subscriber can receive the clear event.
         }
     }
 
