@@ -223,7 +223,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, SPONSOR_URL.toUri()))
             } catch (e: ActivityNotFoundException) {
-                Toast.makeText(this, getString(R.string.no_web_browser_found), Toast.LENGTH_SHORT).show()
+                Toast.makeText(applicationContext, getString(R.string.no_web_browser_found), Toast.LENGTH_SHORT).show()
             }
         }
         updateSponsorButtonVisibility()
@@ -601,7 +601,7 @@ class MainActivity : AppCompatActivity() {
                     try {
                         startActivity(Intent.createChooser(send, getString(R.string.share_tunnel_url)))
                     } catch (e: Exception) {
-                        Toast.makeText(this, getString(R.string.could_not_share_url, urlToOpen), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(applicationContext, getString(R.string.could_not_share_url, urlToOpen), Toast.LENGTH_SHORT).show()
                     }
                 } else View.OnClickListener { onOpenTunnelTapped() }
             )
@@ -615,13 +615,13 @@ class MainActivity : AppCompatActivity() {
         if (!OpenTunnelConfig.isEnabled(this)) return
         val problem = OpenTunnelConfig.credentialsProblem(this)
         if (problem != null) {
-            Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+            Toast.makeText(applicationContext, problem, Toast.LENGTH_LONG).show()
             startActivity(Intent(this, SettingsActivity::class.java))
             return
         }
         if (!OpenTunnelController.isAvailable) {
             Toast.makeText(
-                this,
+                applicationContext,
                 OpenTunnelController.unavailableReason ?: getString(R.string.open_tunnel_unavailable),
                 Toast.LENGTH_LONG
             ).show()
@@ -656,7 +656,7 @@ class MainActivity : AppCompatActivity() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             val channel = manager.getNotificationChannel("streaming_service_channel")
             if (channel != null && channel.importance == android.app.NotificationManager.IMPORTANCE_NONE) {
-                Toast.makeText(this, getString(R.string.notification_permission_required), Toast.LENGTH_LONG).show()
+                Toast.makeText(applicationContext, getString(R.string.notification_permission_required), Toast.LENGTH_LONG).show()
                 exitApp()
             }
         }
@@ -725,7 +725,7 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == REQUEST_CODE_PERMISSIONS) {
             if (allPermissionsGranted()) {
                 if (!hasAudioPermission()) {
-                    Toast.makeText(this, getString(R.string.microphone_permission_denied), Toast.LENGTH_LONG).show()
+                    Toast.makeText(applicationContext, getString(R.string.microphone_permission_denied), Toast.LENGTH_LONG).show()
                 }
                 startService()
                 if (pendingLocationPermissionRequest) {
@@ -750,7 +750,7 @@ class MainActivity : AppCompatActivity() {
             }
         } else if (requestCode == REQUEST_CODE_LOCATION_PERMISSION) {
             if (!hasLocationPermission()) {
-                Toast.makeText(this, getString(R.string.location_permission_denied), Toast.LENGTH_LONG).show()
+                Toast.makeText(applicationContext, getString(R.string.location_permission_denied), Toast.LENGTH_LONG).show()
             } else {
                 // GPS night mode can now use the foreground location service type and resolve a fix
                 // immediately instead of waiting for the next polling tick.
@@ -837,7 +837,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             runOnUiThread {
-                Toast.makeText(this, getString(R.string.black_screen_hint), Toast.LENGTH_SHORT).show()
+                Toast.makeText(applicationContext, getString(R.string.black_screen_hint), Toast.LENGTH_SHORT).show()
             }
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
