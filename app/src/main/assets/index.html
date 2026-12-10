@@ -903,6 +903,11 @@
                     <span style="vertical-align:middle;" data-i18n="camera.autoGrayscale"></span>
                   </label>
                   <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.autoGrayscaleHint"></div>
+                  <label for="nightLensSelect" style="margin:12px 0 0;" data-i18n="camera.nightLens"></label>
+                  <select id="nightLensSelect" onchange="setNightLens(this.value)" style="margin-top:5px;">
+                    <option value="off" data-i18n="camera.nightLensOff"></option>
+                  </select>
+                  <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="camera.nightLensHint"></div>
                 </div>
 
                 <div id="autoFlashSection"
@@ -2342,6 +2347,7 @@
     let autoNightModeValue = 'off';
     let autoNightSwitching = false;
     let autoGrayscaleFollow = false;
+    let nightLens = null;
     let autoNightDark = null;
     let autoGrayscaleOverride = null;
     let autoNightSightOverride = null;
@@ -2393,6 +2399,7 @@
         grayscaleFollow.checked = autoGrayscaleFollow;
         grayscaleFollow.disabled = !active;
       }
+      renderNightLensOptions(!active);
       updateCameraAeAvailability();
       updateAutoTorchAvailability();
       updateNightGrayscaleAutoHint();
@@ -2460,6 +2467,9 @@
       }
       if (night.grayscaleFollow !== undefined) {
         autoGrayscaleFollow = nightModeTruthy(night.grayscaleFollow);
+      }
+      if (night.lens !== undefined) {
+        nightLens = typeof night.lens === 'string' && night.lens ? night.lens : null;
       }
       if (night.torchMode !== undefined) {
         autoTorchModeValue = normalizeTorchMode(night.torchMode);
@@ -2661,6 +2671,34 @@
       if (checkbox) checkbox.checked = enabled;
       sendControl('auto_night_switching', enabled ? 'true' : 'false');
       updateNightSightAutoHint();
+      setTimeout(() => loadDeviceInfo(true), 800);
+    }
+
+    // Lens used while the automatic trigger says it is dark. The list mirrors the lens picker;
+    // "off" keeps the same lens day and night.
+    function renderNightLensOptions(disabled) {
+      const select = getElById('nightLensSelect');
+      if (!select) return;
+      const off = select.querySelector('option[value="off"]');
+      select.replaceChildren();
+      if (off) select.appendChild(off);
+      appendCameraGroup(select, 'back', t('camera.back'));
+      appendCameraGroup(select, 'front', t('camera.front'));
+      // Keep a stored lens selectable even if this device no longer lists it.
+      if (nightLens && !cameraList.some(camera => camera?.id === nightLens)) {
+        const option = document.createElement('option');
+        option.value = nightLens;
+        option.textContent = nightLens;
+        select.appendChild(option);
+      }
+      select.value = nightLens || 'off';
+      if (disabled !== undefined) select.disabled = !!disabled;
+    }
+
+    function setNightLens(value) {
+      nightLens = value && value !== 'off' ? value : null;
+      renderNightLensOptions();
+      sendControl('night_lens', nightLens || 'off');
       setTimeout(() => loadDeviceInfo(true), 800);
     }
 
@@ -3071,7 +3109,7 @@
         param === 'auto_night_lux' || param === 'auto_night_schedule_start' ||
         param === 'auto_night_schedule_end' || param === 'auto_night_camera_ae_threshold' ||
         param === 'auto_night_camera_ae_exit_luma' ||
-        param === 'night_torch_mode' || param === 'night_grayscale_follow' ||
+        param === 'night_torch_mode' || param === 'night_grayscale_follow' || param === 'night_lens' ||
         param === 'night_grayscale_override' || param === 'night_auto_flash' ||
         param === 'night_auto_flash_seconds' || param.startsWith('osd_') ||
         param === 'overheat_pause_c') return null;

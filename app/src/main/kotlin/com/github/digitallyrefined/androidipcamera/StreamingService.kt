@@ -2343,6 +2343,7 @@ class StreamingService : LifecycleService() {
         val onDemand = onDemandMode()
         if (mode == AutoNightMode.MODE_OFF) {
             autoNightScheduleOn = null
+            nightLensLastDark = null
             AutoNightMode.setCurrentDark(null)
             applyGrayscaleState()
             stopAlwaysTorch()
@@ -2366,6 +2367,10 @@ class StreamingService : LifecycleService() {
             autoNightScheduleOn = null
             AutoNightMode.setCurrentDark(null)
             applyGrayscaleState()
+            // The night lens only needs the trigger's light/dark decision, not a Night-sight
+            // pipeline. Without this, a night lens that has no still pipeline would never switch
+            // back in the morning.
+            if (NightLens.nightCamera(this) != null) applyNightLens(autoNightDecision(mode))
             return
         }
 
@@ -2386,6 +2391,56 @@ class StreamingService : LifecycleService() {
             return
         }
 
+        val shouldBeOn = autoNightDecision(mode) ?: run {
+            autoNightScheduleOn = null
+            AutoNightMode.setCurrentDark(null)
+            applyGrayscaleState()
+            return
+        }
+        // A decision can be computed just as the last On demand viewer leaves. Never re-arm night
+        // mode from that stale decision: the idle reset below/after the stop must win.
+        if (mode == AutoNightMode.MODE_CAMERA_AE && onDemand && !onDemandCameraInUse()) {
+            autoNightScheduleOn = null
+            AutoNightMode.setCurrentDark(null)
+            applyGrayscaleState()
+            return
+        }
+        autoNightScheduleOn = shouldBeOn
+        AutoNightMode.setCurrentDark(shouldBeOn)
+        applyGrayscaleState()
+        applyNightLens(shouldBeOn)
+        if (overheatPaused) {
+            stopAlwaysTorch()
+            return
+        }
+        // Reconcile a day transition before releasing a torch suppression. Otherwise ending an
+        // always/motion flash at dawn would briefly re-arm the night stills that auto switching is
+        // about to turn off.
+        if (!shouldBeOn && AutoNightMode.isSwitchingEnabled(this) && nightModeSelected) {
+            setNightModeSelected(false)
+        }
+        // In On demand the torch only runs while the camera session is active. Camera always on
+        // keeps its camera running, so the torch still follows the whole dark period there.
+        val cameraActive = !onDemand || onDemandCameraInUse()
+        if (NightMode.torchMode(this) == NightMode.TORCH_MODE_ALWAYS && shouldBeOn && cameraActive) {
+            startAlwaysTorch()
+        } else {
+            stopAlwaysTorch()
+        }
+        // On demand with the dark torch selected: wait for a camera session instead of turning on
+        // night stills first. The next viewer starts normal video and the torch lit by the loop.
+        if (NightMode.torchMode(this) == NightMode.TORCH_MODE_ALWAYS && onDemand && shouldBeOn) return
+        if (!AutoNightMode.isSwitchingEnabled(this)) return
+        if (shouldBeOn == nightModeSelected) return
+        Log.i(TAG, "Auto night mode ($mode): turning night mode ${if (shouldBeOn) "on" else "off"}")
+        setNightModeSelected(shouldBeOn)
+    }
+
+    /**
+     * The automatic trigger's light/dark decision for [mode] (true = dark), or null while the
+     * trigger has no usable input yet (no location fix, no light reading, no camera telemetry).
+     */
+    private fun autoNightDecision(mode: String): Boolean? {
         val gpsNight = if (AutoNightMode.modeIncludesGps(mode)) {
             val location = AutoNightMode.resolveLocation(this)
             if (location == null) {
@@ -2416,7 +2471,7 @@ class StreamingService : LifecycleService() {
         }
 
         val now = System.currentTimeMillis()
-        val shouldBeOn = when (mode) {
+        return when (mode) {
             AutoNightMode.MODE_SCHEDULE -> AutoNightMode.scheduleNight(
                 now,
                 AutoNightMode.scheduleStartMinutes(this),
@@ -2428,48 +2483,39 @@ class StreamingService : LifecycleService() {
                 AutoNightMode.cameraAeExitLuma(this),
             )
             else -> AutoNightMode.shouldBeNight(mode, gpsNight, luxNight)
-        } ?: run {
-            autoNightScheduleOn = null
-            AutoNightMode.setCurrentDark(null)
-            applyGrayscaleState()
+        }
+    }
+
+    /** Last light/dark decision the night lens acted on; it switches only on transitions. */
+    @Volatile
+    private var nightLensLastDark: Boolean? = null
+
+    /**
+     * Switches to the configured night lens when the trigger turns dark and back to the previous
+     * lens when it turns light. Acting only on transitions keeps a lens picked by hand during the
+     * night until the next transition.
+     */
+    private fun applyNightLens(dark: Boolean?) {
+        if (dark == null || nightLensLastDark == dark) return
+        nightLensLastDark = dark
+        val nightCamera = NightLens.nightCamera(this) ?: return
+        val current = PreferenceManager.getDefaultSharedPreferences(this)
+            .getString(PREF_CAMERA_ID, null) ?: camId()
+        val switch = NightLens.decide(dark, current, nightCamera, NightLens.dayCamera(this))
+        if (switch == null) {
+            // Light again but the night lens is no longer selected: the user chose a lens by hand.
+            if (!dark) NightLens.setDayCamera(this, null)
             return
         }
-        // A decision can be computed just as the last On demand viewer leaves. Never re-arm night
-        // mode from that stale decision: the idle reset below/after the stop must win.
-        if (mode == AutoNightMode.MODE_CAMERA_AE && onDemand && !onDemandCameraInUse()) {
-            autoNightScheduleOn = null
-            AutoNightMode.setCurrentDark(null)
-            applyGrayscaleState()
-            return
-        }
-        autoNightScheduleOn = shouldBeOn
-        AutoNightMode.setCurrentDark(shouldBeOn)
-        applyGrayscaleState()
-        if (overheatPaused) {
-            stopAlwaysTorch()
-            return
-        }
-        // Reconcile a day transition before releasing a torch suppression. Otherwise ending an
-        // always/motion flash at dawn would briefly re-arm the night stills that auto switching is
-        // about to turn off.
-        if (!shouldBeOn && AutoNightMode.isSwitchingEnabled(this) && nightModeSelected) {
-            setNightModeSelected(false)
-        }
-        // In On demand the torch only runs while the camera session is active. Camera always on
-        // keeps its camera running, so the torch still follows the whole dark period there.
-        val cameraActive = !onDemand || onDemandCameraInUse()
-        if (NightMode.torchMode(this) == NightMode.TORCH_MODE_ALWAYS && shouldBeOn && cameraActive) {
-            startAlwaysTorch()
+        NightLens.setDayCamera(this, switch.rememberDay)
+        val message = if (dark) {
+            "Night lens: dark, switching camera $current -> ${switch.target}"
         } else {
-            stopAlwaysTorch()
+            "Night lens: light, switching camera back $current -> ${switch.target}"
         }
-        // On demand with the dark torch selected: wait for a camera session instead of turning on
-        // night stills first. The next viewer starts normal video and the torch lit by the loop.
-        if (NightMode.torchMode(this) == NightMode.TORCH_MODE_ALWAYS && onDemand && shouldBeOn) return
-        if (!AutoNightMode.isSwitchingEnabled(this)) return
-        if (shouldBeOn == nightModeSelected) return
-        Log.i(TAG, "Auto night mode ($mode): turning night mode ${if (shouldBeOn) "on" else "off"}")
-        setNightModeSelected(shouldBeOn)
+        Log.i(TAG, message)
+        onLog?.invoke(message)
+        handleRemoteControl("camera", switch.target)
     }
 
     /**
@@ -4164,6 +4210,26 @@ class StreamingService : LifecycleService() {
                 applyGrayscaleState()
                 Log.i(TAG, "Grayscale night mode=$next " +
                     "glPipe=${glPipe != null} cameraXGlPipe=${cameraXGlPipe != null}")
+            }
+            // Lens to use while the automatic trigger says it is dark ("off" or empty disables it).
+            "night_lens" -> {
+                val next = NightLens.normalize(value)
+                val previous = NightLens.nightCamera(this)
+                if (next == null && previous != null) {
+                    // Turning the feature off at night: go back to the lens it replaced.
+                    val current = prefs.getString(PREF_CAMERA_ID, null) ?: camId()
+                    val restore = NightLens.dayCamera(this)
+                    NightLens.setNightCamera(this, null)
+                    nightLensLastDark = null
+                    if (current == previous && restore != null && restore != previous) {
+                        handleRemoteControl("camera", restore)
+                    }
+                } else {
+                    NightLens.setNightCamera(this, next)
+                    nightLensLastDark = null
+                    lifecycleScope.launch(Dispatchers.IO) { evaluateAutoNightMode() }
+                }
+                Log.i(TAG, "Night lens=${next ?: "off"}")
             }
             "night_grayscale_follow" -> {
                 val next = when (value.lowercase()) {
