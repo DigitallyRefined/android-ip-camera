@@ -25,7 +25,7 @@ class MotionZonesTest {
     }
 
     @Test
-    fun `arm schedule wraps midnight and honours the day mask`() {
+    fun `schedule wraps midnight and honours the day mask`() {
         // Monday 23:30, armed 22:00-06:00.
         assertTrue(MotionArmingPolicy.isArmed(true, true, 22 * 60, 6 * 60, 23 * 60 + 30, 127, 0))
         // Tuesday 02:00 is still inside the wrapped window.

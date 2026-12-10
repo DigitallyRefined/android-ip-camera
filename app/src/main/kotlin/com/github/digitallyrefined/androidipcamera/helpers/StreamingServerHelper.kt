@@ -1643,11 +1643,11 @@ class StreamingServerHelper(
         val audioGain: String,
         val snapshotRes: String,
         val motionDetectionEnabled: Boolean,
-        /** Independent Notify on motion switch (forced on for Motion clips, off for On demand). */
+        /** Independent Notify on motion switch (off for On demand). */
         val notifyOnMotion: Boolean,
         val motionSensitivity: String,
         val motionRecordStopDelay: String,
-        /** Motion zones and the arm schedule/cooldown that gate detection events. */
+        /** Motion zones and the schedule/cooldown that gate detection events. */
         val motionZones: List<MotionZone>,
         val motionArmSchedule: Boolean,
         val motionArmStart: String,
@@ -1693,6 +1693,7 @@ class StreamingServerHelper(
         val ftpLastError: String?,
         val ftpLastUploaded: String?,
         val recordingMode: String,
+        val recordingEvents: RecordingEventConfig,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
         /** Scheduled recording window (daily, day-masked). */
@@ -1899,6 +1900,7 @@ class StreamingServerHelper(
                 put("ftpLastError", settings.ftpLastError ?: JSONObject.NULL)
                 put("ftpLastUploaded", settings.ftpLastUploaded ?: JSONObject.NULL)
                 put("recordingMode", settings.recordingMode)
+                put("recordingEvents", settings.recordingEvents.toJsonObject())
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
                 put("recordingScheduleStart", settings.recordingScheduleStart)
@@ -2272,6 +2274,7 @@ class StreamingServerHelper(
             ftpLastError = FtpSettings.lastError(prefs),
             ftpLastUploaded = FtpSettings.lastUploaded(prefs),
             recordingMode = MotionMonitor.modeFor(context),
+            recordingEvents = RecordingEventConfig.read(prefs),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,
                 MotionMonitor.DEFAULT_SEGMENT_MINUTES.toString()

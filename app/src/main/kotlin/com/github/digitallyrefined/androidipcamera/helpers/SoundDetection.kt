@@ -143,6 +143,16 @@ internal class SoundMonitor(
     private var lastLabel: String? = null
     private var lastLabelAtMs = 0L
     private var lastScore = 0f
+    @Volatile private var eventClassificationNeeded =
+        RecordingEventConfig.read(context).needsSoundClassification()
+
+    private fun classificationNeeded(): Boolean =
+        SoundDetectionSettings.classification(context) || eventClassificationNeeded
+
+    fun onSettingsChanged() {
+        eventClassificationNeeded = RecordingEventConfig.read(context).needsSoundClassification()
+        refresh()
+    }
 
     fun refresh() {
         val enabled = SoundDetectionSettings.enabled(context)
@@ -153,7 +163,7 @@ internal class SoundMonitor(
             microphone.detachPcm(listener)
             attached = false
         }
-        if (!SoundDetectionSettings.classification(context)) {
+        if (!classificationNeeded()) {
             classifier?.close()
             classifier = null
             lastLabel = null
@@ -181,7 +191,7 @@ internal class SoundMonitor(
     override fun onPcm(data: ByteArray, length: Int, sampleRateHz: Int) {
         if (!SoundDetectionSettings.enabled(context)) return
         try {
-            if (SoundDetectionSettings.classification(context)) {
+            if (classificationNeeded()) {
                 classifierOrNull()?.feed(data, length, sampleRateHz)
             }
             val rms = SoundDetectionPolicy.rmsPercent(data, length)

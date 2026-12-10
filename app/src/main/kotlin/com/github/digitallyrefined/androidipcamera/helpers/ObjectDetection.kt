@@ -18,8 +18,13 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One camera frame retained for object detection. */
-class AnalysisFrame(val nv21: ByteArray, val width: Int, val height: Int)
+/** One camera frame retained for object detection (NV21 or a still JPEG). */
+class AnalysisFrame(
+    val nv21: ByteArray? = null,
+    val width: Int,
+    val height: Int,
+    val jpeg: ByteArray? = null,
+)
 
 /** Persisted ML object-detection settings. */
 object MlDetectionSettings {
@@ -66,6 +71,21 @@ object DetectionClassPolicy {
                 else -> includeVehicles
             }
         }
+
+    /** Maps a COCO label to the coarse event category used by recording triggers and filenames. */
+    fun categoryFor(label: String): RecordingEventCategory? {
+        val key = label.lowercase()
+        return when {
+            key in PERSON_CLASSES -> RecordingEventCategory.PERSON
+            key in PET_CLASSES -> RecordingEventCategory.ANIMAL
+            key in VEHICLE_CLASSES -> RecordingEventCategory.VEHICLE
+            else -> null
+        }
+    }
+
+    /** The detector classes needed for the selected event categories. */
+    fun classesFor(categories: Set<RecordingEventCategory>): List<String> =
+        ALLOWED_CLASSES.filter { categoryFor(it) in categories }
 
     data class Detection(val label: String, val score: Float)
 
@@ -163,16 +183,19 @@ class ObjectDetectionEngine(
             created
         } catch (e: Throwable) {
             initFailed = true
-            warnOnce("Object detector unavailable (${e.javaClass.simpleName}: ${e.message}); gate disabled")
+            warnOnce("Object detector unavailable (${e.javaClass.simpleName}: ${e.message}); gate disabled", e)
             null
         }
     }
 
     internal fun decodeScaled(frame: AnalysisFrame): Bitmap? {
-        val yuv = YuvImage(frame.nv21, ImageFormat.NV21, frame.width, frame.height, null)
-        val jpeg = ByteArrayOutputStream()
-        yuv.compressToJpeg(Rect(0, 0, frame.width, frame.height), 85, jpeg)
-        val bytes = jpeg.toByteArray()
+        val bytes = frame.jpeg ?: run {
+            val nv21 = frame.nv21 ?: return null
+            val yuv = YuvImage(nv21, ImageFormat.NV21, frame.width, frame.height, null)
+            val jpeg = ByteArrayOutputStream()
+            yuv.compressToJpeg(Rect(0, 0, frame.width, frame.height), 85, jpeg)
+            jpeg.toByteArray()
+        }
         val options = BitmapFactory.Options().apply {
             var sample = 1
             while (frame.width / sample > 640 || frame.height / sample > 640) sample *= 2
@@ -194,11 +217,11 @@ class ObjectDetectionEngine(
         }
     }
 
-    private fun warnOnce(message: String) {
+    private fun warnOnce(message: String, error: Throwable? = null) {
         val now = System.currentTimeMillis()
         if (now - lastWarnMs < 60_000) return
         lastWarnMs = now
-        Log.w(TAG, message)
+        if (error != null) Log.w(TAG, message, error) else Log.w(TAG, message)
     }
 
     companion object {

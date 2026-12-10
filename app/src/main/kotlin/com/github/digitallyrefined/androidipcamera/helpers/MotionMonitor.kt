@@ -24,7 +24,7 @@ import java.util.Locale
 class MotionMonitor(
     private val context: Context,
     private val onMotion: (Boolean) -> Unit,
-    /** Session-level ON/OFF: one call pair per visit, after the arm schedule and cooldown. */
+    /** Session-level ON/OFF: one call pair per visit, after the schedule and cooldown. */
     private val onSession: (Boolean) -> Unit = {},
 ) {
     companion object {
@@ -76,6 +76,7 @@ class MotionMonitor(
         private const val TAG = "MotionMonitor"
         private const val SAMPLE_INTERVAL_MS = 200L
         private const val ML_FRAME_INTERVAL_MS = 750L
+        private const val JPEG_ANALYSIS_INTERVAL_MS = 2_000L
 
         /** Returns the canonical mode name, or null when [raw] is not a known mode. */
         fun normalizeMode(raw: String?): String? = when (raw?.trim()?.lowercase(Locale.US)) {
@@ -125,25 +126,34 @@ class MotionMonitor(
         }
 
         /**
-         * The effective Notify on motion state. Motion clips forces it on, On demand forces it off,
-         * and the other modes use the stored switch. Notifications are delivered through ONVIF, so
-         * they are never effective while its switch is off.
+         * The effective Notify on motion state. On demand forces it off; the other modes use the
+         * stored switch. Notifications are delivered through ONVIF, so they are never effective
+         * while its switch is off.
          */
         fun notifyEnabled(context: Context): Boolean {
             val mode = modeFor(context)
             if (mode == MODE_OFF) return false
+            return notifyEnabled(mode, storedNotifyEnabled(context), OnvifConfig.isEnabled(context))
+        }
+
+        /**
+         * The stored Notify on motion state without the ONVIF delivery gate. Motion detection for
+         * recording and the motion torch must keep working even when ONVIF is switched off.
+         */
+        fun storedNotifyEnabled(context: Context): Boolean {
+            val mode = modeFor(context)
+            if (mode == MODE_OFF) return false
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val stored = if (prefs.contains(PREF_NOTIFY)) {
+            return if (prefs.contains(PREF_NOTIFY)) {
                 prefs.getBoolean(PREF_NOTIFY, false)
             } else {
                 legacyNotifyDefault(prefs.getString(PREF_MODE, null), mode)
             }
-            return notifyEnabled(mode, stored, OnvifConfig.isEnabled(context))
         }
 
         /** Pure form of [notifyEnabled] for callers and tests that already know the inputs. */
         fun notifyEnabled(mode: String, storedNotify: Boolean, onvifEnabled: Boolean): Boolean =
-            onvifEnabled && isMotionDetection(mode, storedNotify)
+            onvifEnabled && mode != MODE_OFF && storedNotify
 
         /** True when the camera must stay on with no viewer (every mode except [MODE_OFF]). */
         fun isEnabled(context: Context): Boolean = when (val mode = modeFor(context)) {
@@ -154,7 +164,7 @@ class MotionMonitor(
 
         /** True when the selected mode and notification switch run motion detection. */
         fun motionDetectionEnabled(context: Context): Boolean =
-            isMotionDetection(modeFor(context), notifyEnabled(context))
+            isMotionDetection(modeFor(context), storedNotifyEnabled(context))
     }
 
     private val prefs get() = PreferenceManager.getDefaultSharedPreferences(context)
@@ -171,6 +181,11 @@ class MotionMonitor(
         Thread(r, "MotionSession").apply { isDaemon = true }
     }
     @Volatile private var reportedMotion = false
+    /** True when either the alert gate or a record-on-event video class needs colour frames. */
+    @Volatile private var analysisFramesEnabled = analysisFramesNeeded()
+
+    private fun analysisFramesNeeded(): Boolean =
+        MlDetectionSettings.enabled(context) || RecordingEventConfig.read(context).needsObjectDetection()
 
     init {
         refreshZoneMask()
@@ -290,7 +305,7 @@ class MotionMonitor(
     }
 
     /** Frame-difference motion detection is active for recording or notifications. */
-    val motionDetection get() = isMotionDetection(mode, notifyEnabled(context))
+    val motionDetection get() = isMotionDetection(mode, storedNotifyEnabled(context))
 
     /** Motion starts a clip (the "Motion clips" mode). */
     val recordingOnMotion get() = mode == MODE_MOTION
@@ -322,7 +337,7 @@ class MotionMonitor(
     @Synchronized
     fun processFrame(image: ImageProxy) {
         // Keep a colour frame for the ML gate at a low rate; motion detection itself only needs luma.
-        if (MlDetectionSettings.enabled(context)) {
+        if (analysisFramesEnabled) {
             val now = System.currentTimeMillis()
             if (now - latestFrameAtMs >= ML_FRAME_INTERVAL_MS) {
                 try {
@@ -358,7 +373,7 @@ class MotionMonitor(
     /** Camera1 path: NV21 preview frames (luma is the first width*height bytes). */
     @Synchronized
     fun processNv21Frame(nv21: ByteArray, width: Int, height: Int) {
-        if (MlDetectionSettings.enabled(context)) {
+        if (analysisFramesEnabled) {
             val now = System.currentTimeMillis()
             if (now - latestFrameAtMs >= ML_FRAME_INTERVAL_MS) {
                 latestFrame = AnalysisFrame(nv21.copyOf(), width, height)
@@ -395,6 +410,15 @@ class MotionMonitor(
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+            if (analysisFramesEnabled && now - latestFrameAtMs >= JPEG_ANALYSIS_INTERVAL_MS &&
+                bounds.outWidth > 0 && bounds.outHeight > 0) {
+                latestFrame = AnalysisFrame(
+                    width = bounds.outWidth,
+                    height = bounds.outHeight,
+                    jpeg = jpeg,
+                )
+                latestFrameAtMs = now
+            }
             var sample = 1
             while (bounds.outWidth / sample > 320 || bounds.outHeight / sample > 180) sample *= 2
             val options = BitmapFactory.Options().apply {
@@ -446,8 +470,14 @@ class MotionMonitor(
         detector.reset()
     }
 
+    /** Recompute whether colour frames should be retained for detection. */
+    fun refreshAnalysisFrames() {
+        analysisFramesEnabled = analysisFramesNeeded()
+    }
+
     /** Apply a live setting change: re-seed after a mode switch and end an active event when off. */
     fun onSettingsChanged() {
+        analysisFramesEnabled = analysisFramesNeeded()
         refreshZoneMask()
         if (!motionDetection) {
             if (sessionTracker.close()) {

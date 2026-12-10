@@ -21,7 +21,7 @@ data class ModelSpec(
 
 /**
  * On-demand model home: downloads a model once, verifies its SHA-256 and exact size, and keeps the
- * verified file in app-private storage. Models are not bundled in the APK.
+ * verified file in app-private no-backup storage. Models are not bundled in the APK.
  */
 class ModelStore(
     context: Context,
@@ -29,7 +29,7 @@ class ModelStore(
     private val onState: (ModelState) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
-    private val dir = File(appContext.filesDir, "models")
+    private val dir = File(appContext.noBackupFilesDir, "models")
     private val file = File(dir, spec.fileName)
     private val partFile = File(dir, "${spec.fileName}.part")
     private val downloading = AtomicBoolean(false)
