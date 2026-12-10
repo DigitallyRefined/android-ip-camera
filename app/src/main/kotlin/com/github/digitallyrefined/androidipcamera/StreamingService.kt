@@ -1031,15 +1031,8 @@ class StreamingService : LifecycleService() {
             val host = ListenInterface.specificIpv4(this) ?: "127.0.0.1"
             if (!TlsHelper.isEnabled(this)) return formatHostPort(host, port)
 
-            val configuredVersion = TlsHelper.tlsVersion(this)
-            val actualVersion = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && configuredVersion != "1.2") {
-                // TlsHelper falls back to TLS 1.2 on Android 9 and older.
-                "1.2"
-            } else {
-                configuredVersion
-            }
             return try {
-                val bridge = LocalTlsBridge(host, port, actualVersion) { message ->
+                val bridge = LocalTlsBridge(host, port) { message ->
                     Log.i(TAG, "OpenTunnel: $message")
                 }
                 bridge.start()

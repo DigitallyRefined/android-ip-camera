@@ -93,8 +93,6 @@
     <string name="pref_streaming_port_summary">网页与推流服务端口（默认：4444）</string>
     <string name="pref_test_certificate">测试证书配置</string>
     <string name="pref_test_certificate_summary">验证您的证书配置是否有效</string>
-    <string name="pref_tls_version">TLS 版本</string>
-    <string name="pref_tls_version_summary">自动使用系统最新 TLS 或强制使用 TLS 1.2</string>
     <string name="pref_tunnel_status">隧道状态</string>
     <string name="pref_tunnel_status_summary">未注册</string>
     <string name="pref_username">用户名</string>
@@ -156,9 +154,5 @@
     <string name="sponsor">赞助</string>
     <string name="streaming_active">推流中</string>
     <string name="switch_camera">切换摄像头</string>
-    <string-array name="tls_version_entries">
-        <item>自动（Android 10+ 使用 TLS 1.3，否则使用 TLS 1.2）</item>
-        <item>TLS 1.2</item>
-    </string-array>
     <string name="toggle_preview">切换预览</string>
 </resources>
