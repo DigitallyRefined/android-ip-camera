@@ -27,7 +27,6 @@ import javax.net.ssl.X509TrustManager
 class LocalTlsBridge(
     private val upstreamHost: String,
     private val upstreamPort: Int,
-    private val tlsVersion: String,
     private val onLog: (String) -> Unit = {}
 ) {
     private val tag = "LocalTlsBridge"
@@ -38,8 +37,6 @@ class LocalTlsBridge(
 
     val port: Int
         get() = serverSocket?.localPort ?: -1
-
-    private val protocol: String = if (tlsVersion == "1.2") "TLSv1.2" else "TLSv1.3"
 
     // Deliberately trusts any certificate: this client only ever connects to the camera's own
     // server on 127.0.0.1, whose self-signed certificate is generated on the device.
@@ -97,7 +94,12 @@ class LocalTlsBridge(
             val ssl = sslContext.socketFactory.createSocket(upstreamHost, upstreamPort) as SSLSocket
             upstream = ssl
             sockets.add(ssl)
-            ssl.enabledProtocols = arrayOf(protocol)
+            // Negotiate automatically, preferring TLS 1.3 and accepting TLS 1.2 where supported.
+            val supported = ssl.supportedProtocols.toSet()
+            val enabled = TLS_PROTOCOLS.filter { it in supported }
+            if (enabled.isNotEmpty()) {
+                ssl.enabledProtocols = enabled.toTypedArray()
+            }
             ssl.soTimeout = 15_000
             ssl.startHandshake()
             ssl.soTimeout = 0
@@ -140,5 +142,6 @@ class LocalTlsBridge(
 
     companion object {
         private const val DEFAULT_BUFFER_SIZE = 16 * 1024
+        private val TLS_PROTOCOLS = listOf("TLSv1.3", "TLSv1.2")
     }
 }
