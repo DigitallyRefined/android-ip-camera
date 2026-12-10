@@ -196,7 +196,7 @@ class SettingsActivity : AppCompatActivity() {
                         startActivity(RelaunchReceiver.fullScreenIntentPermissionIntent(requireContext()))
                     } catch (e: Exception) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             e.message ?: getString(R.string.settings_full_screen_permission_title),
                             Toast.LENGTH_LONG
                         ).show()
@@ -274,7 +274,7 @@ class SettingsActivity : AppCompatActivity() {
                 setOnPreferenceChangeListener { _, newValue ->
                     val username = newValue.toString()
                     if (username.isNotEmpty() && !InputValidator.isValidUsername(username)) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_username_invalid),
                             Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
@@ -315,7 +315,7 @@ class SettingsActivity : AppCompatActivity() {
 
                     if (!InputValidator.isValidPassword(password)) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_password_invalid),
                             Toast.LENGTH_LONG
                         ).show()
@@ -343,7 +343,7 @@ class SettingsActivity : AppCompatActivity() {
                     val port = portStr.toIntOrNull()
                     if (port == null || port !in 1..65535) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_port_invalid),
                             Toast.LENGTH_LONG
                         ).show()
@@ -351,18 +351,18 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     if (port in BROWSER_BLOCKED_PORTS) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_port_blocked_by_browser, port),
                             Toast.LENGTH_LONG
                         ).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (isRtspEnabled() && port == configuredRtspPort()) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_port_used_by_rtsp), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_port_used_by_rtsp), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (isRtspEnabled() && port == configuredOnvifPort()) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_port_used_by_onvif), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_port_used_by_onvif), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     summary = getString(R.string.settings_port_value, port)
@@ -403,19 +403,19 @@ class SettingsActivity : AppCompatActivity() {
                 setOnPreferenceChangeListener { _, newValue ->
                     val enabled = newValue as Boolean
                     if (enabled && configuredRtspPort() == configuredHttpPort()) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_rtsp_port_differs_streaming),
                             Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (enabled && configuredRtspPort() == configuredOnvifPort()) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_rtsp_port_differs_onvif),
                             Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (enabled && configuredOnvifPort() == configuredHttpPort()) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_onvif_port_differs_streaming),
                             Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
@@ -444,15 +444,15 @@ class SettingsActivity : AppCompatActivity() {
                 setOnPreferenceChangeListener { _, newValue ->
                     val port = newValue.toString().toIntOrNull()
                     if (port == null || port !in 1..65535) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_port_invalid), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_port_invalid), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (port == configuredHttpPort()) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_rtsp_port_differs_streaming), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_rtsp_port_differs_streaming), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (isRtspEnabled() && port == configuredOnvifPort()) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_rtsp_port_differs_onvif), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_rtsp_port_differs_onvif), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     summary = getString(R.string.settings_port_value, port)
@@ -494,15 +494,15 @@ class SettingsActivity : AppCompatActivity() {
                 setOnPreferenceChangeListener { _, newValue ->
                     val port = newValue.toString().toIntOrNull()
                     if (port == null || port !in 1..65535) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_port_invalid), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_port_invalid), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (port == configuredHttpPort()) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_onvif_port_differs_streaming), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_onvif_port_differs_streaming), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     if (port == configuredRtspPort()) {
-                        Toast.makeText(requireContext(), getString(R.string.settings_onvif_port_differs_rtsp), Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, getString(R.string.settings_onvif_port_differs_rtsp), Toast.LENGTH_LONG).show()
                         return@setOnPreferenceChangeListener false
                     }
                     summary = getString(R.string.settings_port_value, port)
@@ -523,7 +523,7 @@ class SettingsActivity : AppCompatActivity() {
                     val password = newValue.toString()
                     if (!InputValidator.isValidCertificatePassword(password)) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_certificate_password_too_long),
                             Toast.LENGTH_LONG
                         ).show()
@@ -533,7 +533,7 @@ class SettingsActivity : AppCompatActivity() {
                     // Basic validation - check if password is not empty for certificate usage
                     if (password.isEmpty()) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_certificate_password_required),
                             Toast.LENGTH_LONG
                         ).show()
@@ -543,7 +543,7 @@ class SettingsActivity : AppCompatActivity() {
                     // Store securely only; do not persist plaintext in SharedPreferences
                     secureStorage.putSecureString(SecureStorage.KEY_CERT_PASSWORD, password)
                     Toast.makeText(
-                        requireContext(),
+                        requireContext().applicationContext,
                         getString(R.string.settings_certificate_password_saved),
                         Toast.LENGTH_SHORT
                     ).show()
@@ -589,7 +589,7 @@ class SettingsActivity : AppCompatActivity() {
                         remove(RecordingsHelper.PREF_RECORDING_STORAGE_URI)
                     }
                     findPreference<Preference>("recording_storage_uri")?.summary = recordingStorageSummary()
-                    Toast.makeText(requireContext(),
+                    Toast.makeText(requireContext().applicationContext,
                         getString(R.string.settings_recordings_saved_to, RecordingsHelper.DEFAULT_RELATIVE_PATH),
                         Toast.LENGTH_SHORT).show()
                     true
@@ -604,7 +604,7 @@ class SettingsActivity : AppCompatActivity() {
                     val certPassword = secureStorage.getSecureString(SecureStorage.KEY_CERT_PASSWORD, "")
 
                     if (certPassword.isNullOrEmpty()) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_certificate_password_missing),
                             Toast.LENGTH_LONG).show()
                         return@setOnPreferenceClickListener true
@@ -625,11 +625,11 @@ class SettingsActivity : AppCompatActivity() {
                     }
 
                     if (isValid) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_certificate_valid),
                             Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_certificate_invalid),
                             Toast.LENGTH_LONG).show()
                     }
@@ -645,7 +645,7 @@ class SettingsActivity : AppCompatActivity() {
                 setOnPreferenceChangeListener { _, newValue ->
                     if (newValue == true) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_thank_you_donation),
                             Toast.LENGTH_SHORT
                         ).show()
@@ -690,7 +690,7 @@ class SettingsActivity : AppCompatActivity() {
                         )
                         if (wasRegistered) {
                             Toast.makeText(
-                                requireContext(),
+                                requireContext().applicationContext,
                                 getString(R.string.settings_opentunnel_disconnected),
                                 Toast.LENGTH_SHORT
                             ).show()
@@ -711,7 +711,7 @@ class SettingsActivity : AppCompatActivity() {
                         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                 }
                 onReadOnlyClick = {
-                    Toast.makeText(requireContext(), registeredServerMessage(), Toast.LENGTH_LONG).show()
+                    Toast.makeText(requireContext().applicationContext, registeredServerMessage(), Toast.LENGTH_LONG).show()
                 }
                 setOnPreferenceChangeListener { _, newValue ->
                     val raw = newValue?.toString().orEmpty().trim()
@@ -720,7 +720,7 @@ class SettingsActivity : AppCompatActivity() {
                     if ((status.registered || status.hasFiles) &&
                         normalized != OpenTunnelConfig.apiUrl(requireContext())) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             registeredServerMessage(),
                             Toast.LENGTH_LONG
                         ).show()
@@ -734,7 +734,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                     if (normalized == null) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_opentunnel_url_invalid),
                             Toast.LENGTH_LONG
                         ).show()
@@ -763,12 +763,12 @@ class SettingsActivity : AppCompatActivity() {
                 setOnPreferenceClickListener {
                     val problem = OpenTunnelConfig.credentialsProblem(requireContext())
                     if (problem != null) {
-                        Toast.makeText(requireContext(), problem, Toast.LENGTH_LONG).show()
+                        Toast.makeText(requireContext().applicationContext, problem, Toast.LENGTH_LONG).show()
                         return@setOnPreferenceClickListener true
                     }
                     if (!OpenTunnelController.isAvailable) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             OpenTunnelController.unavailableReason ?: getString(R.string.open_tunnel_unavailable),
                             Toast.LENGTH_LONG
                         ).show()
@@ -784,7 +784,7 @@ class SettingsActivity : AppCompatActivity() {
                         Intent(requireContext(), StreamingService::class.java).setAction(action)
                     )
                     Toast.makeText(
-                        requireContext(),
+                        requireContext().applicationContext,
                         if (registered) getString(R.string.settings_opentunnel_connecting) else getString(R.string.settings_opentunnel_registering),
                         Toast.LENGTH_SHORT
                     ).show()
@@ -804,7 +804,7 @@ class SettingsActivity : AppCompatActivity() {
                                 )
                             )
                             Toast.makeText(
-                                requireContext(),
+                                requireContext().applicationContext,
                                 getString(R.string.settings_opentunnel_disconnecting),
                                 Toast.LENGTH_SHORT
                             ).show()
@@ -898,7 +898,7 @@ class SettingsActivity : AppCompatActivity() {
 
                     // Enhanced certificate validation
                     if (!InputValidator.isValidCertificatePath(requireContext(), certificatePath)) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_certificate_invalid_file),
                             Toast.LENGTH_LONG).show()
                         return@let
@@ -918,7 +918,7 @@ class SettingsActivity : AppCompatActivity() {
                         } ?: throw IllegalStateException("Unable to open the selected file")
                     } catch (e: Exception) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_certificate_store_failed, e.message),
                             Toast.LENGTH_LONG
                         ).show()
@@ -957,13 +957,13 @@ class SettingsActivity : AppCompatActivity() {
 
                     if (unlocked) {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_certificate_configured),
                             Toast.LENGTH_SHORT
                         ).show()
                     } else {
                         Toast.makeText(
-                            requireContext(),
+                            requireContext().applicationContext,
                             getString(R.string.settings_certificate_selected),
                             Toast.LENGTH_LONG
                         ).show()
@@ -984,10 +984,10 @@ class SettingsActivity : AppCompatActivity() {
                             putString(RecordingsHelper.PREF_RECORDING_STORAGE_URI, uri.toString())
                         }
                         findPreference<Preference>("recording_storage_uri")?.summary = recordingStorageSummary()
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_recording_location_updated), Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
-                        Toast.makeText(requireContext(),
+                        Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_recording_folder_failed, e.message),
                             Toast.LENGTH_LONG).show()
                     }
@@ -1045,7 +1045,7 @@ class SettingsActivity : AppCompatActivity() {
                 action = StreamingService.ACTION_RESTART_SERVER
             }
             requireContext().startService(intent)
-            Toast.makeText(requireContext(), getString(R.string.settings_server_restarting), Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext().applicationContext, getString(R.string.settings_server_restarting), Toast.LENGTH_SHORT).show()
         }
     }
 }
