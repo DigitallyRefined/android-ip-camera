@@ -1238,57 +1238,72 @@
                     <span class="mode-desc" data-i18n="recordings.onDemandDesc"></span>
                   </span>
                 </label>
-                <fieldset class="mode-group">
-                  <legend data-i18n="recordings.alwaysOnGroup"></legend>
-                  <div id="recordingModeHeatWarning" class="heat-warning" role="status" style="display:none;">
-                    <strong data-i18n="recordings.alwaysOnHeatTitle"></strong>
-                    <span data-i18n="recordings.alwaysOnHeatBody"></span>
+                <label class="mode-option">
+                  <input type="radio" name="cameraMode" value="scheduled" onchange="selectCameraMode(this.value)">
+                  <span class="mode-copy">
+                    <span class="mode-name" data-i18n="recordings.scheduled"></span>
+                    <span class="mode-desc" data-i18n="recordings.scheduledDesc"></span>
+                  </span>
+                </label>
+              </div>
+
+              <div id="scheduledRecordingSection" style="display:none;">
+                <p class="group-title" data-i18n="recordings.scheduled"></p>
+                <div style="display:flex; gap:8px;">
+                  <div style="flex:1; min-width:0;">
+                    <label for="scheduleStart" data-i18n="recordings.scheduledStart"></label>
+                    <input type="time" id="scheduleStart" value="22:00" onchange="sendControl('recording_schedule_start', this.value); updateNotifyScheduleHint()">
                   </div>
+                  <div style="flex:1; min-width:0;">
+                    <label for="scheduleEnd" data-i18n="recordings.scheduledEnd"></label>
+                    <input type="time" id="scheduleEnd" value="06:00" onchange="sendControl('recording_schedule_end', this.value); updateNotifyScheduleHint()">
+                  </div>
+                </div>
+                <div id="scheduleDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:10px 0;"></div>
+                <div id="scheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
+                <div class="hint" style="margin:6px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.scheduledHint"></div>
+                <label for="segmentMinutesScheduled" data-i18n="recordings.clipLength"></label>
+                <input id="segmentMinutesScheduled" type="number" min="1" max="120" step="1" value="5"
+                  data-control="recording_segment_minutes">
+              </div>
+
+              <div id="recordingModeHeatWarning" class="heat-warning" role="status" style="display:none;">
+                <strong data-i18n="recordings.alwaysOnHeatTitle"></strong>
+                <span data-i18n="recordings.alwaysOnHeatBody"></span>
+              </div>
+
+              <fieldset class="mode-group" style="margin-top:12px;">
+                <legend data-i18n="recordings.alwaysOnGroup"></legend>
+                <label class="mode-option">
+                  <input type="radio" name="cameraMode" value="always_on" onchange="selectCameraMode(this.value)">
+                  <span class="mode-copy">
+                    <span class="mode-name" data-i18n="recordings.cameraAlwaysOn"></span>
+                    <span class="mode-desc" data-i18n="recordings.cameraAlwaysOnDesc"></span>
+                  </span>
+                </label>
+                <div id="autoRecordModes" class="mode-list" role="radiogroup" data-i18n-aria-label="recordings.autoRecordingLabel" style="margin-bottom:0;">
                   <label class="mode-option">
-                    <input type="radio" name="cameraMode" value="always_on" onchange="selectCameraMode(this.value)">
+                    <input type="radio" name="autoRecordMode" value="none" onchange="selectAutoRecordMode(this.value)">
                     <span class="mode-copy">
-                      <span class="mode-name" data-i18n="recordings.cameraAlwaysOn"></span>
-                      <span class="mode-desc" data-i18n="recordings.cameraAlwaysOnDesc"></span>
+                      <span class="mode-name" data-i18n="recordings.noAutoRecord"></span>
+                      <span class="mode-desc" data-i18n="recordings.noAutoRecordDesc"></span>
                     </span>
                   </label>
                   <label class="mode-option">
-                    <input type="checkbox" id="notifyOnMotionCheckbox" onchange="setNotifyOnMotion(this.checked)">
+                    <input type="radio" name="autoRecordMode" value="motion" onchange="selectAutoRecordMode(this.value)">
                     <span class="mode-copy">
-                      <span class="mode-name" data-i18n="recordings.notifyOnMotion"></span>
-                      <span class="mode-desc"><span data-i18n="recordings.notifyOnMotionDescPrefix"></span> <a href="https://ip-cam.app/docs/onvif-camera" target="_blank" data-i18n="recordings.onvif"></a>
-                      <span data-i18n="recordings.notifyOnMotionDescSuffix"></span></span>
+                      <span class="mode-name" data-i18n="recordings.recordOnEvent"></span>
+                      <span class="mode-desc" data-i18n="recordings.recordOnEventDesc"></span>
                     </span>
                   </label>
-                  <div id="autoRecordModes" class="mode-list" role="radiogroup" data-i18n-aria-label="recordings.autoRecordingLabel" style="margin-bottom:0;">
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="none" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.noAutoRecord"></span>
-                        <span class="mode-desc" data-i18n="recordings.noAutoRecordDesc"></span>
-                      </span>
-                    </label>
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="motion" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.recordOnEvent"></span>
-                        <span class="mode-desc" data-i18n="recordings.recordOnEventDesc"></span>
-                      </span>
-                    </label>
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="continuous" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.continuous"></span>
-                        <span class="mode-desc" data-i18n="recordings.continuousDesc"></span>
-                      </span>
-                    </label>
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="scheduled" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.scheduled"></span>
-                        <span class="mode-desc" data-i18n="recordings.scheduledDesc"></span>
-                      </span>
-                    </label>
-                  </div>
+                  <label class="mode-option">
+                    <input type="radio" name="autoRecordMode" value="continuous" onchange="selectAutoRecordMode(this.value)">
+                    <span class="mode-copy">
+                      <span class="mode-name" data-i18n="recordings.continuous"></span>
+                      <span class="mode-desc" data-i18n="recordings.continuousDesc"></span>
+                    </span>
+                  </label>
+                </div>
 
                   <div id="eventSettings" style="display:none; margin-top:14px; border-top:1px solid #333; padding-top:12px;">
                     <p class="group-title" style="margin-top:0;" data-i18n="recordings.eventSource"></p>
@@ -1333,6 +1348,18 @@
                     <div class="hint" style="margin:8px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.eventHint"></div>
                   </div>
                 </fieldset>
+
+              <div class="mode-list" style="margin-top:12px;">
+                <label class="mode-option">
+                  <input type="checkbox" id="notifyOnMotionCheckbox" onchange="setNotifyOnMotion(this.checked)">
+                  <span class="mode-copy">
+                    <span class="mode-name" data-i18n="recordings.notifyOnMotion"></span>
+                    <span class="mode-desc"><span id="notifyOnEventDescription"><span data-i18n="recordings.notifyOnMotionDescPrefix"></span> <a href="https://ip-cam.app/docs/onvif-camera" target="_blank" data-i18n="recordings.onvif"></a>
+                    <span data-i18n="recordings.notifyOnMotionDescSuffix"></span></span>
+                    <span id="notifyOnEventUnavailable" style="display:none;" data-i18n="recordings.notifyOnEventUnavailable"></span></span>
+                    <span id="notifyOnEventScheduleHint" class="hint" style="display:none; margin-top:4px; font-size:12px; color:#e0a040;"></span>
+                  </span>
+                </label>
               </div>
 
               <div id="motionSettings" style="display:none;">
@@ -1378,7 +1405,7 @@
                 <div id="mlSection" style="margin-top:18px;">
                   <p class="group-title" data-i18n="recordings.mlTitle"></p>
                   <label style="margin:0 0 10px;">
-                    <input type="checkbox" id="mlEnabledCheckbox"
+                    <input type="checkbox" id="mlEnabledCheckbox" checked
                       onchange="setMlEnabled(this.checked)" style="margin:0;vertical-align:middle;">
                     <span style="vertical-align:middle;" data-i18n="recordings.mlEnable"></span>
                   </label>
@@ -1401,7 +1428,6 @@
                     <button id="mlModelDownloadBtn" class="btn" type="button" onclick="downloadMlModel()"
                       data-i18n="recordings.mlDownload"></button>
                   </div>
-                  <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.mlHint"></div>
                 </div>
 
                 <div id="soundSection" style="margin-top:18px;">
@@ -1445,26 +1471,6 @@
 
                 <label for="segmentMinutes" data-i18n="recordings.clipLength"></label>
                 <input id="segmentMinutes" type="number" min="1" max="120" step="1" value="5" data-control="recording_segment_minutes">
-              </div>
-
-              <div id="scheduledRecordingSection" style="display:none;">
-                <p class="group-title" data-i18n="recordings.scheduled"></p>
-                <div style="display:flex; gap:8px;">
-                  <div style="flex:1; min-width:0;">
-                    <label for="scheduleStart" data-i18n="recordings.scheduledStart"></label>
-                    <input type="time" id="scheduleStart" value="22:00" onchange="sendControl('recording_schedule_start', this.value)">
-                  </div>
-                  <div style="flex:1; min-width:0;">
-                    <label for="scheduleEnd" data-i18n="recordings.scheduledEnd"></label>
-                    <input type="time" id="scheduleEnd" value="06:00" onchange="sendControl('recording_schedule_end', this.value)">
-                  </div>
-                </div>
-                <div id="scheduleDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:10px 0;"></div>
-                <div id="scheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
-                <div class="hint" style="margin:6px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.scheduledHint"></div>
-                <label for="segmentMinutesScheduled" data-i18n="recordings.clipLength"></label>
-                <input id="segmentMinutesScheduled" type="number" min="1" max="120" step="1" value="5"
-                  data-control="recording_segment_minutes">
               </div>
 
               <div id="storageSection">
@@ -1660,6 +1666,7 @@
       try { updateFlashButton(); } catch (_) { }
       try { updateFocusUi(); } catch (_) { }
       try { updateRecordingSummary(); } catch (_) { }
+      try { updateScheduleStatus(); } catch (_) { }
       try { updatePttUi(pttActive); } catch (_) { }
       try { updateCameraAeAvailability(); } catch (_) { }
       try { updateTorchHint(); } catch (_) { }
@@ -3479,6 +3486,7 @@
     // ---- Motion zones and schedule ----
     let motionArmDaysMask = 127;
     let scheduleDaysMask = 127;
+    let scheduleWindowActive = false;
     const MOTION_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     function setMotionArmSchedule(enabled) {
@@ -3527,6 +3535,7 @@
           if (scheduleDaysMask === 0) scheduleDaysMask = 127;
           sendControl('recording_schedule_days', String(scheduleDaysMask));
           renderScheduleDays();
+          updateNotifyScheduleHint();
         };
         host.appendChild(btn);
       });
@@ -3542,13 +3551,51 @@
         const parsed = parseInt(settings.recordingScheduleDays, 10);
         scheduleDaysMask = Number.isFinite(parsed) && parsed > 0 ? parsed : 127;
       }
+      scheduleWindowActive = settings.recordingScheduleActive === true ||
+        settings.recordingScheduleActive === 'true';
       renderScheduleDays();
+      updateScheduleStatus();
+    }
+
+    function updateScheduleStatus() {
       const status = getElById('scheduleStatus');
       if (status) {
-        status.textContent = settings.recordingScheduleActive
+        status.textContent = scheduleWindowActive
           ? t('recordings.scheduledActive')
           : t('recordings.scheduledWaiting');
       }
+      updateNotifyScheduleHint();
+    }
+
+    // Scheduled recording also limits motion/object/sound notifications to the window. Keep the
+    // warning in the Notify on event description so the paused behaviour is visible up front.
+    function updateNotifyScheduleHint() {
+      const hint = getElById('notifyOnEventScheduleHint');
+      const description = getElById('notifyOnEventDescription');
+      const unavailable = getElById('notifyOnEventUnavailable');
+      if (!hint) return;
+      if (recordingMode === 'off') {
+        if (description) description.style.display = 'none';
+        if (unavailable) unavailable.style.display = '';
+        hint.style.display = 'none';
+        return;
+      }
+      if (description) description.style.display = '';
+      if (unavailable) unavailable.style.display = 'none';
+      if (recordingMode !== 'scheduled') {
+        hint.style.display = 'none';
+        return;
+      }
+      const start = getElById('scheduleStart');
+      const end = getElById('scheduleEnd');
+      hint.textContent = t('recordings.notifyOnEventScheduleHint', {
+        start: start?.value || '22:00',
+        end: end?.value || '06:00',
+        state: scheduleWindowActive
+          ? t('recordings.notifyScheduleActive')
+          : t('recordings.notifySchedulePaused'),
+      });
+      hint.style.display = '';
     }
 
     function motionZoneDefaults() {
@@ -3659,8 +3706,6 @@
 
     function setMlEnabled(enabled) {
       sendControl('ml_detection', enabled ? 'true' : 'false');
-      const status = getElById('mlModelStatus');
-      if (status && enabled) status.textContent = t('recordings.mlModelStarting');
     }
 
     function downloadMlModel() {
@@ -3888,16 +3933,19 @@
       if (recordingMode === 'off') notifyOnMotion = false;
 
       const cameraOff = recordingMode === 'off';
+      const cameraValue = recordingMode === 'off'
+        ? 'off'
+        : (recordingMode === 'scheduled' ? 'scheduled' : 'always_on');
       document.querySelectorAll('input[name="cameraMode"]').forEach(radio => {
-        radio.checked = radio.value === (cameraOff ? 'off' : 'always_on');
+        radio.checked = radio.value === cameraValue;
       });
 
       const autoValue = recordingMode === 'motion'
         ? 'motion'
-        : (recordingMode === 'continuous' ? 'continuous' : (recordingMode === 'scheduled' ? 'scheduled' : 'none'));
+        : (recordingMode === 'continuous' ? 'continuous' : 'none');
       document.querySelectorAll('input[name="autoRecordMode"]').forEach(radio => {
         radio.checked = radio.value === autoValue;
-        radio.disabled = cameraOff;
+        radio.disabled = cameraOff || recordingMode === 'scheduled';
       });
 
       const notifyBox = getElById('notifyOnMotionCheckbox');
@@ -3907,6 +3955,7 @@
       }
 
       updateRecordingModeSections();
+      updateNotifyScheduleHint();
       updateHeatWarnings();
       updateAutoTorchAvailability();
       updateCameraAeAvailability();
@@ -3940,8 +3989,10 @@
       if (mode === 'off') {
         notifyOnMotion = false;
         setRecordingMode('off');
+      } else if (mode === 'scheduled') {
+        setRecordingMode('scheduled');
       } else {
-        // Coming from On demand always starts with no automatic recording.
+        // Coming from On demand starts with no automatic recording.
         setRecordingMode('always_on');
       }
     }
@@ -3952,8 +4003,6 @@
         setRecordingMode('motion');
       } else if (value === 'continuous') {
         setRecordingMode('continuous');
-      } else if (value === 'scheduled') {
-        setRecordingMode('scheduled');
       } else {
         setRecordingMode('always_on');
       }
@@ -5747,6 +5796,11 @@
       const toggleBtn = getElById('recordToggleBtn');
       isRecording = !!(statusData?.recording);
       lastRecordingStatus = statusData || null;
+      if (statusData?.recordingScheduleActive !== undefined) {
+        scheduleWindowActive = statusData.recordingScheduleActive === true ||
+          statusData.recordingScheduleActive === 'true';
+        updateScheduleStatus();
+      }
       if (statusData?.mode) {
         const nextMode = normalizeRecordingMode(String(statusData.mode));
         const nextNotify = statusData.notifyOnMotion !== undefined

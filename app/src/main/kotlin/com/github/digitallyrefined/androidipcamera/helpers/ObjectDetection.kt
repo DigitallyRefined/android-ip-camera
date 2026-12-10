@@ -26,9 +26,38 @@ class AnalysisFrame(
     val jpeg: ByteArray? = null,
 )
 
+/**
+ * Independent notification switches: raw motion plus one switch per object class. The switches
+ * only decide which detections notify; the global Notify on event switch still gates delivery.
+ * Raw motion alerts are on by default; the object classes are opt-in.
+ */
+data class MlNotificationConfig(
+    val motion: Boolean = true,
+    val people: Boolean = false,
+    val animals: Boolean = false,
+    val vehicles: Boolean = false,
+) {
+    /** True when any object class has notifications enabled (so the model must run). */
+    val classNotifications: Boolean get() = people || animals || vehicles
+
+    /** Classes whose detections notify, in stable COCO order. */
+    val allowList: List<String>
+        get() = DetectionClassPolicy.allowList(people, animals, vehicles)
+
+    fun classLabels(
+        detections: List<DetectionClassPolicy.Detection>,
+        minScorePercent: Int,
+    ): List<String> = DetectionClassPolicy.filter(detections, minScorePercent, allowList)
+}
+
 /** Persisted ML object-detection settings. */
 object MlDetectionSettings {
-    const val PREF_ENABLED = "ml_detection_enabled"
+    /** "Notify on motion": raw motion notifications, no object detection required. */
+    const val PREF_NOTIFY_MOTION = "ml_detection_enabled"
+
+    /** Legacy name for [PREF_NOTIFY_MOTION]; kept so existing settings keep working. */
+    const val PREF_ENABLED = PREF_NOTIFY_MOTION
+
     const val PREF_CONFIDENCE = "ml_confidence"
     const val PREF_PEOPLE = "ml_people"
     const val PREF_ANIMALS = "ml_animals"
@@ -36,20 +65,28 @@ object MlDetectionSettings {
 
     const val DEFAULT_CONFIDENCE = 50
 
-    fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ENABLED, false)
-    fun enabled(context: Context): Boolean = enabled(prefs(context))
+    fun notifyMotion(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(PREF_NOTIFY_MOTION, true)
 
     fun confidence(prefs: SharedPreferences): Int =
         (prefs.getString(PREF_CONFIDENCE, DEFAULT_CONFIDENCE.toString())?.toIntOrNull()
             ?: DEFAULT_CONFIDENCE).coerceIn(0, 100)
 
-    fun people(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_PEOPLE, true)
-    fun animals(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ANIMALS, true)
-    fun vehicles(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_VEHICLES, true)
+    fun people(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_PEOPLE, false)
+    fun animals(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ANIMALS, false)
+    fun vehicles(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_VEHICLES, false)
 
-    fun allowList(prefs: SharedPreferences): List<String> =
-        DetectionClassPolicy.allowList(people(prefs), animals(prefs), vehicles(prefs))
-            .ifEmpty { listOf("person") }
+    fun notifications(prefs: SharedPreferences): MlNotificationConfig = MlNotificationConfig(
+        motion = notifyMotion(prefs),
+        people = people(prefs),
+        animals = animals(prefs),
+        vehicles = vehicles(prefs),
+    )
+
+    fun needsObjectDetection(prefs: SharedPreferences): Boolean =
+        notifications(prefs).classNotifications
+
+    fun needsObjectDetection(context: Context): Boolean = needsObjectDetection(prefs(context))
 
     private fun prefs(context: Context): SharedPreferences =
         PreferenceManager.getDefaultSharedPreferences(context)

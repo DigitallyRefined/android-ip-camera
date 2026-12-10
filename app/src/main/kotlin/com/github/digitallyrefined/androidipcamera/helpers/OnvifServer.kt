@@ -111,8 +111,8 @@ class OnvifServer(
         private const val TOPIC_VEHICLE = "tns1:RuleEngine/MyRuleDetector/VehicleDetect"
         /** Home Assistant's "Detected Sound" binary sensor topic. */
         private const val TOPIC_SOUND_HA = "tns1:AudioAnalytics/Audio/DetectedSound"
-        /** How long an object class stays active after its last detection before the false edge. */
-        private const val OBJECT_EVENT_HOLD_MS = 5_000L
+        /** How long object and motion event state stays active after the last detection. */
+        const val OBJECT_EVENT_HOLD_MS = 5_000L
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
 
         /**

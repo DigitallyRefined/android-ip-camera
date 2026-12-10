@@ -2240,7 +2240,7 @@ class StreamingServerHelper(
             motionCooldownSeconds = (prefs.getString(MotionMonitor.PREF_MOTION_COOLDOWN, MotionMonitor.DEFAULT_MOTION_COOLDOWN.toString())
                 ?.toIntOrNull() ?: MotionMonitor.DEFAULT_MOTION_COOLDOWN).coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN),
             motionSessionActive = MotionSessionState.active,
-            mlEnabled = MlDetectionSettings.enabled(prefs),
+            mlEnabled = MlDetectionSettings.notifyMotion(prefs),
             mlConfidence = MlDetectionSettings.confidence(prefs),
             mlPeople = MlDetectionSettings.people(prefs),
             mlAnimals = MlDetectionSettings.animals(prefs),

@@ -1,6 +1,7 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +43,81 @@ class DetectionClassPolicyTest {
             listOf("person", "car"),
             DetectionClassPolicy.filter(detections(), 50, DetectionClassPolicy.allowList(true, false, true)),
         )
+    }
+
+    @Test
+    fun `defaults notify motion only`() {
+        val defaults = MlNotificationConfig()
+        assertTrue(defaults.motion)
+        assertFalse(defaults.people)
+        assertFalse(defaults.animals)
+        assertFalse(defaults.vehicles)
+        assertFalse(defaults.classNotifications)
+        assertTrue(defaults.allowList.isEmpty())
+        assertTrue(defaults.classLabels(detections(), 50).isEmpty())
+    }
+
+    @Test
+    fun `notification switches are independent`() {
+        val motionOnly = MlNotificationConfig(
+            motion = true,
+            people = false,
+            animals = false,
+            vehicles = false,
+        )
+        assertTrue(motionOnly.motion)
+        assertFalse(motionOnly.classNotifications)
+        assertTrue(motionOnly.allowList.isEmpty())
+
+        val peopleOnly = MlNotificationConfig(
+            motion = false,
+            people = true,
+            animals = false,
+            vehicles = false,
+        )
+        assertFalse(peopleOnly.motion)
+        assertTrue(peopleOnly.classNotifications)
+        assertEquals(listOf("person"), peopleOnly.allowList)
+
+        val animalsOnly = MlNotificationConfig(
+            motion = false,
+            people = false,
+            animals = true,
+            vehicles = false,
+        )
+        assertEquals(DetectionClassPolicy.allowList(false, true, false), animalsOnly.allowList)
+
+        val vehiclesOnly = MlNotificationConfig(
+            motion = false,
+            people = false,
+            animals = false,
+            vehicles = true,
+        )
+        assertEquals(DetectionClassPolicy.allowList(false, false, true), vehiclesOnly.allowList)
+
+        val none = MlNotificationConfig(
+            motion = false,
+            people = false,
+            animals = false,
+            vehicles = false,
+        )
+        assertFalse(none.classNotifications)
+        assertTrue(none.allowList.isEmpty())
+    }
+
+    @Test
+    fun `class notifications filter by the enabled types`() {
+        val peopleAndVehicles = MlNotificationConfig(
+            motion = false,
+            people = true,
+            animals = false,
+            vehicles = true,
+        )
+        assertEquals(
+            listOf("person", "car"),
+            peopleAndVehicles.classLabels(detections(), 50),
+        )
+        assertTrue(peopleAndVehicles.classLabels(detections(), 95).isEmpty())
     }
 
     @Test

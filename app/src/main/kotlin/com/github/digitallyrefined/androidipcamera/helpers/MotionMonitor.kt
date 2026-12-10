@@ -108,6 +108,17 @@ class MotionMonitor(
             mode != MODE_OFF && (mode == MODE_MOTION || notify)
 
         /**
+         * True when detection runs now. Scheduled recording only detects inside its window; the
+         * camera still behaves like On demand outside it.
+         */
+        fun isMotionDetection(mode: String, notify: Boolean, scheduleActive: Boolean): Boolean =
+            isMotionDetection(mode, notify) && (mode != MODE_SCHEDULED || scheduleActive)
+
+        /** True when the scheduled recording window allows detection right now. */
+        fun scheduleAllowsDetection(context: Context): Boolean =
+            modeFor(context) != MODE_SCHEDULED || ScheduledRecordingPolicy.isActive(context)
+
+        /**
          * Legacy notification default used before [PREF_NOTIFY] existed. The old "notify", motion
          * clips and continuous modes all implied notifications; Camera always on did not.
          */
@@ -163,7 +174,20 @@ class MotionMonitor(
         }
 
         /** True when the selected mode and notification switch run motion detection. */
-        fun motionDetectionEnabled(context: Context): Boolean =
+        fun motionDetectionEnabled(context: Context): Boolean {
+            val mode = modeFor(context)
+            return isMotionDetection(
+                mode,
+                storedNotifyEnabled(context),
+                mode != MODE_SCHEDULED || ScheduledRecordingPolicy.isActive(context),
+            )
+        }
+
+        /**
+         * The configured motion-detection state, ignoring the scheduled window. Torch profiles
+         * that depend on motion must stay selected outside the window so they resume inside it.
+         */
+        fun motionDetectionConfigured(context: Context): Boolean =
             isMotionDetection(modeFor(context), storedNotifyEnabled(context))
     }
 
@@ -185,7 +209,8 @@ class MotionMonitor(
     @Volatile private var analysisFramesEnabled = analysisFramesNeeded()
 
     private fun analysisFramesNeeded(): Boolean =
-        MlDetectionSettings.enabled(context) || RecordingEventConfig.read(context).needsObjectDetection()
+        (MlDetectionSettings.needsObjectDetection(context) && notifyEnabled(context) && motionDetection) ||
+            RecordingEventConfig.read(context).needsObjectDetection()
 
     init {
         refreshZoneMask()
@@ -231,6 +256,9 @@ class MotionMonitor(
         }
 
     val sessionActive: Boolean get() = sessionTracker.active
+
+    /** Timestamp of the last frame counted as motion, used to age out the ONVIF motion state. */
+    val lastMotionAtMs: Long get() = detector.lastMotionAtMs
 
     /** The newest colour frame, for the ML gate; null until one is captured. */
     fun latestFrame(): AnalysisFrame? = latestFrame
@@ -305,7 +333,14 @@ class MotionMonitor(
     }
 
     /** Frame-difference motion detection is active for recording or notifications. */
-    val motionDetection get() = isMotionDetection(mode, storedNotifyEnabled(context))
+    val motionDetection get() = isMotionDetection(
+        mode,
+        storedNotifyEnabled(context),
+        mode != MODE_SCHEDULED || ScheduledRecordingPolicy.isActive(context),
+    )
+
+    /** The configured motion-detection state, ignoring the scheduled window. */
+    val motionDetectionConfigured get() = isMotionDetection(mode, storedNotifyEnabled(context))
 
     /** Motion starts a clip (the "Motion clips" mode). */
     val recordingOnMotion get() = mode == MODE_MOTION

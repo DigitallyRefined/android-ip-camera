@@ -39,7 +39,9 @@ class MotionDetectorCore(
     private var seeded = false
     private var reseedFrames = 0
     private var positives = 0
-    private var lastPositiveMs = 0L
+    /** Timestamp of the last frame that counted as motion (0 until the first detection). */
+    @Volatile var lastMotionAtMs = 0L
+        private set
     private var cooldown = 0
 
     @Volatile var active = false
@@ -149,7 +151,7 @@ class MotionDetectorCore(
         if (changed >= requiredCells) {
             positives++
             if (positives >= startFrames) {
-                lastPositiveMs = nowMs
+                lastMotionAtMs = nowMs
                 if (!active) { active = true; onMotion(true) }
             }
         } else {
@@ -159,6 +161,6 @@ class MotionDetectorCore(
     }
 
     private fun endIfIdle(nowMs: Long) {
-        if (active && nowMs - lastPositiveMs >= holdMs) { active = false; onMotion(false) }
+        if (active && nowMs - lastMotionAtMs >= holdMs) { active = false; onMotion(false) }
     }
 }

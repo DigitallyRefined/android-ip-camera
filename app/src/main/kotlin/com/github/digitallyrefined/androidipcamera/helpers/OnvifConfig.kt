@@ -6,8 +6,9 @@ import androidx.preference.PreferenceManager
 /**
  * Shared source of truth for whether ONVIF should be running.
  *
- * ONVIF needs a stream to point at, so it runs only when RTSP is enabled or an always-on
- * recording mode is selected, and only when the dedicated switch has been turned on.
+ * ONVIF runs when RTSP is enabled or any recording mode other than On demand is selected, and only
+ * when the dedicated switch has been turned on. Scheduled recording keeps the service available
+ * outside its window so subscribers and the Notify on event switch survive between windows.
  */
 object OnvifConfig {
     const val PREF_ENABLED = "onvif_enabled"
@@ -18,7 +19,7 @@ object OnvifConfig {
         return isEnabled(
             switchOn = prefs.getBoolean(PREF_ENABLED, DEFAULT_ENABLED),
             rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false),
-            cameraAlwaysOn = MotionMonitor.isEnabled(context),
+            cameraAlwaysOn = MotionMonitor.modeFor(context) != MotionMonitor.MODE_OFF,
         )
     }
 
