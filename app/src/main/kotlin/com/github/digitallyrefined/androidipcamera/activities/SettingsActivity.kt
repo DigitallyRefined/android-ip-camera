@@ -248,10 +248,9 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            // Configure TLS checkbox and version to hide/show certificate options
+            // Configure TLS checkbox to hide/show certificate options
             val tlsCheckbox = findPreference<androidx.preference.TwoStatePreference>("tls_enabled")
             fun updateTlsVisibility(enabled: Boolean) {
-                findPreference<androidx.preference.ListPreference>("tls_version")?.isVisible = enabled
                 findPreference<Preference>("certificate_path")?.isVisible = enabled
                 findPreference<EditTextPreference>("certificate_password")?.isVisible = enabled
                 findPreference<Preference>("test_certificate")?.isVisible = enabled
@@ -260,10 +259,6 @@ class SettingsActivity : AppCompatActivity() {
             tlsCheckbox?.setOnPreferenceChangeListener { _, newValue ->
                 val enabled = newValue as Boolean
                 updateTlsVisibility(enabled)
-                restartStreamingServer()
-                true
-            }
-            findPreference<androidx.preference.ListPreference>("tls_version")?.setOnPreferenceChangeListener { _, _ ->
                 restartStreamingServer()
                 true
             }

@@ -1929,6 +1929,8 @@ class StreamingServerHelper(
                     put("grayscale", settings.nightGrayscale)
                     put("grayscaleDesired", NightMode.desiredGrayscale(context))
                     put("grayscaleFollow", NightMode.isGrayscaleFollowEnabled(context))
+                    put("lens", NightLens.nightCamera(context) ?: JSONObject.NULL)
+                    put("lensDay", NightLens.dayCamera(context) ?: JSONObject.NULL)
                     put("grayscaleOverride", NightMode.currentGrayscaleOverride(context) ?: JSONObject.NULL)
                     put("grayscaleEffective", NightMode.effectiveGrayscale(context) || settings.nightLiveVideo)
                     put("torchMode", NightMode.torchMode(context))

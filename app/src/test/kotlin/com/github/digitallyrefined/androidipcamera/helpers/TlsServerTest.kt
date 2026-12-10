@@ -149,7 +149,7 @@ class TlsServerTest {
     }
 
     @Test
-    fun `version selection offers tls 12 alongside 13 but pins 12`() {
+    fun `automatic tls offers tls 12 alongside 13 and falls back to 12`() {
         assertEquals(listOf("TLSv1.3", "TLSv1.2"), TlsHelper.acceptedProtocols("TLSv1.3"))
         assertEquals(listOf("TLSv1.2"), TlsHelper.acceptedProtocols("TLSv1.2"))
     }

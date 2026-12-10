@@ -76,9 +76,7 @@ internal fun negotiateTlsProtocols(requested: List<String>, supported: Set<Strin
 object TlsHelper {
     private const val TAG = "TlsHelper"
     const val PREF_TLS_ENABLED = "tls_enabled"
-    const val PREF_TLS_VERSION = "tls_version"
     const val PREF_CERTIFICATE_PATH = "certificate_path"
-    const val DEFAULT_TLS_VERSION = "1.3"
     private const val BUILT_IN_CERTIFICATE = "personal_certificate.p12"
 
     fun isEnabled(context: Context): Boolean {
@@ -86,11 +84,6 @@ object TlsHelper {
         // Default to enabled for backward compatibility with existing installs that never set it.
         return prefs.getBoolean(PREF_TLS_ENABLED, true)
     }
-
-    fun tlsVersion(context: Context): String =
-        PreferenceManager.getDefaultSharedPreferences(context)
-            .getString(PREF_TLS_VERSION, DEFAULT_TLS_VERSION)
-            ?.takeIf { it == "1.2" } ?: DEFAULT_TLS_VERSION
 
     /**
      * Builds the TLS configuration shared by all listeners, or null when TLS is disabled.
@@ -100,7 +93,6 @@ object TlsHelper {
     @Synchronized
     fun serverConfig(context: Context, onLog: (String) -> Unit = {}): TlsServerConfig? {
         if (!isEnabled(context)) return null
-        val tlsVersion = tlsVersion(context)
 
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val secureStorage = SecureStorage(context)
@@ -156,12 +148,13 @@ object TlsHelper {
             personalCertFile
         }
 
-        // Android 10 introduced the platform TLS 1.3 implementation. Older Android versions use
-        // their platform TLS 1.2 provider instead.
-        val tlsVersionsToTry = when {
-            tlsVersion == "1.2" -> listOf("TLSv1.2")
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> listOf("TLSv1.3")
-            else -> listOf("TLSv1.2")
+        // Android 10 introduced the platform TLS 1.3 implementation. Prefer it and accept TLS 1.2
+        // alongside it for clients that cannot speak 1.3; older Android versions use their platform
+        // TLS 1.2 provider instead.
+        val tlsVersionsToTry = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listOf("TLSv1.3", "TLSv1.2")
+        } else {
+            listOf("TLSv1.2")
         }
 
         var lastError: Exception? = null
@@ -186,10 +179,9 @@ object TlsHelper {
     }
 
     /**
-     * Versions a listener accepts for the selected [protocol]. Choosing the newest version means
-     * "this one, or the next best", which is what the preference summary promises; pinning TLS 1.2
-     * is a deliberate choice and stays exact. Clients that speak only TLS 1.2, which includes
-     * plenty of NVR stacks, could not connect at all while 1.3 was the single enabled version.
+     * Versions a listener accepts for the automatically selected [protocol]. A TLS 1.3 listener
+     * also accepts TLS 1.2 so clients that cannot speak 1.3 still connect; older platforms and the
+     * TLS 1.2 fallback accept TLS 1.2 only.
      */
     internal fun acceptedProtocols(protocol: String): List<String> =
         if (protocol == "TLSv1.3") listOf("TLSv1.3", "TLSv1.2") else listOf(protocol)
