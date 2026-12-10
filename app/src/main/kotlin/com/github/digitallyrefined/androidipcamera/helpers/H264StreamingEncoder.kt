@@ -34,6 +34,15 @@ class H264StreamingEncoder(
         private set
     /** Shared OSD renderer; the surface path uses the GL pipe, the byte-buffer path blends here. */
     @Volatile var overlayRenderer: CameraOverlayRenderer? = null
+    @Volatile private var ecoFps: Int = if (EcoIdleState.active) EcoIdleState.effectiveFps else 0
+    private var lastEcoFrameMs = 0L
+
+    fun setEcoFps(fps: Int) {
+        if (ecoFps != fps) {
+            ecoFps = fps
+            lastEcoFrameMs = 0L
+        }
+    }
     /**
      * Serializes encoder replacement between the analyzer (byte-buffer fallback) and the camera
      * thread (surface encoder). A stale analysis frame from a session that is being torn down could
@@ -69,6 +78,14 @@ class H264StreamingEncoder(
         if (enc != null && enc.useSurface) {
             // Already running in surface mode, camera renders directly to it.
             return
+        }
+        if (ecoFps in 1 until (PreferenceManager.getDefaultSharedPreferences(context)
+                .getString("stream_fps", "30")?.toIntOrNull() ?: 30)
+        ) {
+            val now = System.currentTimeMillis()
+            val interval = 1000L / ecoFps.coerceAtLeast(1)
+            if (now - lastEcoFrameMs < interval) return
+            lastEcoFrameMs = now
         }
         try {
             var encMutable = enc
@@ -158,6 +175,7 @@ class H264StreamingEncoder(
             encConfig.bitrateMode,
         ) { d, k, pts -> broadcastH264(d, k, pts) }
         attachOverlay(enc)
+        enc.privacyZones = PrivacyMaskState.active
         h264HardwareEncoder = enc
         enc.requestKeyFrame()
         streamingServerHelper?.resetH264Wait()
@@ -167,6 +185,12 @@ class H264StreamingEncoder(
     /** Wire the shared OSD renderer into an encoder created here or by the camera backend. */
     fun attachOverlay(enc: H264HardwareEncoder) {
         enc.overlayProvider = { w, h -> overlayRenderer?.frame(w, h) }
+        enc.privacyZones = PrivacyMaskState.active
+    }
+
+    /** Re-read the privacy masks after a settings change. */
+    fun updatePrivacyZones() {
+        h264HardwareEncoder?.privacyZones = PrivacyMaskState.active
     }
 
     /**

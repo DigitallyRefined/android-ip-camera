@@ -51,11 +51,22 @@ class MotionMonitorModeTest {
     }
 
     @Test
-    fun `notify on motion requires onvif`() {
+    fun `scheduled mode detects and notifies only inside its window`() {
+        assertFalse(MotionMonitor.isMotionDetection(MotionMonitor.MODE_SCHEDULED, true, false))
+        assertTrue(MotionMonitor.isMotionDetection(MotionMonitor.MODE_SCHEDULED, true, true))
+        assertFalse(MotionMonitor.isMotionDetection(MotionMonitor.MODE_SCHEDULED, false, true))
+        // The scheduled window only gates scheduled mode.
+        assertTrue(MotionMonitor.isMotionDetection(MotionMonitor.MODE_ALWAYS_ON, true, false))
+        assertTrue(MotionMonitor.isMotionDetection(MotionMonitor.MODE_MOTION, false, false))
+    }
+
+    @Test
+    fun `notify on motion requires onvif and the stored switch`() {
         assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_ALWAYS_ON, true, false))
         assertTrue(MotionMonitor.notifyEnabled(MotionMonitor.MODE_ALWAYS_ON, true, true))
         assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_ALWAYS_ON, false, true))
-        assertTrue(MotionMonitor.notifyEnabled(MotionMonitor.MODE_MOTION, false, true))
+        assertTrue(MotionMonitor.notifyEnabled(MotionMonitor.MODE_MOTION, true, true))
+        assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_MOTION, false, true))
         assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_MOTION, false, false))
         assertFalse(MotionMonitor.notifyEnabled(MotionMonitor.MODE_OFF, true, true))
     }

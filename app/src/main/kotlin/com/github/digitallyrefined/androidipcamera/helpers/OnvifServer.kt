@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -97,6 +98,21 @@ class OnvifServer(
         private const val TOPIC_DIALECT = "http://www.onvif.org/ver10/tev/topicExpression/ConcreteSet"
         private const val TOPIC_CELL = "tns1:RuleEngine/CellMotionDetector/Motion"
         private const val TOPIC_ALARM = "tns1:VideoSource/MotionAlarm"
+        private const val TOPIC_OBJECT = "tns1:RuleEngine/ObjectDetector/ObjectDetected"
+        private const val TOPIC_SOUND = "tns1:RuleEngine/SoundDetector/SoundDetected"
+        /**
+         * Home Assistant's stock ONVIF parser recognises the class topics under this legacy
+         * vendor family (`MyRuleDetector/PeopleDetect`, `DogCatDetect`, `VehicleDetect`). The wire
+         * names are compatibility requirements, not the app's internal names, so keep them even
+         * though the generic ObjectDetector topic is the more modern description.
+         */
+        private const val TOPIC_PERSON = "tns1:RuleEngine/MyRuleDetector/PeopleDetect"
+        private const val TOPIC_PET = "tns1:RuleEngine/MyRuleDetector/DogCatDetect"
+        private const val TOPIC_VEHICLE = "tns1:RuleEngine/MyRuleDetector/VehicleDetect"
+        /** Home Assistant's "Detected Sound" binary sensor topic. */
+        private const val TOPIC_SOUND_HA = "tns1:AudioAnalytics/Audio/DetectedSound"
+        /** How long object and motion event state stays active after the last detection. */
+        const val OBJECT_EVENT_HOLD_MS = 5_000L
         private const val WSNT_BW = "http://docs.oasis-open.org/wsn/bw-2"
 
         /**
@@ -160,6 +176,15 @@ class OnvifServer(
     }
     /** Serialises outbound `wsnt:Notify` deliveries so consumers see events in order. */
     @Volatile private var notifyPool: ExecutorService? = null
+    /** Sends the paired false edge for HA's binary-sensor topics after a short pulse. */
+    private val resetPool = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "OnvifEventReset").apply { isDaemon = true }
+    }
+    /** Object labels currently visible, and the delayed false edge for each HA class topic. */
+    private val objectLock = Any()
+    private val activeObjectLabels = HashSet<String>()
+    private val activeObjectTopics = HashMap<String, String>()
+    private val objectResetFutures = HashMap<String, ScheduledFuture<*>>()
     @Volatile private var motion = false
     @Volatile private var secure = false
     private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -210,6 +235,13 @@ class OnvifServer(
     fun stop() {
         notifyPool?.shutdownNow()
         notifyPool = null
+        synchronized(objectLock) {
+            objectResetFutures.values.forEach { it.cancel(false) }
+            objectResetFutures.clear()
+            activeObjectLabels.clear()
+            activeObjectTopics.clear()
+        }
+        resetPool.shutdownNow()
         if (!running) return
         running = false
         stopped = true
@@ -230,8 +262,191 @@ class OnvifServer(
     fun setMotion(active: Boolean) {
         if (motion == active) return
         motion = active
+        broadcast(motionMessages(active, "Changed", System.currentTimeMillis()))
+    }
+
+    /**
+     * Publish object-detection state. A class stays active while repeated detections arrive and is
+     * cleared only after [OBJECT_EVENT_HOLD_MS] without a report, so Home Assistant binary sensors
+     * do not pulse off between inference frames.
+     */
+    fun publishObject(labels: List<String>, confidence: Int) {
+        val distinct = labels.distinct()
+        val utc = OnvifXml.isoUtc(System.currentTimeMillis())
+        val confidenceText = confidence.coerceIn(0, 100).toString()
+        val source = listOf(
+            "VideoSourceConfigurationToken" to "vsc0",
+            "VideoAnalyticsConfigurationToken" to "vac0",
+            "Rule" to "ObjectDetectorRule",
+        )
+        // Home Assistant's stock ONVIF integration only maps the MyRuleDetector class topics to
+        // per-class binary sensors.
+        val haTopics = LinkedHashMap<String, String>()
+        for (label in distinct) {
+            when {
+                label == "person" -> haTopics.putIfAbsent(TOPIC_PERSON, label)
+                label in VEHICLE_LABELS -> haTopics.putIfAbsent(TOPIC_VEHICLE, label)
+                label in PET_LABELS -> haTopics.putIfAbsent(TOPIC_PET, label)
+            }
+        }
+
+        val messages = ArrayList<String>()
+        synchronized(objectLock) {
+            for (label in distinct) {
+                if (activeObjectLabels.add(label)) {
+                    messages += notificationMessage(
+                        TOPIC_OBJECT,
+                        utc,
+                        "Changed",
+                        source,
+                        listOf(
+                            "ObjectType" to label,
+                            "Confidence" to confidenceText,
+                            "IsMotion" to "true",
+                        ),
+                    )
+                }
+                scheduleObjectReset("object:$label") {
+                    val cleared = synchronized(objectLock) { activeObjectLabels.remove(label) }
+                    if (cleared) {
+                        broadcast(
+                            listOf(
+                                notificationMessage(
+                                    TOPIC_OBJECT,
+                                    OnvifXml.isoUtc(System.currentTimeMillis()),
+                                    "Changed",
+                                    source,
+                                    listOf(
+                                        "ObjectType" to label,
+                                        "Confidence" to "0",
+                                        "IsMotion" to "false",
+                                    ),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+
+            for ((topic, label) in haTopics) {
+                val previous = activeObjectTopics.put(topic, label)
+                if (previous != label) {
+                    messages += haObjectMessage(topic, label, utc, confidenceText, active = true)
+                }
+                scheduleObjectReset("ha:$topic") {
+                    val cleared = synchronized(objectLock) { activeObjectTopics.remove(topic) }
+                    if (cleared != null) {
+                        broadcast(
+                            listOf(
+                                haObjectMessage(
+                                    topic,
+                                    cleared,
+                                    OnvifXml.isoUtc(System.currentTimeMillis()),
+                                    "0",
+                                    active = false,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        broadcast(messages)
+    }
+
+    private fun haObjectMessage(
+        topic: String,
+        label: String,
+        utc: String,
+        confidence: String,
+        active: Boolean,
+    ): String = notificationMessage(
+        topic,
+        utc,
+        "Changed",
+        listOf("Source" to "vs0"),
+        if (active) {
+            listOf(
+                "IsMotion" to "true",
+                "ObjectType" to label,
+                "Confidence" to confidence,
+            )
+        } else {
+            listOf("IsMotion" to "false")
+        },
+    )
+
+    /** Must be called while holding [objectLock]. */
+    private fun scheduleObjectReset(key: String, action: () -> Unit) {
+        objectResetFutures.remove(key)?.cancel(false)
+        try {
+            objectResetFutures[key] = resetPool.schedule(
+                { action() },
+                OBJECT_EVENT_HOLD_MS,
+                TimeUnit.MILLISECONDS,
+            )
+        } catch (_: RejectedExecutionException) {
+            // Server is stopping; no subscriber can receive the clear event.
+        }
+    }
+
+    /** Publish a momentary sound-detection event. */
+    fun publishSound(label: String?, confidence: Int, level: Int) {
         val now = System.currentTimeMillis()
-        val msgs = motionMessages(active, "Changed", now)
+        val utc = OnvifXml.isoUtc(now)
+        val confidenceText = confidence.coerceIn(0, 100).toString()
+        val levelText = level.coerceIn(0, 100).toString()
+        val soundType = label ?: "Sound"
+        val generic = notificationMessage(
+            TOPIC_SOUND,
+            utc,
+            "Changed",
+            listOf("AudioSourceConfigurationToken" to "asc0", "Rule" to "SoundDetectorRule"),
+            listOf(
+                "SoundType" to soundType,
+                "Confidence" to confidenceText,
+                "IsSound" to "true",
+                "Level" to levelText,
+            ),
+        )
+        // HA's Detected Sound parser reads the first data item as the boolean state.
+        val haTrue = notificationMessage(
+            TOPIC_SOUND_HA,
+            utc,
+            "Changed",
+            listOf(
+                "AudioSourceConfigurationToken" to "asc0",
+                "AudioAnalyticsConfigurationToken" to "aac0",
+                "Rule" to "SoundDetectorRule",
+            ),
+            listOf(
+                "IsSound" to "true",
+                "SoundType" to soundType,
+                "Confidence" to confidenceText,
+                "Level" to levelText,
+            ),
+        )
+        val haFalse = notificationMessage(
+            TOPIC_SOUND_HA,
+            utc,
+            "Changed",
+            listOf(
+                "AudioSourceConfigurationToken" to "asc0",
+                "AudioAnalyticsConfigurationToken" to "aac0",
+                "Rule" to "SoundDetectorRule",
+            ),
+            listOf("IsSound" to "false"),
+        )
+        broadcast(listOf(generic, haTrue))
+        resetPool.schedule({ broadcast(listOf(haFalse)) }, 2, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private val VEHICLE_LABELS = setOf("bicycle", "car", "motorcycle", "bus", "truck")
+    private val PET_LABELS = setOf("cat", "dog", "bird", "horse", "sheep", "cow")
+
+    /** Queue/push the same messages to every open subscription. */
+    private fun broadcast(msgs: List<String>) {
+        if (msgs.isEmpty()) return
         for (s in subscriptions.values) {
             if (s.consumer != null) postNotify(s, msgs) else enqueue(s, msgs)
         }
@@ -857,10 +1072,18 @@ class OnvifServer(
         "<tev:Capabilities WSSubscriptionPolicySupport=\"true\" WSPullPointSupport=\"true\" WSPausableSubscriptionManagerInterfaceSupport=\"false\" " +
             "MaxNotificationProducers=\"$MAX_SUBSCRIPTIONS\" MaxPullPoints=\"$MAX_SUBSCRIPTIONS\" PersistentNotificationStorage=\"false\"/>"
 
-    private fun messageDescription(source: List<Pair<String, String>>, data: Pair<String, String>) =
+    private fun messageDescription(
+        source: List<Pair<String, String>>,
+        data: List<Pair<String, String>>,
+    ) =
         "<tt:MessageDescription IsProperty=\"true\"><tt:Source>" +
             source.joinToString("") { (n, t) -> "<tt:SimpleItemDescription Name=\"$n\" Type=\"$t\"/>" } +
-            "</tt:Source><tt:Data><tt:SimpleItemDescription Name=\"${data.first}\" Type=\"${data.second}\"/></tt:Data></tt:MessageDescription>"
+            "</tt:Source><tt:Data>" +
+            data.joinToString("") { (n, t) -> "<tt:SimpleItemDescription Name=\"$n\" Type=\"$t\"/>" } +
+            "</tt:Data></tt:MessageDescription>"
+
+    private fun messageDescription(source: List<Pair<String, String>>, data: Pair<String, String>) =
+        messageDescription(source, listOf(data))
 
     private fun eventProperties() = "<tev:GetEventPropertiesResponse>" +
         "<tev:TopicNamespaceLocation>http://www.onvif.org/onvif/ver10/topics/topicns.xml</tev:TopicNamespaceLocation>" +
@@ -874,6 +1097,47 @@ class OnvifServer(
         "<tns1:VideoSource wstop:topic=\"false\"><tns1:MotionAlarm wstop:topic=\"true\">" +
         messageDescription(listOf("Source" to "tt:ReferenceToken"), "State" to "xs:boolean") +
         "</tns1:MotionAlarm></tns1:VideoSource>" +
+        "<tns1:RuleEngine wstop:topic=\"false\"><tns1:ObjectDetector wstop:topic=\"false\"><tns1:ObjectDetected wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("VideoSourceConfigurationToken" to "tt:ReferenceToken", "VideoAnalyticsConfigurationToken" to "tt:ReferenceToken", "Rule" to "xs:string"),
+            listOf("ObjectType" to "xs:string", "Confidence" to "xs:int", "IsMotion" to "xs:boolean")
+        ) + "</tns1:ObjectDetected></tns1:ObjectDetector></tns1:RuleEngine>" +
+        "<tns1:RuleEngine wstop:topic=\"false\"><tns1:SoundDetector wstop:topic=\"false\"><tns1:SoundDetected wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("AudioSourceConfigurationToken" to "tt:ReferenceToken", "Rule" to "xs:string"),
+            listOf("SoundType" to "xs:string", "Confidence" to "xs:int", "IsSound" to "xs:boolean", "Level" to "xs:int")
+        ) + "</tns1:SoundDetected></tns1:SoundDetector></tns1:RuleEngine>" +
+        "<tns1:RuleEngine wstop:topic=\"false\"><tns1:MyRuleDetector wstop:topic=\"false\">" +
+        "<tns1:PeopleDetect wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("Source" to "tt:ReferenceToken"),
+            listOf("IsMotion" to "xs:boolean", "ObjectType" to "xs:string", "Confidence" to "xs:int")
+        ) + "</tns1:PeopleDetect>" +
+        "<tns1:DogCatDetect wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("Source" to "tt:ReferenceToken"),
+            listOf("IsMotion" to "xs:boolean", "ObjectType" to "xs:string", "Confidence" to "xs:int")
+        ) + "</tns1:DogCatDetect>" +
+        "<tns1:VehicleDetect wstop:topic=\"true\">" +
+        messageDescription(
+            listOf("Source" to "tt:ReferenceToken"),
+            listOf("IsMotion" to "xs:boolean", "ObjectType" to "xs:string", "Confidence" to "xs:int")
+        ) + "</tns1:VehicleDetect>" +
+        "</tns1:MyRuleDetector></tns1:RuleEngine>" +
+        "<tns1:AudioAnalytics wstop:topic=\"false\"><tns1:Audio wstop:topic=\"false\"><tns1:DetectedSound wstop:topic=\"true\">" +
+        messageDescription(
+            listOf(
+                "AudioSourceConfigurationToken" to "tt:ReferenceToken",
+                "AudioAnalyticsConfigurationToken" to "tt:ReferenceToken",
+                "Rule" to "xs:string",
+            ),
+            listOf(
+                "IsSound" to "xs:boolean",
+                "SoundType" to "xs:string",
+                "Confidence" to "xs:int",
+                "Level" to "xs:int",
+            )
+        ) + "</tns1:DetectedSound></tns1:Audio></tns1:AudioAnalytics>" +
         "</wstop:TopicSet>" +
         "<wsnt:TopicExpressionDialect>$TOPIC_DIALECT</wsnt:TopicExpressionDialect>" +
         "<wsnt:TopicExpressionDialect>http://docs.oasis-open.org/wsnt/t-1/TopicExpression/ConcreteSet</wsnt:TopicExpressionDialect>" +
@@ -881,12 +1145,27 @@ class OnvifServer(
         "<tev:MessageContentSchemaLocation>http://www.onvif.org/onvif/ver10/schema/onvif.xsd</tev:MessageContentSchemaLocation>" +
         "</tev:GetEventPropertiesResponse>"
 
-    private fun notificationMessage(topic: String, utc: String, op: String, source: List<Pair<String, String>>, data: Pair<String, String>) =
+    private fun notificationMessage(
+        topic: String,
+        utc: String,
+        op: String,
+        source: List<Pair<String, String>>,
+        data: List<Pair<String, String>>,
+    ) =
         "<wsnt:NotificationMessage><wsnt:Topic Dialect=\"$TOPIC_DIALECT\">$topic</wsnt:Topic><wsnt:Message>" +
             "<tt:Message UtcTime=\"$utc\" PropertyOperation=\"$op\"><tt:Source>" +
             source.joinToString("") { (n, v) -> "<tt:SimpleItem Name=\"$n\" Value=\"$v\"/>" } +
-            "</tt:Source><tt:Data><tt:SimpleItem Name=\"${data.first}\" Value=\"${data.second}\"/></tt:Data></tt:Message>" +
-            "</wsnt:Message></wsnt:NotificationMessage>"
+            "</tt:Source><tt:Data>" +
+            data.joinToString("") { (n, v) -> "<tt:SimpleItem Name=\"$n\" Value=\"$v\"/>" } +
+            "</tt:Data></tt:Message></wsnt:Message></wsnt:NotificationMessage>"
+
+    private fun notificationMessage(
+        topic: String,
+        utc: String,
+        op: String,
+        source: List<Pair<String, String>>,
+        data: Pair<String, String>,
+    ) = notificationMessage(topic, utc, op, source, listOf(data))
 
     private fun motionMessages(active: Boolean, op: String, now: Long): List<String> {
         val utc = OnvifXml.isoUtc(now)

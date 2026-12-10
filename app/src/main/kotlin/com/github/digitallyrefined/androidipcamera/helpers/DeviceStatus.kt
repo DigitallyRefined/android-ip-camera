@@ -38,6 +38,30 @@ object DeviceStatus {
         null
     }
 
+    /** True while the device is charging over AC/USB/Wireless/Dock. */
+    fun isCharging(context: Context): Boolean = try {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+    } catch (_: Exception) {
+        false
+    }
+
+    /** True when the platform thermal status is normal (or light). */
+    fun thermalNormal(context: Context): Boolean = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            pm.currentThermalStatus == android.os.PowerManager.THERMAL_STATUS_NONE ||
+                pm.currentThermalStatus == android.os.PowerManager.THERMAL_STATUS_LIGHT
+        } else {
+            val temp = temperatureC(context) ?: return true
+            temp < 40.0
+        }
+    } catch (_: Exception) {
+        true
+    }
+
     /** Wi-Fi signal strength as 0–100, or -1 when unavailable or the location permission is missing. */
     fun wifiStrength(context: Context): Int = try {
         val hasWifiPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -7,6 +7,9 @@
     -->
     <issue id="TrustAllX509TrustManager">
         <ignore regexp="bcpkix-jdk15on-.*\.jar" />
+        <!-- Commons Net ships a trust-all manager for its own FTPS test helpers; the app's
+             FTPSClient uses the platform default context. -->
+        <ignore regexp="commons-net-.*\.jar" />
     </issue>
 
     <!--

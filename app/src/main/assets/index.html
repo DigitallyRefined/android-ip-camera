@@ -422,6 +422,9 @@
     }
 
     input[type=number],
+    input[type=text],
+    input[type=password],
+    input[type=time],
     select {
       background: #333;
       color: #fff;
@@ -757,6 +760,13 @@
               <button id="recordToggleBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleRecording()" data-i18n="camera.record"></button>
               <button id="snapBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="takeSnapshot()" data-i18n="camera.takeSnapshot"></button>
             </div>
+            <div style="display:flex; gap:8px; margin-top:8px; margin-bottom:0;">
+              <button id="sirenBtn" class="btn btn-action" style="flex:1 1 0; min-width:0; margin-bottom:0;" onclick="toggleSiren()" data-i18n="camera.sirenOn"></button>
+            </div>
+            <div id="torchStrengthRow" style="display:none; margin-top:10px;">
+              <label for="torchStrengthSelect"><span data-i18n="camera.torchStrength"></span> <span class="val-badge" id="torchStrengthVal">--</span></label>
+              <select id="torchStrengthSelect" onchange="setTorchStrength(this.value)"></select>
+            </div>
 
             <p class="group-title" data-i18n="camera.lens"></p>
 
@@ -961,6 +971,18 @@
                 <button id="cropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.crop"></button>
                 <button id="resetCropBtn" class="btn" style="flex:1 1 0; min-width:0;" data-i18n="camera.resetCrop"></button>
               </div>
+
+              <div id="maskingSection" style="margin-top:18px;">
+                <p class="group-title" data-i18n="stream.privacyMasks"></p>
+                <label style="margin:0 0 10px;">
+                  <input type="checkbox" id="maskingEnabledCheckbox"
+                    onchange="setMaskingEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                  <span style="vertical-align:middle;" data-i18n="stream.privacyMasksEnable"></span>
+                </label>
+                <div id="maskZonesList"></div>
+                <button class="btn" type="button" onclick="addMaskZone()" data-i18n="stream.privacyMasksAdd"></button>
+                <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.privacyMasksHint"></div>
+              </div>
             </details>
 
             <details id="snapshotSettings" class="advanced-stream">
@@ -1080,7 +1102,6 @@
             <label for="audioGain"><span data-i18n="stream.audioGain"></span> <span class='val-badge' id='audioGainVal'>1.0</span></label>
             <input id="audioGain" type='range' min='0.5' max='3.0' step='0.1' value='1.0' data-control='audio_gain'
               data-badge='audioGainVal'>
-            <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.audioGainHint"></div>
 
             <div id="osdSection">
               <p class="group-title" data-i18n="stream.osd"></p>
@@ -1184,6 +1205,14 @@
               <strong data-i18n="stream.overheatWarningTitle"></strong>
               <span data-i18n="stream.overheatWarningBody"></span>
             </div>
+
+            <label style="margin:18px 0 6px;">
+              <input type="checkbox" id="ecoIdleCheckbox"
+                onchange="sendControl('eco_idle', this.checked ? 'true' : 'false')"
+                style="margin:0;vertical-align:middle;">
+              <span style="vertical-align:middle;" data-i18n="stream.ecoIdle"></span>
+            </label>
+            <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.ecoIdleHint"></div>
           </div>
         </div>
 
@@ -1209,51 +1238,128 @@
                     <span class="mode-desc" data-i18n="recordings.onDemandDesc"></span>
                   </span>
                 </label>
-                <fieldset class="mode-group">
-                  <legend data-i18n="recordings.alwaysOnGroup"></legend>
-                  <div id="recordingModeHeatWarning" class="heat-warning" role="status" style="display:none;">
-                    <strong data-i18n="recordings.alwaysOnHeatTitle"></strong>
-                    <span data-i18n="recordings.alwaysOnHeatBody"></span>
+                <label class="mode-option">
+                  <input type="radio" name="cameraMode" value="scheduled" onchange="selectCameraMode(this.value)">
+                  <span class="mode-copy">
+                    <span class="mode-name" data-i18n="recordings.scheduled"></span>
+                    <span class="mode-desc" data-i18n="recordings.scheduledDesc"></span>
+                  </span>
+                </label>
+              </div>
+
+              <div id="scheduledRecordingSection" style="display:none;">
+                <p class="group-title" data-i18n="recordings.scheduled"></p>
+                <div style="display:flex; gap:8px;">
+                  <div style="flex:1; min-width:0;">
+                    <label for="scheduleStart" data-i18n="recordings.scheduledStart"></label>
+                    <input type="time" id="scheduleStart" value="22:00" onchange="sendControl('recording_schedule_start', this.value); updateNotifyScheduleHint()">
                   </div>
+                  <div style="flex:1; min-width:0;">
+                    <label for="scheduleEnd" data-i18n="recordings.scheduledEnd"></label>
+                    <input type="time" id="scheduleEnd" value="06:00" onchange="sendControl('recording_schedule_end', this.value); updateNotifyScheduleHint()">
+                  </div>
+                </div>
+                <div id="scheduleDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:10px 0;"></div>
+                <div id="scheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
+                <div class="hint" style="margin:6px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.scheduledHint"></div>
+                <label for="segmentMinutesScheduled" data-i18n="recordings.clipLength"></label>
+                <input id="segmentMinutesScheduled" type="number" min="1" max="120" step="1" value="5"
+                  data-control="recording_segment_minutes">
+              </div>
+
+              <div id="recordingModeHeatWarning" class="heat-warning" role="status" style="display:none;">
+                <strong data-i18n="recordings.alwaysOnHeatTitle"></strong>
+                <span data-i18n="recordings.alwaysOnHeatBody"></span>
+              </div>
+
+              <fieldset class="mode-group" style="margin-top:12px;">
+                <legend data-i18n="recordings.alwaysOnGroup"></legend>
+                <label class="mode-option">
+                  <input type="radio" name="cameraMode" value="always_on" onchange="selectCameraMode(this.value)">
+                  <span class="mode-copy">
+                    <span class="mode-name" data-i18n="recordings.cameraAlwaysOn"></span>
+                    <span class="mode-desc" data-i18n="recordings.cameraAlwaysOnDesc"></span>
+                  </span>
+                </label>
+                <div id="autoRecordModes" class="mode-list" role="radiogroup" data-i18n-aria-label="recordings.autoRecordingLabel" style="margin-bottom:0;">
                   <label class="mode-option">
-                    <input type="radio" name="cameraMode" value="always_on" onchange="selectCameraMode(this.value)">
+                    <input type="radio" name="autoRecordMode" value="none" onchange="selectAutoRecordMode(this.value)">
                     <span class="mode-copy">
-                      <span class="mode-name" data-i18n="recordings.cameraAlwaysOn"></span>
-                      <span class="mode-desc" data-i18n="recordings.cameraAlwaysOnDesc"></span>
+                      <span class="mode-name" data-i18n="recordings.noAutoRecord"></span>
+                      <span class="mode-desc" data-i18n="recordings.noAutoRecordDesc"></span>
                     </span>
                   </label>
                   <label class="mode-option">
-                    <input type="checkbox" id="notifyOnMotionCheckbox" onchange="setNotifyOnMotion(this.checked)">
+                    <input type="radio" name="autoRecordMode" value="motion" onchange="selectAutoRecordMode(this.value)">
                     <span class="mode-copy">
-                      <span class="mode-name" data-i18n="recordings.notifyOnMotion"></span>
-                      <span class="mode-desc"><span data-i18n="recordings.notifyOnMotionDescPrefix"></span> <a href="https://ip-cam.app/docs/onvif-camera" target="_blank" data-i18n="recordings.onvif"></a>
-                      <span data-i18n="recordings.notifyOnMotionDescSuffix"></span></span>
+                      <span class="mode-name" data-i18n="recordings.recordOnEvent"></span>
+                      <span class="mode-desc" data-i18n="recordings.recordOnEventDesc"></span>
                     </span>
                   </label>
-                  <div id="autoRecordModes" class="mode-list" role="radiogroup" data-i18n-aria-label="recordings.autoRecordingLabel" style="margin-bottom:0;">
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="none" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.noAutoRecord"></span>
-                        <span class="mode-desc" data-i18n="recordings.noAutoRecordDesc"></span>
-                      </span>
-                    </label>
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="motion" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.recordOnMotion"></span>
-                        <span class="mode-desc" data-i18n="recordings.recordOnMotionDesc"></span>
-                      </span>
-                    </label>
-                    <label class="mode-option">
-                      <input type="radio" name="autoRecordMode" value="continuous" onchange="selectAutoRecordMode(this.value)">
-                      <span class="mode-copy">
-                        <span class="mode-name" data-i18n="recordings.continuous"></span>
-                        <span class="mode-desc" data-i18n="recordings.continuousDesc"></span>
-                      </span>
-                    </label>
+                  <label class="mode-option">
+                    <input type="radio" name="autoRecordMode" value="continuous" onchange="selectAutoRecordMode(this.value)">
+                    <span class="mode-copy">
+                      <span class="mode-name" data-i18n="recordings.continuous"></span>
+                      <span class="mode-desc" data-i18n="recordings.continuousDesc"></span>
+                    </span>
+                  </label>
+                </div>
+
+                  <div id="eventSettings" style="display:none; margin-top:14px; border-top:1px solid #333; padding-top:12px;">
+                    <p class="group-title" style="margin-top:0;" data-i18n="recordings.eventSource"></p>
+                    <div style="display:flex; gap:18px; margin-bottom:12px;">
+                      <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                        <input type="checkbox" id="eventVideoCheckbox" onchange="setEventSource('video', this.checked)"
+                          style="margin:0; accent-color:#007AFF;">
+                        <span data-i18n="recordings.eventVideo"></span>
+                      </label>
+                      <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                        <input type="checkbox" id="eventAudioCheckbox" onchange="setEventSource('audio', this.checked)"
+                          style="margin:0; accent-color:#007AFF;">
+                        <span data-i18n="recordings.eventAudio"></span>
+                      </label>
+                    </div>
+
+                    <div id="eventTypes">
+                      <p class="group-title" style="margin:0 0 8px;" data-i18n="recordings.eventType"></p>
+                      <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px 12px;">
+                        <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                          <input type="checkbox" id="eventAnyCheckbox"
+                            onchange="setEventType('any', this.checked)" style="margin:0;">
+                          <span data-i18n="recordings.eventAnyMotionSound"></span>
+                        </label>
+                        <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                          <input type="checkbox" id="eventPersonCheckbox"
+                            onchange="setEventType('person', this.checked)" style="margin:0;">
+                          <span data-i18n="recordings.eventPerson"></span>
+                        </label>
+                        <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                          <input type="checkbox" id="eventVehicleCheckbox"
+                            onchange="setEventType('vehicle', this.checked)" style="margin:0;">
+                          <span data-i18n="recordings.eventVehicle"></span>
+                        </label>
+                        <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                          <input type="checkbox" id="eventAnimalCheckbox"
+                            onchange="setEventType('animal', this.checked)" style="margin:0;">
+                          <span data-i18n="recordings.eventAnimal"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="hint" style="margin:8px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.eventHint"></div>
                   </div>
                 </fieldset>
+
+              <div class="mode-list" style="margin-top:12px;">
+                <label class="mode-option">
+                  <input type="checkbox" id="notifyOnMotionCheckbox" onchange="setNotifyOnMotion(this.checked)">
+                  <span class="mode-copy">
+                    <span class="mode-name" data-i18n="recordings.notifyOnMotion"></span>
+                    <span class="mode-desc"><span id="notifyOnEventDescription"><span data-i18n="recordings.notifyOnMotionDescPrefix"></span> <a href="https://ip-cam.app/docs/onvif-camera" target="_blank" data-i18n="recordings.onvif"></a>
+                    <span data-i18n="recordings.notifyOnMotionDescSuffix"></span></span>
+                    <span id="notifyOnEventUnavailable" style="display:none;" data-i18n="recordings.notifyOnEventUnavailable"></span></span>
+                    <span id="notifyOnEventScheduleHint" class="hint" style="display:none; margin-top:4px; font-size:12px; color:#e0a040;"></span>
+                  </span>
+                </label>
               </div>
 
               <div id="motionSettings" style="display:none;">
@@ -1265,6 +1371,98 @@
                 <div id="motionStopDelayRow" style="display:none;">
                   <label for="motionStopDelay" data-i18n="recordings.stopAfterMotion"></label>
                   <input id="motionStopDelay" type="number" min="0" max="300" step="1" value="10" data-control="motion_record_stop_delay">
+                </div>
+
+                <label for="motionCooldown" data-i18n="recordings.motionCooldown"></label>
+                <input id="motionCooldown" type="number" min="0" max="3600" step="1" value="60"
+                  data-control="motion_cooldown_seconds">
+                <div class="hint" style="margin:4px 0 14px; font-size:12px; color:#ccc" data-i18n="recordings.motionCooldownHint"></div>
+
+                <label style="margin:0 0 10px;">
+                  <input type="checkbox" id="motionArmScheduleCheckbox"
+                    onchange="setMotionArmSchedule(this.checked)" style="margin:0;vertical-align:middle;">
+                  <span style="vertical-align:middle;" data-i18n="recordings.motionArmSchedule"></span>
+                </label>
+                <div id="motionArmOptions" style="display:none; margin-bottom:14px;">
+                  <div style="display:flex; gap:8px;">
+                    <div style="flex:1; min-width:0;">
+                      <label for="motionArmStart" data-i18n="recordings.motionArmStart"></label>
+                      <input type="time" id="motionArmStart" value="00:00" onchange="sendControl('motion_arm_start', this.value)">
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                      <label for="motionArmEnd" data-i18n="recordings.motionArmEnd"></label>
+                      <input type="time" id="motionArmEnd" value="00:00" onchange="sendControl('motion_arm_end', this.value)">
+                    </div>
+                  </div>
+                  <div id="motionArmDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin-top:10px;"></div>
+                </div>
+
+                <p class="group-title" data-i18n="recordings.motionZones"></p>
+                <div id="motionZonesList"></div>
+                <button class="btn" type="button" onclick="addMotionZone()" data-i18n="recordings.motionZonesAdd"></button>
+                <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.motionZonesHint"></div>
+
+                <div id="mlSection" style="margin-top:18px;">
+                  <p class="group-title" data-i18n="recordings.mlTitle"></p>
+                  <label style="margin:0 0 10px;">
+                    <input type="checkbox" id="mlEnabledCheckbox" checked
+                      onchange="setMlEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.mlEnable"></span>
+                  </label>
+                  <label for="mlConfidence" data-i18n="recordings.mlConfidence"></label>
+                  <input id="mlConfidence" type="number" min="0" max="100" step="1" value="50"
+                    onchange="sendControl('ml_confidence', this.value)">
+                  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin:10px 0;">
+                    <label style="margin:0;"><input type="checkbox" id="mlPeopleCheckbox"
+                      onchange="sendControl('ml_people', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.mlPeople"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="mlAnimalsCheckbox"
+                      onchange="sendControl('ml_animals', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.mlAnimals"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="mlVehiclesCheckbox"
+                      onchange="sendControl('ml_vehicles', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.mlVehicles"></span></label>
+                  </div>
+                  <div id="mlModelRow" style="display:flex; gap:8px; align-items:center; margin-top:8px;">
+                    <span id="mlModelStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+                    <button id="mlModelDownloadBtn" class="btn" type="button" onclick="downloadMlModel()"
+                      data-i18n="recordings.mlDownload"></button>
+                  </div>
+                </div>
+
+                <div id="soundSection" style="margin-top:18px;">
+                  <p class="group-title" data-i18n="recordings.soundTitle"></p>
+                  <label style="margin:0 0 10px;">
+                    <input type="checkbox" id="soundEnabledCheckbox"
+                      onchange="setSoundEnabled(this.checked)" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.soundEnable"></span>
+                  </label>
+                  <label for="soundThreshold"><span data-i18n="recordings.soundThreshold"></span> <span class="val-badge" id="soundThresholdVal">30</span></label>
+                  <input id="soundThreshold" type="range" min="0" max="100" step="1" value="30"
+                    oninput="updateSoundThresholdBadge(this.value)"
+                    onchange="sendControl('sound_threshold', this.value)">
+                  <label style="margin:10px 0;">
+                    <input type="checkbox" id="soundAdaptiveCheckbox"
+                      onchange="sendControl('sound_adaptive_floor', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.soundAdaptive"></span>
+                  </label>
+                  <label for="soundCooldown" data-i18n="recordings.soundCooldown"></label>
+                  <input id="soundCooldown" type="number" min="0" max="3600" step="1" value="60"
+                    onchange="sendControl('sound_cooldown_seconds', this.value)">
+                  <label style="margin:12px 0 10px;">
+                    <input type="checkbox" id="soundClassificationCheckbox"
+                      onchange="setSoundClassification(this.checked)" style="margin:0;vertical-align:middle;">
+                    <span style="vertical-align:middle;" data-i18n="recordings.soundClassification"></span>
+                  </label>
+                  <label for="soundConfidence" data-i18n="recordings.soundConfidence"></label>
+                  <input id="soundConfidence" type="number" min="0" max="100" step="1" value="50"
+                    onchange="sendControl('sound_confidence', this.value)">
+                  <div id="soundModelRow" style="display:flex; gap:8px; align-items:center; margin-top:8px;">
+                    <span id="soundModelStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+                    <button id="soundModelDownloadBtn" class="btn" type="button" onclick="downloadSoundModel()"
+                      data-i18n="recordings.soundDownload"></button>
+                  </div>
+                  <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.soundHint"></div>
                 </div>
               </div>
 
@@ -1280,6 +1478,61 @@
 
                 <label for="storageLimit" data-i18n="recordings.storageLimit"></label>
                 <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent">
+              </div>
+
+              <div id="ftpSection" style="margin-top:18px;">
+                <p class="group-title" data-i18n="recordings.ftpTitle"></p>
+                <label style="margin:0 0 10px;">
+                  <input type="checkbox" id="ftpEnabledCheckbox"
+                    onchange="sendControl('ftp_enabled', this.checked ? 'true' : 'false')"
+                    style="margin:0;vertical-align:middle;">
+                  <span style="vertical-align:middle;" data-i18n="recordings.ftpEnable"></span>
+                </label>
+                <div id="ftpOptions">
+                  <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 12px;">
+                    <div style="min-width:0;">
+                      <label for="ftpHost" data-i18n="recordings.ftpHost"></label>
+                      <input id="ftpHost" type="text" placeholder="ftp.example.com"
+                        onchange="sendControl('ftp_host', this.value)">
+                    </div>
+                    <div style="min-width:0;">
+                      <label for="ftpPort" data-i18n="recordings.ftpPort"></label>
+                      <input id="ftpPort" type="number" min="1" max="65535" value="21"
+                        onchange="sendControl('ftp_port', this.value)">
+                    </div>
+                    <div style="min-width:0;">
+                      <label for="ftpUser" data-i18n="recordings.ftpUser"></label>
+                      <input id="ftpUser" type="text" autocomplete="username"
+                        onchange="sendControl('ftp_user', this.value)">
+                    </div>
+                    <div style="min-width:0;">
+                      <label for="ftpPassword" data-i18n="recordings.ftpPassword"></label>
+                      <input id="ftpPassword" type="password" autocomplete="new-password"
+                        onchange="sendControl('ftp_password', this.value)">
+                    </div>
+                    <div style="grid-column:1 / -1; min-width:0;">
+                      <label for="ftpRemotePath" data-i18n="recordings.ftpRemotePath"></label>
+                      <input id="ftpRemotePath" type="text" value="/AndroidIPCamera"
+                        onchange="sendControl('ftp_remote_path', this.value)">
+                    </div>
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin:10px 0;">
+                    <label style="margin:0;"><input type="checkbox" id="ftpPassiveCheckbox" checked
+                      onchange="sendControl('ftp_passive', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.ftpPassive"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="ftpTlsCheckbox"
+                      onchange="sendControl('ftp_tls', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.ftpTls"></span></label>
+                    <label style="margin:0;"><input type="checkbox" id="ftpDeleteCheckbox"
+                      onchange="sendControl('ftp_delete_after_upload', this.checked ? 'true' : 'false')" style="margin:0;vertical-align:middle;">
+                      <span style="vertical-align:middle;" data-i18n="recordings.ftpDelete"></span></label>
+                  </div>
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <button class="btn" type="button" onclick="testFtp()" data-i18n="recordings.ftpTest"></button>
+                    <span id="ftpStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+                  </div>
+                  <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.ftpHint"></div>
+                </div>
               </div>
             </div>
 
@@ -1315,6 +1568,8 @@
       crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
       zapOff: '<path d="M10.513 4.856 13.12 2.17a.5.5 0 0 1 .86.46l-1.377 4.317"/><path d="M15.656 10H20a1 1 0 0 1 .78 1.63l-1.72 1.773"/><path d="M16.273 16.273 10.88 21.83a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14H4a1 1 0 0 1-.78-1.63l4.507-4.643"/><path d="m2 2 20 20"/>',
       zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+      siren: '<path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1"/><path d="M18.5 4.5 18 5"/><path d="M2 12h1"/><path d="M12 2v1"/><path d="m4.929 4.929.707.707"/><path d="M12 12v6"/>',
+      sirenOff: '<path d="M12 12v6"/><path d="M12 2v1"/><path d="M12.707 7.05a5 5 0 0 1 4.243 4.243"/><path d="M17 17v1H7a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2"/><path d="M18.5 4.5 18 5"/><path d="M2 12h1"/><path d="m2 2 20 20"/><path d="M21 12h1"/><path d="M7 18v-6a5 5 0 0 1 1.464-3.536"/>',
       mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
       lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
       volume2: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
@@ -1347,6 +1602,8 @@
       'camera.muteAudio': 'volume2',
       'camera.nightSightMode': 'moon',
       'camera.record': 'record',
+      'camera.sirenOff': 'sirenOff',
+      'camera.sirenOn': 'siren',
       'camera.takeSnapshot': 'camera',
       'camera.talking': 'record',
       'camera.unmuteAudio': 'volumeX',
@@ -1409,6 +1666,7 @@
       try { updateFlashButton(); } catch (_) { }
       try { updateFocusUi(); } catch (_) { }
       try { updateRecordingSummary(); } catch (_) { }
+      try { updateScheduleStatus(); } catch (_) { }
       try { updatePttUi(pttActive); } catch (_) { }
       try { updateCameraAeAvailability(); } catch (_) { }
       try { updateTorchHint(); } catch (_) { }
@@ -1501,6 +1759,7 @@
     let drawing = false;
     let viewMode = 'fit';
     let torchState = 'off';
+    let sirenActive = false;
     let deviceHasFlash = false;
     let cameraList = [];
     // Focus state: manual distance support comes from cameras[].focus in /info.json.
@@ -1509,6 +1768,7 @@
     let focusLockSupported = true;
     let focusMinFocusDiopters = 0;
     let recordingMode = 'off';
+    let recordingEvents = null;
     let notifyOnMotion = false;
     let lastRecordingStatus = null;
     // When the burned-in OSD is active, the HTML status badge would duplicate the same values.
@@ -1522,9 +1782,21 @@
     let cropBaseRegion = null;
     let cropMode = false;
     let cropDrag = null;
+    // Privacy-mask and motion-zone editing reuse the crop overlay so their rectangles are drawn
+    // over the live picture instead of being entered as coordinates.
+    let maskZones = [];
+    let maskEditId = null;
+    let maskDrag = null;
+    let motionZones = [];
+    let motionEditId = null;
+    let motionDrag = null;
     // Destination rectangle of the last drawn video frame, in canvas pixels. The crop overlay uses
     // this so selections line up with the picture rather than the letterbox around it.
     let lastImageRect = null;
+
+    function cropOverlayActive() {
+      return cropMode || maskEditId !== null || motionEditId !== null;
+    }
 
     // Mobile screens have no room to pan a full-resolution frame around, so start
     // in Original Size, which fits the frame to the player width.
@@ -1578,7 +1850,58 @@
       const height = h + 'px';
       if (cropOverlayCanvas.style.width !== width) cropOverlayCanvas.style.width = width;
       if (cropOverlayCanvas.style.height !== height) cropOverlayCanvas.style.height = height;
-      if (cropMode) renderCropOverlay();
+      if (cropOverlayActive()) renderCropOverlay();
+    }
+
+    function zoneOverlayRect(zone, img) {
+      return {
+        x: img.x + zone.x * img.w,
+        y: img.y + zone.y * img.h,
+        w: zone.width * img.w,
+        h: zone.height * img.h
+      };
+    }
+
+    function renderZoneOverlay(ctx, img, w, h, zone, drag, color) {
+      let rect = null;
+      if (drag) {
+        rect = {
+          x: Math.min(drag.startX, drag.x),
+          y: Math.min(drag.startY, drag.y),
+          w: Math.abs(drag.x - drag.startX),
+          h: Math.abs(drag.y - drag.startY)
+        };
+      } else if (zone) {
+        rect = zoneOverlayRect(zone, img);
+      }
+
+      if (!rect || rect.w <= 1 || rect.h <= 1) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(img.x + 1, img.y + 1, Math.max(1, img.w - 2), Math.max(1, img.h - 2));
+        ctx.setLineDash([]);
+        return;
+      }
+
+      // Match the crop overlay: dim everything outside the zone and leave the chosen area clear.
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([]);
+      ctx.strokeRect(rect.x + 1, rect.y + 1, Math.max(1, rect.w - 2), Math.max(1, rect.h - 2));
+    }
+
+    function renderMaskOverlay(ctx, img, w, h) {
+      const zone = maskZones.find(z => z.id === maskEditId) || null;
+      renderZoneOverlay(ctx, img, w, h, zone, maskDrag, '#ffb020');
+    }
+
+    function renderMotionOverlay(ctx, img, w, h) {
+      const zone = motionZones.find(z => z.id === motionEditId) || null;
+      renderZoneOverlay(ctx, img, w, h, zone, motionDrag, '#34c759');
     }
 
     function renderCropOverlay() {
@@ -1588,9 +1911,17 @@
       const w = cropOverlayCanvas.width;
       const h = cropOverlayCanvas.height;
       ctx.clearRect(0, 0, w, h);
-      if (!cropMode) return;
+      if (!cropOverlayActive()) return;
 
       const img = cropImageRect();
+      if (maskEditId !== null) {
+        renderMaskOverlay(ctx, img, w, h);
+        return;
+      }
+      if (motionEditId !== null) {
+        renderMotionOverlay(ctx, img, w, h);
+        return;
+      }
       let rect = null;
       if (cropDrag) {
         rect = {
@@ -1632,6 +1963,8 @@
 
     function setCropMode(active) {
       if (!cropOverlayCanvas || !streamContainer) return;
+      if (active && maskEditId !== null) cancelMaskSelection();
+      if (active && motionEditId !== null) cancelMotionSelection();
       cropMode = !!active;
       cropDrag = null;
       if (cropMode) {
@@ -1639,7 +1972,7 @@
       } else {
         cropBaseRegion = null;
       }
-      streamContainer.classList.toggle('cropping', cropMode);
+      streamContainer.classList.toggle('cropping', cropOverlayActive());
       const btn = getElById('cropBtn');
       if (btn) {
         setTranslatedIcon(btn, cropMode ? 'camera.cancelCrop' : 'camera.crop');
@@ -1724,12 +2057,137 @@
       setCropMode(false);
     }
 
+    function startMaskSelection(zoneId) {
+      const zone = maskZones.find(z => z.id === zoneId);
+      if (!zone) return;
+      if (!lastImageRect) {
+        alert(t('crop.waitVideo'));
+        return;
+      }
+      if (cropMode) setCropMode(false);
+      if (motionEditId !== null) cancelMotionSelection();
+      maskEditId = zone.id;
+      maskDrag = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      syncCropOverlay();
+      renderCropOverlay();
+      renderMaskZones();
+    }
+
+    function cancelMaskSelection() {
+      maskEditId = null;
+      maskDrag = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      renderCropOverlay();
+      renderMaskZones();
+    }
+
+    function saveMaskSelection() {
+      if (!maskDrag) return;
+      const drag = maskDrag;
+      let zone = maskZones.find(z => z.id === maskEditId);
+      const leftPx = Math.min(drag.startX, drag.x);
+      const rightPx = Math.max(drag.startX, drag.x);
+      const topPx = Math.min(drag.startY, drag.y);
+      const bottomPx = Math.max(drag.startY, drag.y);
+      const region = {
+        x: (leftPx - drag.img.x) / drag.img.w,
+        y: (topPx - drag.img.y) / drag.img.h,
+        width: (rightPx - leftPx) / drag.img.w,
+        height: (bottomPx - topPx) / drag.img.h
+      };
+      maskDrag = null;
+      if (!zone && maskEditId !== null) {
+        // The zone can disappear if a settings poll lands before the server has stored a newly
+        // added mask. Recreate it from the selection instead of dropping the edit.
+        zone = { ...maskZoneDefaults(), id: maskEditId };
+        maskZones.push(zone);
+      }
+      if (!zone || rightPx - leftPx < 8 || bottomPx - topPx < 8 ||
+          region.width < 0.01 || region.height < 0.01) {
+        renderCropOverlay();
+        return;
+      }
+      const x = Math.max(0, Math.min(1, region.x));
+      const y = Math.max(0, Math.min(1, region.y));
+      zone.x = x;
+      zone.y = y;
+      zone.width = Math.max(0.01, Math.min(1 - x, region.width));
+      zone.height = Math.max(0.01, Math.min(1 - y, region.height));
+      maskEditId = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      saveMaskZones();
+      renderCropOverlay();
+    }
+
+    function startMotionSelection(zoneId) {
+      const zone = motionZones.find(z => z.id === zoneId);
+      if (!zone) return;
+      if (!lastImageRect) {
+        alert(t('crop.waitVideo'));
+        return;
+      }
+      if (cropMode) setCropMode(false);
+      if (maskEditId !== null) cancelMaskSelection();
+      motionEditId = zone.id;
+      motionDrag = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      syncCropOverlay();
+      renderCropOverlay();
+      renderMotionZones();
+    }
+
+    function cancelMotionSelection() {
+      motionEditId = null;
+      motionDrag = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      renderCropOverlay();
+      renderMotionZones();
+    }
+
+    function saveMotionSelection() {
+      if (!motionDrag) return;
+      const drag = motionDrag;
+      let zone = motionZones.find(z => z.id === motionEditId);
+      const leftPx = Math.min(drag.startX, drag.x);
+      const rightPx = Math.max(drag.startX, drag.x);
+      const topPx = Math.min(drag.startY, drag.y);
+      const bottomPx = Math.max(drag.startY, drag.y);
+      const region = {
+        x: (leftPx - drag.img.x) / drag.img.w,
+        y: (topPx - drag.img.y) / drag.img.h,
+        width: (rightPx - leftPx) / drag.img.w,
+        height: (bottomPx - topPx) / drag.img.h
+      };
+      motionDrag = null;
+      if (!zone && motionEditId !== null) {
+        // A settings poll can land before the server stores a newly added zone.
+        zone = { ...motionZoneDefaults(), id: motionEditId };
+        motionZones.push(zone);
+      }
+      if (!zone || rightPx - leftPx < 8 || bottomPx - topPx < 8 ||
+          region.width < 0.01 || region.height < 0.01) {
+        renderCropOverlay();
+        return;
+      }
+      const x = Math.max(0, Math.min(1, region.x));
+      const y = Math.max(0, Math.min(1, region.y));
+      zone.x = x;
+      zone.y = y;
+      zone.width = Math.max(0.01, Math.min(1 - x, region.width));
+      zone.height = Math.max(0.01, Math.min(1 - y, region.height));
+      motionEditId = null;
+      if (streamContainer) streamContainer.classList.toggle('cropping', cropOverlayActive());
+      saveMotionZones();
+      renderCropOverlay();
+    }
+
     if (cropOverlayCanvas) {
       cropOverlayCanvas.addEventListener('pointerdown', (event) => {
-        if (!cropMode) return;
+        if (!cropOverlayActive()) return;
         event.preventDefault();
         const p = cropPointerPosition(event);
-        cropDrag = {
+        const drag = {
           img: cropImageRect(),
           startX: p.x,
           startY: p.y,
@@ -1737,35 +2195,47 @@
           y: p.y,
           pointerId: event.pointerId
         };
+        if (maskEditId !== null) maskDrag = drag;
+        else if (motionEditId !== null) motionDrag = drag;
+        else cropDrag = drag;
         try { cropOverlayCanvas.setPointerCapture(event.pointerId); } catch (_) { }
         renderCropOverlay();
       });
 
       cropOverlayCanvas.addEventListener('pointermove', (event) => {
-        if (!cropMode || !cropDrag || event.pointerId !== cropDrag.pointerId) return;
+        const drag = maskEditId !== null ? maskDrag : (motionEditId !== null ? motionDrag : cropDrag);
+        if (!drag || event.pointerId !== drag.pointerId) return;
         event.preventDefault();
-        const p = cropPointerPosition(event, cropDrag.img);
-        cropDrag.x = p.x;
-        cropDrag.y = p.y;
+        const p = cropPointerPosition(event, drag.img);
+        drag.x = p.x;
+        drag.y = p.y;
         renderCropOverlay();
       });
 
       const endCropDrag = (event) => {
-        if (!cropMode || !cropDrag || event.pointerId !== cropDrag.pointerId) return;
-        const p = cropPointerPosition(event, cropDrag.img);
-        cropDrag.x = p.x;
-        cropDrag.y = p.y;
+        const drag = maskEditId !== null ? maskDrag : (motionEditId !== null ? motionDrag : cropDrag);
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        const p = cropPointerPosition(event, drag.img);
+        drag.x = p.x;
+        drag.y = p.y;
         try { cropOverlayCanvas.releasePointerCapture(event.pointerId); } catch (_) { }
-        saveCropSelection();
+        if (maskEditId !== null) saveMaskSelection();
+        else if (motionEditId !== null) saveMotionSelection();
+        else saveCropSelection();
       };
       cropOverlayCanvas.addEventListener('pointerup', endCropDrag);
       cropOverlayCanvas.addEventListener('pointercancel', () => {
         cropDrag = null;
+        maskDrag = null;
+        motionDrag = null;
         renderCropOverlay();
       });
 
       document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && cropMode) setCropMode(false);
+        if (event.key !== 'Escape') return;
+        if (cropMode) setCropMode(false);
+        else if (maskEditId !== null) cancelMaskSelection();
+        else if (motionEditId !== null) cancelMotionSelection();
       });
     }
 
@@ -1875,6 +2345,48 @@
         updateNightFlashUi({ flashPaused: next === 'on' });
       });
       updateFlashButton();
+    }
+
+    // ---- Siren ----
+    function applySirenState(active) {
+      sirenActive = active === true || active === 'true' || active === 1 || active === '1';
+      const btn = getElById('sirenBtn');
+      if (btn) setTranslatedIcon(btn, sirenActive ? 'camera.sirenOff' : 'camera.sirenOn');
+    }
+
+    function toggleSiren() {
+      const next = !sirenActive;
+      sendControl('siren', next ? 'on' : 'off');
+      applySirenState(next);
+    }
+
+    function applyTorchStrengthUi(settings) {
+      if (!settings || settings.torchStrengthMaxLevel === undefined) return;
+      const row = getElById('torchStrengthRow');
+      const select = getElById('torchStrengthSelect');
+      const badge = getElById('torchStrengthVal');
+      if (!row || !select) return;
+      const max = parseInt(settings.torchStrengthMaxLevel, 10);
+      const supported = Number.isFinite(max) && max > 1;
+      row.style.display = supported ? '' : 'none';
+      if (!supported) return;
+      const current = parseInt(settings.torchStrength, 10) || 0;
+      const options = [0, ...Array.from({ length: max }, (_, i) => i + 1)];
+      select.innerHTML = '';
+      options.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = String(v);
+        opt.textContent = v === 0 ? t('camera.torchStrengthDefault') : String(v);
+        if (v === current) opt.selected = true;
+        select.appendChild(opt);
+      });
+      if (badge) badge.textContent = current === 0 ? t('camera.torchStrengthDefault') : String(current);
+    }
+
+    function setTorchStrength(value) {
+      const badge = getElById('torchStrengthVal');
+      if (badge) badge.textContent = String(value) === '0' ? t('camera.torchStrengthDefault') : String(value);
+      sendControl('torch_strength', String(value));
     }
 
     // The panel plays the PCM from /audio itself instead of feeding an <audio>
@@ -2929,7 +3441,7 @@
     function normalizeRecordingMode(mode) {
       // Legacy "notify" was always-on with notifications and no automatic recording.
       if (mode === 'notify') return 'always_on';
-      return ['off', 'always_on', 'motion', 'continuous'].includes(mode) ? mode : 'off';
+      return ['off', 'always_on', 'motion', 'continuous', 'scheduled'].includes(mode) ? mode : 'off';
     }
 
     function recordingModeLabel(mode) {
@@ -2940,6 +3452,7 @@
         case 'motion': return t('mode.motion');
         case 'continuous':
           return notifyOnMotion ? t('mode.continuousNotify') : t('mode.continuous');
+        case 'scheduled': return t('mode.scheduled');
         default: return t('mode.onDemand');
       }
     }
@@ -2970,10 +3483,435 @@
       });
     }
 
+    // ---- Motion zones and schedule ----
+    let motionArmDaysMask = 127;
+    let scheduleDaysMask = 127;
+    let scheduleWindowActive = false;
+    const MOTION_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    function setMotionArmSchedule(enabled) {
+      const options = getElById('motionArmOptions');
+      if (options) options.style.display = enabled ? '' : 'none';
+      sendControl('motion_arm_schedule', enabled ? 'true' : 'false');
+    }
+
+    function renderMotionArmDays() {
+      const host = getElById('motionArmDays');
+      if (!host) return;
+      host.innerHTML = '';
+      MOTION_DAY_LABELS.forEach((label, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.textContent = t('recordings.day' + label);
+        btn.style.cssText = 'width:100%; min-width:0; padding:6px 2px; font-size:12px;';
+        const active = (motionArmDaysMask & (1 << index)) !== 0;
+        btn.style.opacity = active ? '1' : '0.45';
+        btn.onclick = () => {
+          const bit = 1 << index;
+          motionArmDaysMask = (motionArmDaysMask & bit) ? (motionArmDaysMask ^ bit) : (motionArmDaysMask | bit);
+          if (motionArmDaysMask === 0) motionArmDaysMask = 127;
+          sendControl('motion_arm_days', String(motionArmDaysMask));
+          renderMotionArmDays();
+        };
+        host.appendChild(btn);
+      });
+    }
+
+    function renderScheduleDays() {
+      const host = getElById('scheduleDays');
+      if (!host) return;
+      host.innerHTML = '';
+      MOTION_DAY_LABELS.forEach((label, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.textContent = t('recordings.day' + label);
+        btn.style.cssText = 'width:100%; min-width:0; padding:6px 2px; font-size:12px;';
+        btn.style.opacity = (scheduleDaysMask & (1 << index)) !== 0 ? '1' : '0.45';
+        btn.onclick = () => {
+          const bit = 1 << index;
+          scheduleDaysMask = (scheduleDaysMask & bit) ? (scheduleDaysMask ^ bit) : (scheduleDaysMask | bit);
+          if (scheduleDaysMask === 0) scheduleDaysMask = 127;
+          sendControl('recording_schedule_days', String(scheduleDaysMask));
+          renderScheduleDays();
+          updateNotifyScheduleHint();
+        };
+        host.appendChild(btn);
+      });
+    }
+
+    function applyScheduledSettings(settings) {
+      if (!settings || settings.recordingScheduleStart === undefined) return;
+      const start = getElById('scheduleStart');
+      if (start && document.activeElement !== start && settings.recordingScheduleStart) start.value = settings.recordingScheduleStart;
+      const end = getElById('scheduleEnd');
+      if (end && document.activeElement !== end && settings.recordingScheduleEnd) end.value = settings.recordingScheduleEnd;
+      if (settings.recordingScheduleDays !== undefined) {
+        const parsed = parseInt(settings.recordingScheduleDays, 10);
+        scheduleDaysMask = Number.isFinite(parsed) && parsed > 0 ? parsed : 127;
+      }
+      scheduleWindowActive = settings.recordingScheduleActive === true ||
+        settings.recordingScheduleActive === 'true';
+      renderScheduleDays();
+      updateScheduleStatus();
+    }
+
+    function updateScheduleStatus() {
+      const status = getElById('scheduleStatus');
+      if (status) {
+        status.textContent = scheduleWindowActive
+          ? t('recordings.scheduledActive')
+          : t('recordings.scheduledWaiting');
+      }
+      updateNotifyScheduleHint();
+    }
+
+    // Scheduled recording also limits motion/object/sound notifications to the window. Keep the
+    // warning in the Notify on event description so the paused behaviour is visible up front.
+    function updateNotifyScheduleHint() {
+      const hint = getElById('notifyOnEventScheduleHint');
+      const description = getElById('notifyOnEventDescription');
+      const unavailable = getElById('notifyOnEventUnavailable');
+      if (!hint) return;
+      if (recordingMode === 'off') {
+        if (description) description.style.display = 'none';
+        if (unavailable) unavailable.style.display = '';
+        hint.style.display = 'none';
+        return;
+      }
+      if (description) description.style.display = '';
+      if (unavailable) unavailable.style.display = 'none';
+      if (recordingMode !== 'scheduled') {
+        hint.style.display = 'none';
+        return;
+      }
+      const start = getElById('scheduleStart');
+      const end = getElById('scheduleEnd');
+      hint.textContent = t('recordings.notifyOnEventScheduleHint', {
+        start: start?.value || '22:00',
+        end: end?.value || '06:00',
+        state: scheduleWindowActive
+          ? t('recordings.notifyScheduleActive')
+          : t('recordings.notifySchedulePaused'),
+      });
+      hint.style.display = '';
+    }
+
+    function motionZoneDefaults() {
+      return {
+        id: 'motion-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        label: '',
+        enabled: true,
+        x: 0.1, y: 0.1, width: 0.4, height: 0.4,
+      };
+    }
+
+    function applyMotionSettings(settings) {
+      if (!settings) return;
+      if (settings.motionArmSchedule === undefined && settings.motionZones === undefined) return;
+      const schedule = getElById('motionArmScheduleCheckbox');
+      if (schedule && settings.motionArmSchedule !== undefined) {
+        schedule.checked = settings.motionArmSchedule === true || settings.motionArmSchedule === 'true';
+        const options = getElById('motionArmOptions');
+        if (options) options.style.display = schedule.checked ? '' : 'none';
+      }
+      const start = getElById('motionArmStart');
+      if (start && settings.motionArmStart && document.activeElement !== start) start.value = settings.motionArmStart;
+      const end = getElById('motionArmEnd');
+      if (end && settings.motionArmEnd && document.activeElement !== end) end.value = settings.motionArmEnd;
+      if (settings.motionArmDays !== undefined) {
+        const parsed = parseInt(settings.motionArmDays, 10);
+        motionArmDaysMask = Number.isFinite(parsed) && parsed > 0 ? parsed : 127;
+      }
+      renderMotionArmDays();
+      const list = Array.isArray(settings.motionZones) ? settings.motionZones : [];
+      motionZones = list.map(z => ({
+        id: String(z.id || ('motion-' + Math.random())),
+        label: String(z.label || ''),
+        enabled: z.enabled !== false,
+        x: Number(z.x) || 0,
+        y: Number(z.y) || 0,
+        width: Number(z.width) || 0.4,
+        height: Number(z.height) || 0.4,
+      }));
+      renderMotionZones();
+    }
+
+    function renderMotionZones() {
+      const host = getElById('motionZonesList');
+      if (!host) return;
+      host.innerHTML = '';
+      if (!motionZones.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.style.cssText = 'margin:0 0 10px; font-size:12px; color:#ccc';
+        empty.textContent = t('recordings.motionZonesEmpty');
+        host.appendChild(empty);
+        return;
+      }
+      motionZones.forEach((zone, index) => {
+        const card = document.createElement('div');
+        card.className = 'setting-group';
+        card.style.cssText = 'padding:10px; margin-bottom:10px; border:1px solid rgba(255,255,255,.12); border-radius:10px;';
+        if (zone.id === motionEditId) card.style.borderColor = '#34c759';
+        const top = document.createElement('div');
+        top.style.cssText = 'display:flex; gap:8px; align-items:center; margin-bottom:8px;';
+        const enabled = document.createElement('input');
+        enabled.type = 'checkbox';
+        enabled.checked = zone.enabled;
+        enabled.onchange = () => { zone.enabled = enabled.checked; saveMotionZones(); };
+        const title = document.createElement('strong');
+        title.textContent = zone.label || t('recordings.motionZone', { value: index + 1 });
+        title.style.flex = '1';
+        const select = document.createElement('button');
+        select.className = 'btn';
+        select.type = 'button';
+        select.textContent = t(zone.id === motionEditId ? 'recordings.motionZonesCancelSelect' : 'recordings.motionZonesSelect');
+        select.classList.toggle('active', zone.id === motionEditId);
+        select.onclick = () => {
+          if (zone.id === motionEditId) cancelMotionSelection();
+          else startMotionSelection(zone.id);
+        };
+        const del = document.createElement('button');
+        del.className = 'btn';
+        del.type = 'button';
+        del.textContent = t('recordings.motionZonesDelete');
+        del.onclick = () => {
+          if (zone.id === motionEditId) cancelMotionSelection();
+          motionZones = motionZones.filter(z => z.id !== zone.id);
+          saveMotionZones();
+        };
+        top.appendChild(enabled);
+        top.appendChild(title);
+        top.appendChild(select);
+        top.appendChild(del);
+        card.appendChild(top);
+        host.appendChild(card);
+      });
+    }
+
+    function saveMotionZones() {
+      sendControl('motion_zones', JSON.stringify(motionZones));
+      renderMotionZones();
+    }
+
+    function addMotionZone() {
+      if (motionZones.length >= 8) return;
+      const zone = motionZoneDefaults();
+      motionZones.push(zone);
+      saveMotionZones();
+      startMotionSelection(zone.id);
+    }
+
+    function setMlEnabled(enabled) {
+      sendControl('ml_detection', enabled ? 'true' : 'false');
+    }
+
+    function downloadMlModel() {
+      sendControl('ml_model_download', 'true');
+      const status = getElById('mlModelStatus');
+      if (status) status.textContent = t('recordings.mlModelDownloading', { value: '0' });
+      const btn = getElById('mlModelDownloadBtn');
+      if (btn) {
+        btn.disabled = true;
+        btn.style.display = 'none';
+      }
+    }
+
+    function applyMlSettings(settings) {
+      if (!settings || settings.mlEnabled === undefined) return;
+      const enabled = getElById('mlEnabledCheckbox');
+      if (enabled) enabled.checked = !!settings.mlEnabled;
+      const confidence = getElById('mlConfidence');
+      if (confidence && document.activeElement !== confidence && settings.mlConfidence != null) {
+        confidence.value = String(settings.mlConfidence);
+      }
+      const people = getElById('mlPeopleCheckbox');
+      if (people && settings.mlPeople !== undefined) people.checked = !!settings.mlPeople;
+      const animals = getElById('mlAnimalsCheckbox');
+      if (animals && settings.mlAnimals !== undefined) animals.checked = !!settings.mlAnimals;
+      const vehicles = getElById('mlVehiclesCheckbox');
+      if (vehicles && settings.mlVehicles !== undefined) vehicles.checked = !!settings.mlVehicles;
+
+      const status = getElById('mlModelStatus');
+      const btn = getElById('mlModelDownloadBtn');
+      const state = String(settings.mlModelStatus || 'not_downloaded');
+      const progress = Number(settings.mlModelProgress);
+      if (status) {
+        if (state === 'ready') status.textContent = t('recordings.mlModelReady');
+        else if (state === 'downloading') {
+          status.textContent = t('recordings.mlModelDownloading', {
+            value: Number.isFinite(progress) && progress >= 0 ? Math.round(progress * 100) : '…'
+          });
+        } else if (state === 'failed') status.textContent = t('recordings.mlModelFailed');
+        else status.textContent = t('recordings.mlModelNotDownloaded');
+      }
+      if (btn) {
+        const hidden = state === 'downloading' || state === 'ready';
+        btn.disabled = hidden;
+        btn.style.display = hidden ? 'none' : '';
+      }
+    }
+
+    function setSoundEnabled(enabled) {
+      sendControl('sound_detection', enabled ? 'true' : 'false');
+    }
+
+    function updateSoundThresholdBadge(value) {
+      const badge = getElById('soundThresholdVal');
+      if (badge) badge.textContent = String(value);
+    }
+
+    function setSoundClassification(enabled) {
+      sendControl('sound_classification', enabled ? 'true' : 'false');
+      if (enabled) downloadSoundModel();
+    }
+
+    function downloadSoundModel() {
+      sendControl('sound_model_download', 'true');
+      const status = getElById('soundModelStatus');
+      if (status) status.textContent = t('recordings.soundModelDownloading', { value: '0' });
+      const btn = getElById('soundModelDownloadBtn');
+      if (btn) {
+        btn.disabled = true;
+        btn.style.display = 'none';
+      }
+    }
+
+    function applySoundSettings(settings) {
+      if (!settings || settings.soundEnabled === undefined) return;
+      const enabled = getElById('soundEnabledCheckbox');
+      if (enabled) enabled.checked = !!settings.soundEnabled;
+      const threshold = getElById('soundThreshold');
+      if (threshold && document.activeElement !== threshold && settings.soundThreshold != null) {
+        threshold.value = String(settings.soundThreshold);
+        updateSoundThresholdBadge(threshold.value);
+      }
+      const adaptive = getElById('soundAdaptiveCheckbox');
+      if (adaptive && settings.soundAdaptiveFloor !== undefined) adaptive.checked = !!settings.soundAdaptiveFloor;
+      const cooldown = getElById('soundCooldown');
+      if (cooldown && document.activeElement !== cooldown && settings.soundCooldownSeconds != null) {
+        cooldown.value = String(settings.soundCooldownSeconds);
+      }
+      const classification = getElById('soundClassificationCheckbox');
+      if (classification && settings.soundClassification !== undefined) classification.checked = !!settings.soundClassification;
+      const confidence = getElById('soundConfidence');
+      if (confidence && document.activeElement !== confidence && settings.soundConfidence != null) {
+        confidence.value = String(settings.soundConfidence);
+      }
+      const status = getElById('soundModelStatus');
+      const btn = getElById('soundModelDownloadBtn');
+      const state = String(settings.soundModelStatus || 'not_downloaded');
+      const progress = Number(settings.soundModelProgress);
+      if (status) {
+        if (state === 'ready') status.textContent = t('recordings.soundModelReady');
+        else if (state === 'downloading') {
+          status.textContent = t('recordings.soundModelDownloading', {
+            value: Number.isFinite(progress) && progress >= 0 ? Math.round(progress * 100) : '…'
+          });
+        } else if (state === 'failed') status.textContent = t('recordings.soundModelFailed');
+        else status.textContent = t('recordings.soundModelNotDownloaded');
+      }
+      if (btn) {
+        const hidden = state === 'downloading' || state === 'ready';
+        btn.disabled = hidden;
+        btn.style.display = hidden ? 'none' : '';
+      }
+      const hint = getElById('soundSection');
+      if (hint && settings.microphoneAvailable === false) {
+        hint.classList.add('muted');
+      }
+    }
+
+    function defaultRecordingEvents() {
+      return {
+        video: true, audio: false,
+        any: true, person: false, vehicle: false, animal: false,
+      };
+    }
+
+    function normalizeRecordingEvents(config) {
+      const cfg = { ...defaultRecordingEvents(), ...(config || {}) };
+      if (!cfg.video && !cfg.audio) cfg.video = true;
+      if (!(cfg.any || cfg.person || cfg.vehicle || cfg.animal)) cfg.any = true;
+      return cfg;
+    }
+
+    function applyRecordingEventSettings(settings) {
+      if (!settings || !settings.recordingEvents || typeof settings.recordingEvents !== 'object') return;
+      recordingEvents = normalizeRecordingEvents(settings.recordingEvents);
+      renderRecordingEventSettings();
+    }
+
+    function eventTypeCheckbox(type) {
+      return getElById(`event${type.charAt(0).toUpperCase() + type.slice(1)}Checkbox`);
+    }
+
+    function setEventSource(source, checked) {
+      if (!recordingEvents) recordingEvents = normalizeRecordingEvents(defaultRecordingEvents());
+      const other = source === 'video' ? 'audio' : 'video';
+      if (!checked && !recordingEvents[other]) {
+        renderRecordingEventSettings();
+        return;
+      }
+      recordingEvents[source] = checked;
+      recordingEvents = normalizeRecordingEvents(recordingEvents);
+      saveRecordingEvents();
+    }
+
+    function setEventType(type, checked) {
+      if (!recordingEvents) recordingEvents = normalizeRecordingEvents(defaultRecordingEvents());
+      const keys = ['any', 'person', 'vehicle', 'animal'];
+      if (!checked && keys.filter(k => recordingEvents[k]).length <= 1 && recordingEvents[type]) {
+        renderRecordingEventSettings();
+        return;
+      }
+      recordingEvents[type] = checked;
+      recordingEvents = normalizeRecordingEvents(recordingEvents);
+      saveRecordingEvents();
+    }
+
+    function saveRecordingEvents() {
+      renderRecordingEventSettings();
+      sendControl('recording_events', JSON.stringify(recordingEvents));
+    }
+
+    function renderRecordingEventSettings() {
+      if (!recordingEvents) recordingEvents = normalizeRecordingEvents(defaultRecordingEvents());
+      const cfg = recordingEvents;
+      const videoSource = getElById('eventVideoCheckbox');
+      const audioSource = getElById('eventAudioCheckbox');
+      if (videoSource) {
+        videoSource.checked = cfg.video;
+        videoSource.disabled = cfg.video && !cfg.audio;
+      }
+      if (audioSource) {
+        audioSource.checked = cfg.audio;
+        audioSource.disabled = cfg.audio && !cfg.video;
+      }
+
+      const types = ['any', 'person', 'vehicle', 'animal'];
+      const checked = types.filter(key => cfg[key]).length;
+      types.forEach(key => {
+        const el = eventTypeCheckbox(key);
+        if (!el) return;
+        el.checked = !!cfg[key];
+        el.disabled = cfg[key] && checked <= 1;
+      });
+    }
+
+    renderRecordingEventSettings();
+
     function updateRecordingModeSections() {
       const motionSettings = getElById('motionSettings');
       if (motionSettings) {
         motionSettings.style.display = motionDetectionActive() ? '' : 'none';
+      }
+      const eventSettings = getElById('eventSettings');
+      if (eventSettings) {
+        eventSettings.style.display = recordingMode === 'motion' ? '' : 'none';
+        if (recordingMode === 'motion') renderRecordingEventSettings();
       }
       const stopDelay = getElById('motionStopDelayRow');
       if (stopDelay) {
@@ -2983,18 +3921,23 @@
       if (continuous) {
         continuous.style.display = recordingMode === 'continuous' ? '' : 'none';
       }
+      const scheduled = getElById('scheduledRecordingSection');
+      if (scheduled) {
+        scheduled.style.display = recordingMode === 'scheduled' ? '' : 'none';
+      }
     }
 
     function setRecordingModeUi(mode, notify) {
       recordingMode = normalizeRecordingMode(mode);
       if (notify !== undefined) notifyOnMotion = !!notify;
       if (recordingMode === 'off') notifyOnMotion = false;
-      // Motion clips always publishes motion. Keep this forced even if a stale value arrives.
-      if (recordingMode === 'motion') notifyOnMotion = true;
 
       const cameraOff = recordingMode === 'off';
+      const cameraValue = recordingMode === 'off'
+        ? 'off'
+        : (recordingMode === 'scheduled' ? 'scheduled' : 'always_on');
       document.querySelectorAll('input[name="cameraMode"]').forEach(radio => {
-        radio.checked = radio.value === (cameraOff ? 'off' : 'always_on');
+        radio.checked = radio.value === cameraValue;
       });
 
       const autoValue = recordingMode === 'motion'
@@ -3002,16 +3945,17 @@
         : (recordingMode === 'continuous' ? 'continuous' : 'none');
       document.querySelectorAll('input[name="autoRecordMode"]').forEach(radio => {
         radio.checked = radio.value === autoValue;
-        radio.disabled = cameraOff;
+        radio.disabled = cameraOff || recordingMode === 'scheduled';
       });
 
       const notifyBox = getElById('notifyOnMotionCheckbox');
       if (notifyBox) {
         notifyBox.checked = notifyOnMotion;
-        notifyBox.disabled = cameraOff || recordingMode === 'motion';
+        notifyBox.disabled = cameraOff;
       }
 
       updateRecordingModeSections();
+      updateNotifyScheduleHint();
       updateHeatWarnings();
       updateAutoTorchAvailability();
       updateCameraAeAvailability();
@@ -3045,8 +3989,10 @@
       if (mode === 'off') {
         notifyOnMotion = false;
         setRecordingMode('off');
+      } else if (mode === 'scheduled') {
+        setRecordingMode('scheduled');
       } else {
-        // Coming from On demand always starts with no automatic recording.
+        // Coming from On demand starts with no automatic recording.
         setRecordingMode('always_on');
       }
     }
@@ -3054,7 +4000,6 @@
     function selectAutoRecordMode(value) {
       if (recordingMode === 'off') return;
       if (value === 'motion') {
-        notifyOnMotion = true;
         setRecordingMode('motion');
       } else if (value === 'continuous') {
         setRecordingMode('continuous');
@@ -3064,8 +4009,8 @@
     }
 
     function setNotifyOnMotion(enabled) {
-      // On demand and Motion clips own this switch; ignore and restore the forced state.
-      if (recordingMode === 'off' || recordingMode === 'motion') {
+      // On demand owns this switch; every always-on mode keeps it independently selectable.
+      if (recordingMode === 'off') {
         setRecordingModeUi(recordingMode, notifyOnMotion);
         return;
       }
@@ -3080,7 +4025,6 @@
     function setRecordingMode(mode) {
       const next = normalizeRecordingMode(mode);
       if (next === 'off') notifyOnMotion = false;
-      if (next === 'motion') notifyOnMotion = true;
       setRecordingModeUi(next, notifyOnMotion);
       sendControl('recording_mode', recordingMode);
       if (recordingMode === 'off') sendControl('notify_on_motion', 'false');
@@ -3090,30 +4034,33 @@
       setTimeout(() => loadDeviceInfo(true), 900);
     }
 
-    // Map control parameter names to the `lensSettings` keys used in `info.json`.
+    // Map control parameter names to the `lensSettings` keys used in `info.json`. Only true
+    // per-camera lens controls may be merged into the local camera object; global settings such as
+    // motion zones must not be stored there, because applyStreamSettings() would re-apply them as
+    // if they were lens settings (and a JSON string would replace the live zone array).
+    const LENS_CONTROL_PARAMS = new Set([
+      'zoom', 'focus', 'focus_distance', 'focus_lock', 'exposure', 'rotate', 'scale',
+      'contrast', 'snapshot_res', 'mirror', 'crop',
+    ]);
+    const GLOBAL_CONTROL_PREFIXES = [
+      'motion_', 'masking_', 'recording_', 'ftp_', 'ml_', 'sound_', 'rtsp_',
+      'night_', 'auto_night_', 'osd_', 'stream_', 'onvif_',
+    ];
+    const GLOBAL_CONTROL_PARAMS = new Set([
+      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'notify_on_motion',
+      'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
+    ]);
+
     function toLensKey(param) {
       if (!param) return null;
       if (param === 'focus' || param === 'focus_distance') return 'focusDistance';
+      if (param === 'focus_lock') return 'focusLock';
       if (param === 'snapshot_res') return 'snapshotRes';
-      // Motion detection and RTSP/substream settings are global, not lens settings.
-      if (param === 'motion_detection_enabled' || param === 'motion_sensitivity' ||
-        param === 'motion_record_stop_delay' || param === 'recording_mode' ||
-        param === 'notify_on_motion' || param === 'onvif_enabled' ||
-        param === 'recording_segment_minutes' ||
-        param === 'recording_storage_limit_percent' || param.startsWith('rtsp_') ||
-        param === 'stream_bitrate' || param === 'stream_bitrate_mode' ||
-        param === 'stream_keyframe_interval' || param === 'stream_denoise' ||
-        param === 'night_mode' || param === 'night_mode_override' ||
-        param === 'night_grayscale' || param === 'night_exposure' || param === 'night_iso' ||
-        param === 'auto_night_mode' || param === 'auto_night_offset' ||
-        param === 'auto_night_lux' || param === 'auto_night_schedule_start' ||
-        param === 'auto_night_schedule_end' || param === 'auto_night_camera_ae_threshold' ||
-        param === 'auto_night_camera_ae_exit_luma' ||
-        param === 'night_torch_mode' || param === 'night_grayscale_follow' || param === 'night_lens' ||
-        param === 'night_grayscale_override' || param === 'night_auto_flash' ||
-        param === 'night_auto_flash_seconds' || param.startsWith('osd_') ||
-        param === 'overheat_pause_c') return null;
-      return param.replace(/_([a-z])/g, (m, c) => c.toUpperCase());
+      if (GLOBAL_CONTROL_PARAMS.has(param) ||
+          GLOBAL_CONTROL_PREFIXES.some(prefix => param.startsWith(prefix))) {
+        return null;
+      }
+      return LENS_CONTROL_PARAMS.has(param) ? param : null;
     }
 
     function normalizeValueForKey(key, val) {
@@ -3410,6 +4357,186 @@
       updateOsdOptions(!!osd.enabled);
       osdEnabled = !!osd.enabled;
       updateStatusOverlayVisibility();
+    }
+
+    // ---- Privacy masks ----
+    function maskZoneDefaults() {
+      return {
+        id: 'mask-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        label: '',
+        enabled: true,
+        type: 'blackout',
+        x: 0.1, y: 0.1, width: 0.25, height: 0.25,
+        blurRadius: 10,
+      };
+    }
+
+    function applyMaskSettings(settings) {
+      if (!settings) return;
+      const list = Array.isArray(settings.maskingZones) ? settings.maskingZones : [];
+      maskZones = list.map(z => ({
+        id: String(z.id || ('mask-' + Math.random())),
+        label: String(z.label || ''),
+        enabled: z.enabled !== false,
+        type: ['blackout', 'blur'].includes(String(z.type)) ? String(z.type) : 'blackout',
+        x: Number(z.x) || 0,
+        y: Number(z.y) || 0,
+        width: Number(z.width) || 0.25,
+        height: Number(z.height) || 0.25,
+        blurRadius: Number(z.blurRadius) || 10,
+      }));
+      const checkbox = getElById('maskingEnabledCheckbox');
+      if (checkbox && settings.maskingEnabled !== undefined) {
+        checkbox.checked = settings.maskingEnabled === true || settings.maskingEnabled === 'true' ||
+          settings.maskingEnabled === 1 || settings.maskingEnabled === '1';
+      }
+      renderMaskZones();
+    }
+
+    function renderMaskZones() {
+      const host = getElById('maskZonesList');
+      if (!host) return;
+      host.innerHTML = '';
+      if (!maskZones.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.style.cssText = 'margin:0 0 10px; font-size:12px; color:#ccc';
+        empty.textContent = t('stream.privacyMasksEmpty');
+        host.appendChild(empty);
+        return;
+      }
+      maskZones.forEach((zone, index) => {
+        const card = document.createElement('div');
+        card.className = 'setting-group';
+        card.style.cssText = 'padding:10px; margin-bottom:10px; border:1px solid rgba(255,255,255,.12); border-radius:10px;';
+        if (zone.id === maskEditId) card.style.borderColor = '#ffb020';
+        const top = document.createElement('div');
+        top.style.cssText = 'display:flex; gap:8px; align-items:center; margin-bottom:8px;';
+        const enabled = document.createElement('input');
+        enabled.type = 'checkbox';
+        enabled.checked = zone.enabled;
+        enabled.onchange = () => { zone.enabled = enabled.checked; saveMaskZones(); };
+        const title = document.createElement('strong');
+        title.textContent = zone.label || t('stream.privacyMasksZone', { value: index + 1 });
+        title.style.flex = '1';
+        const select = document.createElement('button');
+        select.className = 'btn';
+        select.type = 'button';
+        select.textContent = t(zone.id === maskEditId ? 'stream.privacyMasksCancelSelect' : 'stream.privacyMasksSelect');
+        select.classList.toggle('active', zone.id === maskEditId);
+        select.onclick = () => {
+          if (zone.id === maskEditId) cancelMaskSelection();
+          else startMaskSelection(zone.id);
+        };
+        const del = document.createElement('button');
+        del.className = 'btn';
+        del.type = 'button';
+        del.textContent = t('stream.privacyMasksDelete');
+        del.onclick = () => {
+          if (zone.id === maskEditId) cancelMaskSelection();
+          maskZones = maskZones.filter(z => z.id !== zone.id);
+          saveMaskZones();
+        };
+        top.appendChild(enabled);
+        top.appendChild(title);
+        top.appendChild(select);
+        top.appendChild(del);
+        card.appendChild(top);
+
+        const typeRow = document.createElement('label');
+        typeRow.textContent = t('stream.privacyMasksType');
+        const type = document.createElement('select');
+        [['blackout', 'stream.privacyMasksBlackout'], ['blur', 'stream.privacyMasksBlur']].forEach(([value, key]) => {
+          const opt = document.createElement('option');
+          opt.value = value;
+          opt.textContent = t(key);
+          if (zone.type === value) opt.selected = true;
+          type.appendChild(opt);
+        });
+        type.onchange = () => { zone.type = type.value; saveMaskZones(); };
+        typeRow.appendChild(type);
+        card.appendChild(typeRow);
+
+        if (zone.type === 'blur') {
+          const label = document.createElement('label');
+          label.textContent = t('stream.privacyMasksBlurRadius');
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = '1';
+          input.max = '50';
+          input.value = String(zone.blurRadius);
+          input.onchange = () => {
+            zone.blurRadius = parseInt(input.value, 10) || 10;
+            saveMaskZones();
+          };
+          label.appendChild(input);
+          card.appendChild(label);
+        }
+        host.appendChild(card);
+      });
+    }
+
+    function saveMaskZones() {
+      const enabled = getElById('maskingEnabledCheckbox');
+      if (enabled) enabled.checked = true;
+      sendControl('masking_zones', JSON.stringify(maskZones));
+      renderMaskZones();
+    }
+
+    function addMaskZone() {
+      if (maskZones.length >= 8) return;
+      const zone = maskZoneDefaults();
+      maskZones.push(zone);
+      saveMaskZones();
+      startMaskSelection(zone.id);
+    }
+
+    function setMaskingEnabled(enabled) {
+      sendControl('masking_enabled', enabled ? 'true' : 'false');
+    }
+
+    function testFtp() {
+      sendControl('ftp_test', 'true');
+      const status = getElById('ftpStatus');
+      if (status) status.textContent = t('recordings.ftpTesting');
+    }
+
+    function applyFtpSettings(settings) {
+      if (!settings || settings.ftpEnabled === undefined) return;
+      const enabled = getElById('ftpEnabledCheckbox');
+      if (enabled) enabled.checked = !!settings.ftpEnabled;
+      const options = getElById('ftpOptions');
+      if (options) options.style.display = enabled && enabled.checked ? '' : 'none';
+      const set = (id, value) => {
+        const el = getElById(id);
+        if (el && document.activeElement !== el && value !== undefined && value !== null) el.value = String(value);
+      };
+      set('ftpHost', settings.ftpHost);
+      set('ftpPort', settings.ftpPort);
+      set('ftpUser', settings.ftpUser);
+      set('ftpRemotePath', settings.ftpRemotePath);
+      const passive = getElById('ftpPassiveCheckbox');
+      if (passive && settings.ftpPassive !== undefined) passive.checked = !!settings.ftpPassive;
+      const tls = getElById('ftpTlsCheckbox');
+      if (tls && settings.ftpTls !== undefined) tls.checked = !!settings.ftpTls;
+      const del = getElById('ftpDeleteCheckbox');
+      if (del && settings.ftpDeleteAfterUpload !== undefined) del.checked = !!settings.ftpDeleteAfterUpload;
+      const status = getElById('ftpStatus');
+      if (status) {
+        const state = String(settings.ftpStatus || 'idle');
+        if (state === 'done' || state === 'connected') status.textContent = t('recordings.ftpDone');
+        else if (state === 'uploading') status.textContent = t('recordings.ftpUploading');
+        else if (state === 'queued') status.textContent = t('recordings.ftpQueued');
+        else if (state === 'testing') status.textContent = t('recordings.ftpTesting');
+        else if (state === 'error') status.textContent = t('recordings.ftpError', { value: settings.ftpLastError || '' });
+        else status.textContent = t('recordings.ftpIdle');
+      }
+    }
+
+    function applyEcoIdleSettings(settings) {
+      if (!settings) return;
+      const box = getElById('ecoIdleCheckbox');
+      if (box && settings.ecoIdleEnabled !== undefined) box.checked = !!settings.ecoIdleEnabled;
     }
 
     function applyOverheatSettings(settings) {
@@ -4419,6 +5546,8 @@
       // have the torch lit (restored from prefs on its last camera start).
       if (settings.deviceHasFlash !== undefined) deviceHasFlash = !!settings.deviceHasFlash;
       if (settings.torch === 'on' || settings.torch === 'off') setTorchState(settings.torch);
+      if (settings.sirenActive !== undefined) applySirenState(settings.sirenActive);
+      applyTorchStrengthUi(settings);
       if (settings.streamRes) desiredResolution = settings.streamRes;
       updateServerStreamInfo(settings);
       // Set the frame rate before rebuilding the resolution options: MJPEG estimates depend on it.
@@ -4487,6 +5616,12 @@
       // carries it (per-camera lensSettings updates do not).
       applyNightModeSettings(settings);
       applyNightExposureUi(settings);
+      applyMotionSettings(settings);
+      applyMlSettings(settings);
+      applySoundSettings(settings);
+      applyEcoIdleSettings(settings);
+      applyFtpSettings(settings);
+      applyScheduledSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -4608,6 +5743,16 @@
           applyNightModeSettings(data.settings);
           applyNightExposureUi(data.settings);
           applyOsdSettings(data.settings);
+          applyMaskSettings(data.settings);
+          applySirenState(data.settings?.sirenActive);
+          applyTorchStrengthUi(data.settings);
+          applyMotionSettings(data.settings);
+          applyRecordingEventSettings(data.settings);
+          applyMlSettings(data.settings);
+          applySoundSettings(data.settings);
+          applyEcoIdleSettings(data.settings);
+          applyFtpSettings(data.settings);
+          applyScheduledSettings(data.settings);
           applyOverheatSettings(data.settings);
           applySponsorVisibility(data.settings);
           if (applySettings) applyStreamSettings(data.settings);
@@ -4651,6 +5796,11 @@
       const toggleBtn = getElById('recordToggleBtn');
       isRecording = !!(statusData?.recording);
       lastRecordingStatus = statusData || null;
+      if (statusData?.recordingScheduleActive !== undefined) {
+        scheduleWindowActive = statusData.recordingScheduleActive === true ||
+          statusData.recordingScheduleActive === 'true';
+        updateScheduleStatus();
+      }
       if (statusData?.mode) {
         const nextMode = normalizeRecordingMode(String(statusData.mode));
         const nextNotify = statusData.notifyOnMotion !== undefined

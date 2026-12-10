@@ -10,6 +10,11 @@ fun interface AudioAccessUnitListener {
     fun onAccessUnit(data: ByteArray, ptsUs: Long)
 }
 
+/** Receives raw PCM16 for the duration of the call (copy it if it must outlive the callback). */
+fun interface PcmAudioListener {
+    fun onPcm(data: ByteArray, length: Int, sampleRateHz: Int)
+}
+
 /** Microphone audio for a recording; the same capture can also feed RTSP sessions. */
 interface RecordingAudioSource {
     /** AAC-LC parameters produced by the capture. */
@@ -30,6 +35,7 @@ internal class MicrophoneAudio(
     private val context = context.applicationContext
     private val lock = Any()
     private val listeners = LinkedHashSet<AudioAccessUnitListener>()
+    private val pcmListeners = LinkedHashSet<PcmAudioListener>()
     private var source: AacAudioSource? = null
     private var generation = 0
 
@@ -59,7 +65,7 @@ internal class MicrophoneAudio(
         val stopSource: AacAudioSource?
         synchronized(lock) {
             listeners.remove(listener)
-            stopSource = if (listeners.isEmpty()) {
+            stopSource = if (listeners.isEmpty() && pcmListeners.isEmpty()) {
                 source?.also {
                     source = null
                     generation++
@@ -72,15 +78,49 @@ internal class MicrophoneAudio(
         stopSource?.stop()
     }
 
+    /** Attach a raw PCM tap; the shared capture starts if no other consumer is using the mic. */
+    fun attachPcm(listener: PcmAudioListener) {
+        synchronized(lock) {
+            if (!pcmListeners.add(listener)) return
+            if (source == null && hasMicrophonePermission()) startCaptureLocked()
+        }
+    }
+
+    fun detachPcm(listener: PcmAudioListener) {
+        val stopSource: AacAudioSource?
+        synchronized(lock) {
+            pcmListeners.remove(listener)
+            stopSource = if (listeners.isEmpty() && pcmListeners.isEmpty()) {
+                source?.also {
+                    source = null
+                    generation++
+                }
+            } else {
+                null
+            }
+        }
+        stopSource?.stop()
+    }
+
     /** Must be called inside synchronized(lock). */
     private fun startCaptureLocked() {
         val captureGeneration = ++generation
-        source = AacAudioSource(context, onLog) { data, ptsUs ->
-            val targets = synchronized(lock) {
-                if (captureGeneration == generation) listeners.toList() else emptyList()
-            }
-            targets.forEach { it.onAccessUnit(data, ptsUs) }
-        }.also { it.start() }
+        source = AacAudioSource(
+            context,
+            onLog,
+            onAccessUnit = { data, ptsUs ->
+                val targets = synchronized(lock) {
+                    if (captureGeneration == generation) listeners.toList() else emptyList()
+                }
+                targets.forEach { it.onAccessUnit(data, ptsUs) }
+            },
+            onPcm = { data, length, sampleRate ->
+                val targets = synchronized(lock) {
+                    if (captureGeneration == generation) pcmListeners.toList() else emptyList()
+                }
+                targets.forEach { it.onPcm(data, length, sampleRate) }
+            },
+        ).also { it.start() }
     }
 
     private fun hasMicrophonePermission(): Boolean =

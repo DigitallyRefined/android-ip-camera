@@ -34,6 +34,15 @@ class MotionDetectorCoreTest {
         assertFalse(d.active)
     }
 
+    @Test fun lastMotionTimestampFollowsTheNewestPositiveFrame() {
+        val d = MotionDetectorCore(holdMs = 1_000, onMotion = {})
+        d.processGrid(flat(100.0), 0)
+        for (i in 1..5) d.processGrid(withBlob(100.0, i * 4, 8, 6, 200.0), i * 200L)
+        assertEquals(1_000L, d.lastMotionAtMs)
+        d.processGrid(flat(100.0), 1_200L)
+        assertEquals(1_000L, d.lastMotionAtMs)
+    }
+
     @Test fun globalBrightnessShiftIsIgnored() {
         val events = mutableListOf<Boolean>()
         val d = MotionDetectorCore(onMotion = { events += it })

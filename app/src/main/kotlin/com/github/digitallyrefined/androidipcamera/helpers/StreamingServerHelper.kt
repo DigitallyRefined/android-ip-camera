@@ -107,6 +107,8 @@ class StreamingServerHelper(
     private val cameraBusy: () -> Boolean = { false },
     /** True while the night profile is intentionally served from the live video stream. */
     private val nightProfileLiveVideo: () -> Boolean = { false },
+    /** API 33+ flash strength ceiling for the selected camera, or null when unsupported. */
+    private val torchStrengthMaxLevel: () -> Int? = { null },
     /** Live camera/recording state owned by the service; the HTTP viewer counts stay in this helper. */
     private val liveStatus: () -> LiveStatus = { LiveStatus() },
     private val onStreamingEnabledChanged: (Boolean) -> Unit = {}
@@ -1641,13 +1643,64 @@ class StreamingServerHelper(
         val audioGain: String,
         val snapshotRes: String,
         val motionDetectionEnabled: Boolean,
-        /** Independent Notify on motion switch (forced on for Motion clips, off for On demand). */
+        /** Independent Notify on motion switch (off for On demand). */
         val notifyOnMotion: Boolean,
         val motionSensitivity: String,
         val motionRecordStopDelay: String,
+        /** Motion zones and the schedule/cooldown that gate detection events. */
+        val motionZones: List<MotionZone>,
+        val motionArmSchedule: Boolean,
+        val motionArmStart: String,
+        val motionArmEnd: String,
+        val motionArmDays: Int,
+        val motionCooldownSeconds: Int,
+        val motionSessionActive: Boolean,
+        /** ML object-detection gate settings and model state. */
+        val mlEnabled: Boolean,
+        val mlConfidence: Int,
+        val mlPeople: Boolean,
+        val mlAnimals: Boolean,
+        val mlVehicles: Boolean,
+        val mlModelStatus: String,
+        val mlModelProgress: Float,
+        val mlLastLabels: List<String>,
+        /** Sound detection/classification settings and model state. */
+        val soundEnabled: Boolean,
+        val soundThreshold: Int,
+        val soundAdaptiveFloor: Boolean,
+        val soundCooldownSeconds: Int,
+        val soundClassification: Boolean,
+        val soundConfidence: Int,
+        val soundModelStatus: String,
+        val soundModelProgress: Float,
+        val soundLastLabel: String?,
+        val microphoneAvailable: Boolean,
+        /** Eco idle FPS toggle and live state. */
+        val ecoIdleEnabled: Boolean,
+        val ecoIdleActive: Boolean,
+        val ecoIdleFps: Int,
+        /** FTP upload settings and last status. The password is never serialized. */
+        val ftpEnabled: Boolean,
+        val ftpHost: String,
+        val ftpPort: Int,
+        val ftpUser: String,
+        val ftpRemotePath: String,
+        val ftpPassive: Boolean,
+        val ftpTls: Boolean,
+        val ftpDeleteAfterUpload: Boolean,
+        val ftpHasPassword: Boolean,
+        val ftpStatus: String,
+        val ftpLastError: String?,
+        val ftpLastUploaded: String?,
         val recordingMode: String,
+        val recordingEvents: RecordingEventConfig,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
+        /** Scheduled recording window (daily, day-masked). */
+        val recordingScheduleStart: String,
+        val recordingScheduleEnd: String,
+        val recordingScheduleDays: Int,
+        val recordingScheduleActive: Boolean,
         val onvifEnabled: Boolean,
         val rtspEnabled: Boolean,
         val rtspAudio: Boolean,
@@ -1705,6 +1758,15 @@ class StreamingServerHelper(
         val osd: CameraOsd.Settings,
         /** Battery temperature in °C at which streaming pauses; 0 disables the guard. */
         val overheatPauseC: Int,
+        /** Privacy-mask master switch and the zones (normalised to the displayed picture). */
+        val maskingEnabled: Boolean,
+        val maskingZones: List<MaskZone>,
+        /** Software siren running state and the optional auto-stop duration. */
+        val sirenActive: Boolean,
+        val sirenDurationSeconds: Int,
+        /** Torch brightness override (0 = device default) and the API 33+ ceiling. */
+        val torchStrength: Int,
+        val torchStrengthMaxLevel: Int?,
         /** The "Hide Sponsor" setting: hides the sponsor button in the app and the web UI. */
         val hideSponsor: Boolean,
     )
@@ -1797,9 +1859,54 @@ class StreamingServerHelper(
                 put("notifyOnMotion", settings.notifyOnMotion)
                 put("motionSensitivity", settings.motionSensitivity)
                 put("motionRecordStopDelay", settings.motionRecordStopDelay)
+                put("motionZones", JSONArray(MotionZoneSettings.toJson(settings.motionZones)))
+                put("motionArmSchedule", settings.motionArmSchedule)
+                put("motionArmStart", settings.motionArmStart)
+                put("motionArmEnd", settings.motionArmEnd)
+                put("motionArmDays", settings.motionArmDays)
+                put("motionCooldownSeconds", settings.motionCooldownSeconds)
+                put("motionSessionActive", settings.motionSessionActive)
+                put("mlEnabled", settings.mlEnabled)
+                put("mlConfidence", settings.mlConfidence)
+                put("mlPeople", settings.mlPeople)
+                put("mlAnimals", settings.mlAnimals)
+                put("mlVehicles", settings.mlVehicles)
+                put("mlModelStatus", settings.mlModelStatus)
+                put("mlModelProgress", settings.mlModelProgress)
+                put("mlLastLabels", JSONArray(settings.mlLastLabels))
+                put("soundEnabled", settings.soundEnabled)
+                put("soundThreshold", settings.soundThreshold)
+                put("soundAdaptiveFloor", settings.soundAdaptiveFloor)
+                put("soundCooldownSeconds", settings.soundCooldownSeconds)
+                put("soundClassification", settings.soundClassification)
+                put("soundConfidence", settings.soundConfidence)
+                put("soundModelStatus", settings.soundModelStatus)
+                put("soundModelProgress", settings.soundModelProgress)
+                put("soundLastLabel", settings.soundLastLabel ?: JSONObject.NULL)
+                put("microphoneAvailable", settings.microphoneAvailable)
+                put("ecoIdleEnabled", settings.ecoIdleEnabled)
+                put("ecoIdleActive", settings.ecoIdleActive)
+                put("ecoIdleFps", settings.ecoIdleFps)
+                put("ftpEnabled", settings.ftpEnabled)
+                put("ftpHost", settings.ftpHost)
+                put("ftpPort", settings.ftpPort)
+                put("ftpUser", settings.ftpUser)
+                put("ftpRemotePath", settings.ftpRemotePath)
+                put("ftpPassive", settings.ftpPassive)
+                put("ftpTls", settings.ftpTls)
+                put("ftpDeleteAfterUpload", settings.ftpDeleteAfterUpload)
+                put("ftpHasPassword", settings.ftpHasPassword)
+                put("ftpStatus", settings.ftpStatus)
+                put("ftpLastError", settings.ftpLastError ?: JSONObject.NULL)
+                put("ftpLastUploaded", settings.ftpLastUploaded ?: JSONObject.NULL)
                 put("recordingMode", settings.recordingMode)
+                put("recordingEvents", settings.recordingEvents.toJsonObject())
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
+                put("recordingScheduleStart", settings.recordingScheduleStart)
+                put("recordingScheduleEnd", settings.recordingScheduleEnd)
+                put("recordingScheduleDays", settings.recordingScheduleDays)
+                put("recordingScheduleActive", settings.recordingScheduleActive)
                 // Whether RTSP/ONVIF is enabled. Motion detection is always available in the web UI.
                 put("onvifEnabled", settings.onvifEnabled)
                 put("rtspEnabled", settings.rtspEnabled)
@@ -1880,6 +1987,12 @@ class StreamingServerHelper(
                     put("name", settings.osd.cameraName)
                 })
                 put("overheatPauseC", settings.overheatPauseC)
+                put("maskingEnabled", settings.maskingEnabled)
+                put("maskingZones", JSONArray(PrivacySettings.toJson(settings.maskingZones)))
+                put("sirenActive", settings.sirenActive)
+                put("sirenDurationSeconds", settings.sirenDurationSeconds)
+                put("torchStrength", settings.torchStrength)
+                put("torchStrengthMaxLevel", settings.torchStrengthMaxLevel ?: JSONObject.NULL)
                 // Donors can opt out of the sponsor button in the app and the web UI.
                 put("hideSponsor", settings.hideSponsor)
                 put("streamBitrateKbps", JSONObject().apply {
@@ -2114,7 +2227,56 @@ class StreamingServerHelper(
                 ?: MotionMonitor.DEFAULT_SENSITIVITY.toString(),
             motionRecordStopDelay = prefs.getString(MotionMonitor.PREF_STOP_DELAY, MotionMonitor.DEFAULT_STOP_DELAY.toString())
                 ?: MotionMonitor.DEFAULT_STOP_DELAY.toString(),
+            motionZones = MotionZoneSettings.zones(prefs),
+            motionArmSchedule = prefs.getBoolean(MotionMonitor.PREF_ARM_ENABLED, false),
+            motionArmStart = MotionArmingPolicy.formatClock(
+                MotionArmingPolicy.parseClock(prefs.getString(MotionMonitor.PREF_ARM_START, MotionMonitor.DEFAULT_ARM_START), 0),
+            ),
+            motionArmEnd = MotionArmingPolicy.formatClock(
+                MotionArmingPolicy.parseClock(prefs.getString(MotionMonitor.PREF_ARM_END, MotionMonitor.DEFAULT_ARM_END), 0),
+            ),
+            motionArmDays = prefs.getInt(MotionMonitor.PREF_ARM_DAYS, MotionMonitor.DEFAULT_ARM_DAYS)
+                .let { if (it == 0) MotionMonitor.DEFAULT_ARM_DAYS else it and 0x7f },
+            motionCooldownSeconds = (prefs.getString(MotionMonitor.PREF_MOTION_COOLDOWN, MotionMonitor.DEFAULT_MOTION_COOLDOWN.toString())
+                ?.toIntOrNull() ?: MotionMonitor.DEFAULT_MOTION_COOLDOWN).coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN),
+            motionSessionActive = MotionSessionState.active,
+            mlEnabled = MlDetectionSettings.notifyMotion(prefs),
+            mlConfidence = MlDetectionSettings.confidence(prefs),
+            mlPeople = MlDetectionSettings.people(prefs),
+            mlAnimals = MlDetectionSettings.animals(prefs),
+            mlVehicles = MlDetectionSettings.vehicles(prefs),
+            mlModelStatus = MlDetectionState.objectStatus(),
+            mlModelProgress = MlDetectionState.objectProgress(),
+            mlLastLabels = MlDetectionState.lastLabels,
+            soundEnabled = SoundDetectionSettings.enabled(prefs),
+            soundThreshold = SoundDetectionSettings.threshold(prefs),
+            soundAdaptiveFloor = SoundDetectionSettings.adaptive(prefs),
+            soundCooldownSeconds = SoundDetectionSettings.cooldown(prefs),
+            soundClassification = SoundDetectionSettings.classification(prefs),
+            soundConfidence = SoundDetectionSettings.confidence(prefs),
+            soundModelStatus = MlDetectionState.soundStatus(),
+            soundModelProgress = MlDetectionState.soundProgress(),
+            soundLastLabel = MlDetectionState.lastSoundLabel,
+            microphoneAvailable = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+            ecoIdleEnabled = prefs.getBoolean("eco_idle_enabled", false),
+            ecoIdleActive = EcoIdleState.active,
+            ecoIdleFps = EcoIdleState.effectiveFps.takeIf { it > 0 }
+                ?: (prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30),
+            ftpEnabled = FtpSettings.read(prefs).enabled,
+            ftpHost = FtpSettings.read(prefs).host,
+            ftpPort = FtpSettings.read(prefs).port,
+            ftpUser = FtpSettings.read(prefs).user,
+            ftpRemotePath = FtpSettings.read(prefs).remotePath,
+            ftpPassive = FtpSettings.read(prefs).passive,
+            ftpTls = FtpSettings.read(prefs).tls,
+            ftpDeleteAfterUpload = FtpSettings.read(prefs).deleteAfterUpload,
+            ftpHasPassword = SecureStorage(context).containsSecureString(SecureStorage.KEY_FTP_PASSWORD),
+            ftpStatus = FtpSettings.status(prefs),
+            ftpLastError = FtpSettings.lastError(prefs),
+            ftpLastUploaded = FtpSettings.lastUploaded(prefs),
             recordingMode = MotionMonitor.modeFor(context),
+            recordingEvents = RecordingEventConfig.read(prefs),
             recordingSegmentMinutes = prefs.getString(
                 MotionMonitor.PREF_SEGMENT_MINUTES,
                 MotionMonitor.DEFAULT_SEGMENT_MINUTES.toString()
@@ -2123,6 +2285,10 @@ class StreamingServerHelper(
                 MotionMonitor.PREF_STORAGE_LIMIT_PERCENT,
                 MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString()
             ) ?: MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString(),
+            recordingScheduleStart = ScheduledRecordingPolicy.startText(prefs),
+            recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
+            recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),
+            recordingScheduleActive = ScheduledRecordingPolicy.isActive(context),
             onvifEnabled = OnvifConfig.isEnabled(context),
             rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false),
             rtspAudio = prefs.getBoolean(RtspServer.PREF_AUDIO, true),
@@ -2171,6 +2337,14 @@ class StreamingServerHelper(
             nightAutoFlashSeconds = NightMode.autoFlashSeconds(context),
             osd = CameraOsd.read(prefs),
             overheatPauseC = OverheatProtection.stored(prefs),
+            maskingEnabled = prefs.getBoolean(PrivacySettings.PREF_ENABLED, false),
+            maskingZones = PrivacySettings.zones(prefs),
+            sirenActive = SirenState.active,
+            sirenDurationSeconds = prefs.getString("siren_duration_seconds", "0")?.toIntOrNull() ?: 0,
+            torchStrength = TorchStrengthPolicy.sanitize(
+                prefs.getString("torch_strength", "0")?.toIntOrNull(),
+            ),
+            torchStrengthMaxLevel = torchStrengthMaxLevel(),
             hideSponsor = prefs.getBoolean("hide_sponsor", false),
         )
     }

@@ -68,8 +68,9 @@ class MjpegStreamingEncoder(
     override fun processFrame(image: ImageProxy) {
         try {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val fps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
-            val fpsCoerced = fps.coerceIn(1, 60)
+            val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
+            val eco = EcoIdleState.effectiveFps
+            val fpsCoerced = (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
             val delay = try { 1000L / fpsCoerced } catch (_: Exception) { 33L }
             val currentTime = System.currentTimeMillis()
 
@@ -104,8 +105,9 @@ class MjpegStreamingEncoder(
         if (!hasClients()) return
         try {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val fps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
-            val fpsCoerced = fps.coerceIn(1, 60)
+            val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
+            val eco = EcoIdleState.effectiveFps
+            val fpsCoerced = (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
             val delay = try { 1000L / fpsCoerced } catch (_: Exception) { 33L }
             val currentTime = System.currentTimeMillis()
             if (currentTime - lastFrameTime < delay) return
@@ -207,6 +209,7 @@ class MjpegStreamingEncoder(
                 val fps = value.toIntOrNull() ?: return false
                 if (fps in 1..60) {
                     prefs.edit { putString("stream_fps", value) }
+                    EcoIdleState.applyFps(fps)
                     true
                 } else {
                     false
@@ -352,14 +355,15 @@ class MjpegStreamingEncoder(
         val crop = CropRegion.read(prefs, camId)
         val overlay = overlayRenderer
         val overlayActive = overlay?.isActive() == true
+        val maskZones = PrivacyMaskState.active
         val needsTransform = totalRotation != 0 || scaleFactor != 1.0f || contrastValue != 0 ||
             mirror || crop != null || grayscale || sensorRotationDegrees != 0 ||
-            (maxWidth > 0 && maxHeight > 0) || overlayActive
+            (maxWidth > 0 && maxHeight > 0) || overlayActive || maskZones.isNotEmpty()
         return if (needsTransform) {
             applyTransformations(
                 jpegBytes, totalRotation, scaleFactor, contrastValue, jpegQuality, mirror, crop,
                 maxWidth, maxHeight, grayscale, if (overlayActive) overlay else null,
-                sensorRotationDegrees,
+                sensorRotationDegrees, maskZones,
             )
         } else {
             jpegBytes
@@ -379,6 +383,7 @@ class MjpegStreamingEncoder(
         grayscale: Boolean = false,
         overlay: CameraOverlayRenderer? = null,
         sensorRotationDegrees: Int = 0,
+        maskZones: List<MaskZone> = emptyList(),
     ): ByteArray {
         var bitmap: Bitmap? = null
         try {
@@ -496,6 +501,16 @@ class MjpegStreamingEncoder(
 
                     bitmap.recycle()
                     bitmap = processedBitmap
+                }
+
+                // Privacy masks cover the picture before the OSD is drawn, so the OSD stays
+                // readable and the masked area matches the displayed preview.
+                if (maskZones.isNotEmpty()) {
+                    val masked = PrivacyMasker.applyBitmap(bitmap, maskZones)
+                    if (masked !== bitmap) {
+                        bitmap.recycle()
+                        bitmap = masked
+                    }
                 }
 
                 // Burn the OSD into the final (rotated, cropped, scaled) picture. This runs for

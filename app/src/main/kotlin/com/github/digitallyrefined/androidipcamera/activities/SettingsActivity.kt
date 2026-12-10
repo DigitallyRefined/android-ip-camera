@@ -1015,7 +1015,7 @@ class SettingsActivity : AppCompatActivity() {
          * only matter while the ONVIF switch itself is on.
          */
         private fun setOnvifOptionsVisible(rtspEnabled: Boolean) {
-            val canRun = rtspEnabled || MotionMonitor.isEnabled(requireContext())
+            val canRun = rtspEnabled || MotionMonitor.modeFor(requireContext()) != MotionMonitor.MODE_OFF
             findPreference<Preference>(OnvifConfig.PREF_ENABLED)?.isVisible = canRun
             val detailsVisible = canRun && isOnvifEnabled()
             listOf(PREF_ONVIF_NAME, PREF_ONVIF_PORT)

@@ -31,6 +31,7 @@ class SecureStorage(context: Context) {
         const val KEY_PASSWORD = "secure_password"
         const val KEY_CERT_PASSWORD = "secure_cert_password"
         const val KEY_JWT_SECRET = "secure_jwt_secret"
+        const val KEY_FTP_PASSWORD = "secure_ftp_password"
     }
 
     private fun createEncryptedPreferences(context: Context): SharedPreferences = synchronized(initializationLock) {

@@ -30,8 +30,16 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 * 🎙️ Live microphone audio and two-way push-to-talk from the web interface.
 * ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access outside your home network (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
 * 🤳 Switch between the main and selfie camera.
-* 🏃 Motion detection with notifications, record on motion, continuous recording and automatic cleanup of old recordings.
+* 🏃 Motion detection with notifications, record on event, continuous recording and automatic cleanup of old recordings.
+* 🎯 Motion zones and recording schedules.
+* 🧠 Optional on-device ML object detection (person/animal/vehicle) motion alerts, with ONVIF object events.
+* 🔊 Optional sound detection with an adaptive noise floor and YAMNet sound classification, with ONVIF sound events.
+* 🚨 Web-controlled siren and multi-level torch brightness.
+* 🕶️ Privacy masking zones (blackout or blur) for streams, snapshots and recordings.
 * 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
+* ⏰ Scheduled recording mode with a daily time window and day-of-week.
+* ☁️ Optional FTP/FTPS upload of every finished recording, with background retries.
+* 🔋 Eco idle FPS drops the pipeline rate when unplugged and no viewer is connected.
 * 📡 Optional RTSP stream (H.264 + AAC) with a lighter sub stream for players and NVRs.
 * 🛰️ Optional ONVIF camera mode for UniFi Protect, Home Assistant and other NVRs.
 * 🔐 Username and password protection with automatic or custom TLS certificates for HTTPS and RTSPS.
@@ -53,7 +61,7 @@ Some models include an option to only charge to 80%, make sure this is enabled w
 
 Note: running at a higher image quality may cause some phones to over heat, which can also damage the battery.
 
-Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Motion clips** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it.
+Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it.
 
 ## 🔋 Background Usage
 
@@ -76,10 +84,13 @@ Open `https://[ip_address]:4444` (or `http://` when TLS is disabled) and use the
 Choose the lens and adjust the picture, night mode and framing.
 
 * **Quick controls:** switch camera, torch, mute audio, push-to-talk, start a recording and take a snapshot.
+* **Siren:** trigger a web-controlled two-tone siren, optionally with an auto-stop duration.
+* **Torch brightness:** API 33+ multi-level flash brightness, with a binary fallback on older devices.
 * **Lens:** zoom, focus, exposure and contrast.
 * **Night Vision:** night-sight stills, night exposure/ISO and grayscale.
 * **Automatic night mode:** switch night-sight, grayscale, the lens and the torch automatically from GPS, ambient light, a schedule or the camera's own exposure.
 * **Framing & orientation:** rotation, mirror, output scale and crop.
+* **Privacy masks:** blackout or blur up to 8 regions in the stream, snapshots and recordings, next to the crop controls.
 * **Snapshot settings:** choose the snapshot resolution and an optional countdown.
 
 ### Stream
@@ -91,13 +102,17 @@ Tune the live video, audio and device safety.
 * **Text overlay:** burn time, date, battery, Wi-Fi, temperature and the camera name into the video.
 * **RTSP substream:** a lighter stream for slow links.
 * **Device Safety:** pause streaming when the battery gets too hot.
+* **Eco idle FPS:** drop to a low frame rate when unplugged and no viewer is connected.
 
 ### Recordings
 
 Choose when the camera runs and how clips are recorded.
 
-* **On demand**, **Camera always on**, **Motion clips** or **Continuous recording**.
-* Motion notifications, sensitivity, stop delay, clip length and automatic cleanup are configured here.
+* **On demand**, **Camera always on**, **Record on event**, **Continuous recording** or **Scheduled recording**.
+* Motion notifications, sensitivity, zones, schedule, cooldown, stop delay, clip length and automatic cleanup are configured here.
+* **Detection notifications:** independent **Notify on motion**, **People**, **Animals** and **Vehicles** switches. Defaults to motion-only alerts; the class switches are opt-in and also publish ONVIF object events.
+* **Sound detection:** optional RMS trigger, adaptive noise floor, YAMNet classification and ONVIF sound events.
+* **FTP upload:** send each finished clip to an FTP/FTPS server in the background.
 
 See **Web control panel settings** for defaults and the full technical behaviour, and **Server API Reference** for the remote-control API and every parameter.
 
@@ -111,7 +126,7 @@ See **Web control panel settings** for defaults and the full technical behaviour
 * If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
 * **Night exposure** and **Night ISO** set the still shutter time and sensor sensitivity with auto-exposure off. Night exposure defaults to 50% of the camera's usable range. Higher values brighten a dark room; very long exposures blur movement.
 * **Grayscale Night Mode** removes colour noise from live video and night stills on both MJPEG and H.264. It does not change exposure or ISO.
-* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it.
+* **Framing & orientation:** rotation, mirror and output scale. **Crop** is available from a desktop browser; drag a rectangle over the preview to set it. **Privacy masks** sit in the same section, immediately below the crop buttons, and apply blackout or blur to up to 8 regions; add a mask or choose **Select area** and drag over the preview to place it.
 * **Snapshot settings:** choose stream/full-sensor resolution and an optional countdown before the snapshot (0 = instant).
 
 #### Automatic night mode
@@ -142,9 +157,11 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 ### Recordings tab
 
 * **On demand** starts the camera for a viewer and releases it when the last viewer leaves. The on-phone preview also keeps it running while shown.
-* **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on motion** adds ONVIF motion events and phone notifications.
-* **No automatic recording**, **Record on motion** and **Continuous recording** choose whether clips are written. Motion clips always enable notifications; continuous recording can run without them.
-* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
+* **Scheduled recording** sits beside On demand: it records segmented clips only inside its daily window. Outside the window the camera behaves like On demand, and all detection and notifications, including sound notifications, are paused.
+* **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on event** adds ONVIF motion and object events and phone notifications.
+* **Notify on event** is independent of the camera mode and can be set or cleared while **Scheduled recording** is selected. In Scheduled mode it only delivers inside the configured window.
+* **No automatic recording**, **Record on event** and **Continuous recording** choose whether clips are written. Record on event shows Video/Audio sources with Any motion/sound, Person, Vehicle and Animal types; at least one source and one type stay selected.
+* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
 
 </details>
 
@@ -270,12 +287,13 @@ Examples:
 <details>
 <summary>🛰️ ONVIF camera</summary>
 
-ONVIF lets NVRs and home automation systems discover and control the camera as a standard IP camera. It is off by default; enable **Settings > RTSP / ONVIF > Enable ONVIF** (it also needs RTSP or an always-on camera mode), or simply enable **RTSP** or **Notify on motion**, which turn it on automatically.
+ONVIF lets NVRs and home automation systems discover and control the camera as a standard IP camera. It is off by default; enable **Settings > RTSP / ONVIF > Enable ONVIF** (it also needs RTSP, Scheduled recording or an always-on camera mode), or simply enable **RTSP** or **Notify on event**, which turn it on automatically.
 
 * **ONVIF:** `https://[ip_address]:8000/onvif/device_service` (Profile S device, media and media2 services, WS-Discovery), or `http://` on the same port when TLS is disabled. The port is `8000` by default and configurable with **ONVIF Port**.
 * **Snapshot:** `https://[ip_address]:8000/onvif/snapshot.jpg` (or `http://` without TLS)
 * **RTSP:** `rtsps://[username]:[password]@[ip_address]:8554/live`, or `rtsps://` on the same port when TLS is enabled
-* **Motion events:** **Notify on motion** publishes ONVIF motion events through both PullPoint and WS-BaseNotification, so polling clients and hardware NVRs both see motion. It can be enabled with **Camera always on** or **Continuous recording** and is always enabled for **Motion clips**. When it is off, the motion detector does not run. **Camera always on** without notifications keeps the stream ready for NVRs without motion detection. Recording modes, event delivery and notification details are in **Server URL Paths & Remote Control API** below.
+* **Motion events:** **Notify on event** publishes ONVIF motion events through both PullPoint and WS-BaseNotification, so polling clients and hardware NVRs both see motion. It is independently selectable in every always-on mode and in **Scheduled recording**, where events are only published inside the scheduled window. When it is off, the detector still runs for **Record on event** but no motion events are published. **Camera always on** without notifications keeps the stream ready for NVRs without motion detection. Recording modes, event delivery and notification details are in **Server URL Paths & Remote Control API** below.
+* **Object and sound events:** when class notifications or object-detecting recording events are enabled, the same ONVIF event service publishes `tns1:RuleEngine/ObjectDetector/ObjectDetected` (`ObjectType`, `Confidence`, `IsMotion`) and `tns1:RuleEngine/SoundDetector/SoundDetected` (`SoundType`, `Confidence`, `IsSound`, `Level`). It also publishes the Home Assistant-compatible `tns1:RuleEngine/MyRuleDetector/PeopleDetect`, `DogCatDetect` and `VehicleDetect` topics, plus `tns1:AudioAnalytics/Audio/DetectedSound`. Object class topics stay active while the class remains visible and clear after a short grace period; sound events are momentary. In **Scheduled recording**, object and sound events are only published inside the window. Standard motion topics remain `tns1:RuleEngine/CellMotionDetector/Motion` and `tns1:VideoSource/MotionAlarm`. Enabling **Notify on event** turns ONVIF on automatically; otherwise enable the ONVIF switch manually. RTSP is optional for event-only use. See **🎯 Detection events in Home Assistant &amp; Frigate** below for entity and automation examples.
 
 #### UniFi Protect
 
@@ -286,6 +304,159 @@ ONVIF lets NVRs and home automation systems discover and control the camera as a
 #### Home Assistant
 
 Add the phone with the **ONVIF** integration (host `https://[phone-ip]`, port `8000`), or adopt it in UniFi Protect and use the Protect integration. Both expose the camera and a motion binary sensor.
+
+</details>
+
+<details>
+<summary>🎯 Detection events in Home Assistant &amp; Frigate</summary>
+
+The app publishes detections as ONVIF events. Home Assistant's stock **ONVIF** integration consumes the relevant topics directly; no extra broker or integration is required. Events contain metadata only (no video or audio clip); use `/video/snapshot` when an automation needs a still image.
+
+| Detection | ONVIF topic | Home Assistant entity | Event data |
+|---|---|---|---|
+| Motion alarm | `tns1:VideoSource/MotionAlarm` | Motion Alarm (`binary_sensor`, motion) | `State` |
+| Cell motion | `tns1:RuleEngine/CellMotionDetector/Motion` | Cell Motion Detection (`binary_sensor`, motion) | `IsMotion` |
+| Person | `tns1:RuleEngine/MyRuleDetector/PeopleDetect` | Person Detection (`binary_sensor`, motion) | `IsMotion`, `ObjectType`, `Confidence` |
+| Pet | `tns1:RuleEngine/MyRuleDetector/DogCatDetect` | Pet Detection (`binary_sensor`, motion) | `IsMotion`, `ObjectType`, `Confidence` |
+| Vehicle | `tns1:RuleEngine/MyRuleDetector/VehicleDetect` | Vehicle Detection (`binary_sensor`, motion) | `IsMotion`, `ObjectType`, `Confidence` |
+| Sound | `tns1:AudioAnalytics/Audio/DetectedSound` | Detected Sound (`binary_sensor`, sound) | `IsSound`, `SoundType`, `Confidence`, `Level` |
+
+The app also publishes the generic `tns1:RuleEngine/ObjectDetector/ObjectDetected` and `tns1:RuleEngine/SoundDetector/SoundDetected` topics for other ONVIF clients. Home Assistant uses the class-specific topics above.
+
+> **Why `MyRuleDetector`?** It is the ONVIF event family that Home Assistant's stock ONVIF integration recognises for people, pets and vehicles. The name is a wire-level compatibility requirement, not the app's internal detection name. The app's internal constants are named by meaning (`TOPIC_PERSON`, `TOPIC_PET`, `TOPIC_VEHICLE`), and the generic `ObjectDetector/ObjectDetected` topic remains available for ONVIF clients that prefer a real-time object-detection topic.
+
+Object labels are the COCO names produced by the on-device model:
+
+* **People:** `person` → **Person Detection**
+* **Animals:** `cat`, `dog`, `bird`, `horse`, `sheep`, `cow` → **Pet Detection**
+* **Vehicles:** `bicycle`, `car`, `motorcycle`, `bus`, `truck` → **Vehicle Detection**
+
+`Confidence` is 0–100. Sound `SoundType` is a YAMNet label (for example `Dog`, `Bark`, `Glass`, `Shatter`, `Smoke detector, smoke alarm`, `Siren`, `Gunshot, gunfire`) when **Classify sounds** is enabled; otherwise it is `Sound`. Home Assistant's stock Detected Sound sensor is a single on/off sensor; the exact `SoundType` is in the ONVIF payload for clients that consume it.
+
+### Enable the events
+
+1. Set **Recordings → Camera mode** to **Camera always on**, **Record on event**, **Continuous recording** or **Scheduled recording**. On-demand mode releases the camera when nobody is watching, so detection cannot run. Scheduled recording behaves like On demand outside its window and pauses all notifications, including sound.
+2. Enable **Notify on event**.
+3. Under **Detection notifications**, enable any of **Notify on motion**, **People**, **Animals** or **Vehicles**. Each switch is independent: **Notify on motion** alerts for any motion without waiting for the model, while the class switches alert only when that class is detected and publish the matching ONVIF object event. Switches only deliver while **Notify on event** is on. The model downloads automatically when a class switch is enabled. Person/Vehicle/Animal video event recording uses the same detector.
+4. Optionally enable **Sound detection** and **Classify sounds**. Audio Person/Vehicle/Animal event recording needs classification; Any sound works from the RMS trigger alone.
+5. Enabling **Notify on event** turns ONVIF on automatically; otherwise enable the ONVIF switch manually. Keep the ONVIF port (default `8000`) reachable from Home Assistant. RTSP is optional for event-only use.
+
+Motion stays active while the detector keeps seeing movement and clears about five seconds after the last motion frame, on the same hold used by object classes; the **Event cooldown** only groups notifications and recording sessions. Object class events stay active while the model keeps detecting the class and clear about five seconds after the last detection. Sound events remain momentary: the app sends the `true` edge and a paired `false` edge about two seconds later.
+
+### Home Assistant
+
+Add the camera with the **ONVIF** integration (host `https://[phone-ip]`, port `8000`; use `http://` when TLS is disabled). Home Assistant discovers the supported entities automatically from the ONVIF event service. The exact entity IDs depend on the device name you chose; check **Settings → Devices &amp; services → ONVIF → Entities** and adjust the examples below.
+
+```yaml
+automation:
+  - alias: Person at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_person_detection
+        to: "on"
+    action:
+      - service: notify.mobile_app_phone
+        data:
+          title: Person detected
+          message: The Android camera detected a person
+
+  - alias: Pet at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_pet_detection
+        to: "on"
+    action:
+      - service: light.turn_on
+        target:
+          entity_id: light.yard
+
+  - alias: Vehicle at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_vehicle_detection
+        to: "on"
+    action:
+      - service: notify.mobile_app_phone
+        data:
+          message: A vehicle arrived
+
+  - alias: Sound at the Android camera
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_detected_sound
+        to: "on"
+    action:
+      - service: notify.mobile_app_phone
+        data:
+          message: The Android camera detected a sound
+
+  - alias: Android camera motion
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.android_camera_motion_alarm
+        to: "on"
+    action:
+      - service: light.turn_on
+        target:
+          entity_id: light.porch
+```
+
+The class-specific sensors make it possible to run different automations for people, pets and vehicles without any extra broker. The Pet Detection sensor covers every animal class; if you need cat-versus-dog branching, the exact `ObjectType` is present in the raw ONVIF event payload.
+
+### Frigate
+
+Frigate does **not** subscribe to the phone's ONVIF analytics events; it watches the RTSP stream and runs its own object and audio detection. Point Frigate at the RTSP endpoints and enable only the Frigate detector/recorder features you need:
+
+```yaml
+go2rtc:
+  streams:
+    android-cam:
+      - "rtsps://[username]:[password]@[ip_address]:8554/live"
+    android-cam-sub:
+      - "rtsps://[username]:[password]@[ip_address]:8554/live/sub"
+
+cameras:
+  android_cam:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/android-cam
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+            - audio
+        - path: rtsp://127.0.0.1:8554/android-cam-sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+    detect:
+      enabled: true
+    objects:
+      track:
+        - person
+        - cat
+        - dog
+        - bird
+        - car
+        - truck
+        - bus
+        - motorcycle
+        - bicycle
+    record:
+      enabled: true
+    audio:
+      enabled: true
+      listen:
+        - audio
+```
+
+That gives Frigate its own person/animal/vehicle recording and events. The phone's ONVIF person/pet/vehicle/sound events remain available to Home Assistant and other ONVIF clients in parallel. If you want the phone to be the only detector, disable Frigate's `detect` role and use continuous recording; Frigate will not produce its own object events in that setup.
+
+### Notes
+
+* ONVIF events contain metadata only; a notification consumer never receives the video or audio itself.
+* Object notifications only run when a motion session opens and **Notify on event** is on. If the model is missing, still downloading, or fails, class alerts cannot fire; enable **Notify on motion** if you also want an unconditional motion alert.
+* The app clears motion and object events about five seconds after the last detection; its motion-session cooldown only groups notifications and recordings. Frigate has its own cooldown and event lifecycle.
+* Home Assistant's stock ONVIF integration exposes one Pet Detection sensor and one Detected Sound sensor. Use the raw ONVIF event data if you need to branch on the exact animal or sound class.
 
 </details>
 
@@ -314,6 +485,7 @@ Privacy is not a setting in this app; it is the default behaviour.
 * **Local by default.** By default, video stays on your local network. The phone serves the stream and the recordings directly to the clients you point at it, and recordings are written to the phone, not uploaded anywhere.
 * **Optional remote access.** Nothing leaves your network unless you enable the optional [OpenTunnel](https://opentunnel.xyz#privacy) service for remote access. It is a blind TLS tunnel, so the relay only forwards the encrypted stream and never sees your video.
 * **No tracking.** The app contains no analytics, telemetry, crash reporting, advertising or account system.
+* **Optional models.** Object detection and sound classification download EfficientDet-Lite0 and YAMNet from Google's TensorFlow model storage only when you ask, verify them with a pinned SHA-256 digest, and never upload video or audio. Detection runs entirely on the phone.
 * **Authenticated and encrypted.** Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three.
 * **Verifiable, not just claimed.** You can check how credentials, certificates and network access are handled in the source instead of trusting a privacy policy.
 
@@ -360,7 +532,7 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
   * **Usage:** Query available camera sensors, their supported resolutions (for the output path that lens actually uses), device battery percentage, battery temperature in degrees Celsius (`temperatureC`), Wi-Fi signal strength, individual camera lens settings, the burned-in overlay settings (`osd`) and the overheat-pause threshold (`overheatPauseC`), plus the current main-stream encoder settings, including the negotiated `effectiveResolution` and `streamDenoise`.
   * **Format:** `application/json`
 * **Start Recording (`/record/start`, POST)**
-  * **Usage:** Start recording the live camera feed to a local MP4 file. The camera and H.264 encoder are started on demand if not already running. Manual recordings are saved under `YYYY/MM/DD/YYYY-MM-DD-HHMMSS-manual.mp4` inside the recordings folder. Recordings started by **Motion clips** use the same folder layout with a `-motion.mp4` suffix, and **Continuous recording** segments use `-continuous.mp4`.
+  * **Usage:** Start recording the live camera feed to a local MP4 file. The camera and H.264 encoder are started on demand if not already running. Manual recordings are saved under `YYYY/MM/DD/YYYY-MM-DD-HHMMSS-manual.mp4` inside the recordings folder. Recordings started by **Record on event** use the same folder layout with a `-motion.mp4` suffix; detected event types are inserted before `.mp4` (for example `-motion-video-person.mp4`, `-motion-video-vehicle-audio-person.mp4` or `-motion-audio-sound.mp4`). **Continuous recording** segments use `-continuous.mp4`.
   * **Responses:**
     * `201 Created`: Recording started; returns the recording status JSON.
     * `409 Conflict`: `{"error":"already_recording", ...}` - a recording is already in progress.
@@ -445,10 +617,27 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `focus_distance=<0..1|-1>`: Set a fixed manual focus distance, where `0` is infinity and `1` is the lens' nearest focus distance. `-1` restores autofocus. The distance is saved per camera and re-applied whenever the camera restarts (including when an On-demand camera wakes for a new viewer). Manual focus is only gradable on the CameraX path; Camera1 (used on LEGACY HALs such as older Xiaomi devices) has no focus-distance control, so the web UI points those users at `focus_lock`.
   * `focus_lock=<on|off>`: Freeze autofocus at the lens' current position, so continuous autofocus stops hunting without moving the lens. `off` resumes continuous autofocus. The lock and the lens position are saved per camera and re-applied when the camera restarts (viewer connect, resolution change, or an On-demand camera waking): CameraX restores the saved dioptre position exactly, while Camera1 (no distance setter) runs one autofocus scan and then holds the result. The idle on-phone preview always uses continuous autofocus so it stays usable for framing; the saved lock is applied as soon as a viewer, snapshot or recording needs frames. Snapshot requests wait for a restart focus scan instead of capturing while the lens is still moving. It is exposed as a **Lock Focus** checkbox in the web UI: ticking it locks at the current position, unticking it resumes autofocus, and selecting a manual focus distance ticks and greys it out because a fixed manual distance is already locked. `/info.json` reports support per lens as `cameras[].focus.lock`, manual-distance support as `cameras[].focus.manual`, and the nearest focus distance (dioptres) as `cameras[].focus.minDistance`.
   * `snapshot_res=<max|stream>`: Choose snapshot resolution for the selected camera (`max` for full sensor, `stream` to match current stream resolution).
-  * `recording_mode=<off|always_on|motion|continuous>`: Camera/recording behaviour with no viewer connected: on demand (`off`), camera always on (`always_on`: keeps the stream ready for NVRs and samples Camera AE continuously, with optional notifications and recording), motion clips (`motion`: always enables notifications and records a clip on motion), or continuous segmented recording (`continuous`: notifications are optional). The legacy `notify` value is still accepted as `always_on` with `notify_on_motion=true`.
-  * `notify_on_motion=<true|false>`: Enable motion detection, ONVIF motion events and phone motion notifications. It is forced on for `motion`, forced off for `off`, and otherwise independent of the recording mode. Motion events travel over ONVIF, so enabling this switch also turns the ONVIF switch on, while turning ONVIF off clears it. When off for `always_on` or `continuous`, the detector does not run and no motion events are sent; continuous recording still records.
+  * `recording_mode=<off|always_on|motion|continuous|scheduled>`: Camera/recording behaviour with no viewer connected: on demand (`off`), scheduled segmented recording inside a daily window (`scheduled`), camera always on (`always_on`: keeps the stream ready for NVRs and samples Camera AE continuously, with optional notifications and recording), record on event (`motion`: records a clip when the selected video or audio events occur), or continuous segmented recording (`continuous`: notifications are optional). Outside the scheduled window the camera behaves like `off` and all notifications, including sound, are paused. The legacy `notify` value is still accepted as `always_on` with `notify_on_motion=true`.
+  * `recording_events=<url-encoded JSON>`: Event trigger selection for `motion` (Record on event) mode. Keys are `video`, `audio` (source switches) and shared event types `any`, `person`, `vehicle`, `animal`. At least one source and one event type stay selected; video plus Any motion/sound are the defaults. The shared types apply to every selected source: video uses motion/object detection, audio uses sound detection. Event clips append the detected type to the filename, such as `video-person`, `video-vehicle`, `video-animal`, `audio-person`, `audio-vehicle`, `audio-animal` or `audio-sound`; any-motion clips keep the base `-motion.mp4` suffix.
+  * `notify_on_motion=<true|false>`: Enable ONVIF motion events and phone motion notifications. It is forced off for `off` and otherwise independent of the recording mode. In `scheduled` mode it can be changed at any time but only delivers inside the scheduled window. Motion events travel over ONVIF, so enabling this switch also turns the ONVIF switch on, while turning ONVIF off clears it. When off for `always_on` or `continuous`, the detector does not run and no motion events are sent; continuous recording still records. `motion` (Record on event) keeps motion detection running for event clips even when this is off.
   * `recording_segment_minutes=<1..120>`: Length of each continuous-recording clip (default 5).
   * `recording_storage_limit_percent=<50..99>`: Delete the oldest recordings once the drive reaches this usage (default 90).
+  * `recording_schedule_start=<HH:mm>` / `recording_schedule_end=<HH:mm>` / `recording_schedule_days=<0..127>`: Daily window for the `scheduled` recording mode. Days use bit 0 = Monday … bit 6 = Sunday (127 = every day); the window may cross midnight. Outside the window the camera behaves like On demand and scheduled recording, motion/object detection, sound notifications and ONVIF events are paused.
+  * `masking_enabled=<true|false>`: Master switch for privacy masks.
+  * `masking_zones=<url-encoded JSON>`: Up to 8 zones with `type` (`blackout` or `blur`), normalised `x`, `y`, `width`, `height` and `blurRadius`. Sent as one JSON array by the web UI.
+  * `siren=<on|off|toggle>` / `siren_duration_seconds=<0..3600>`: Control the software siren; a duration auto-stops it.
+  * `torch_strength=<0..8>`: API 33+ flash brightness (0 = device default), falling back to the binary torch.
+  * `motion_zones=<url-encoded JSON>`: Up to 8 normalised motion zones; with no zones the whole frame is watched.
+  * `motion_arm_schedule=<true|false>` / `motion_arm_start=<HH:mm>` / `motion_arm_end=<HH:mm>` / `motion_arm_days=<0..127>`: Arm the detection only inside the window/day mask.
+  * `motion_cooldown_seconds=<0..3600>`: Quiet time that groups recurring motion into one notification session and one alert. ONVIF motion state clears about five seconds after the last motion frame.
+  * `ml_detection=<true|false>` / `ml_confidence=<0..100>` / `ml_people`, `ml_animals`, `ml_vehicles=<true|false>`: Independent detection-notification switches. `ml_detection` is **Notify on motion** (any motion); the class switches enable **People**, **Animals** and **Vehicles** alerts and their ONVIF object events.
+  * `ml_model_download=true`: Download and verify the optional EfficientDet-Lite0 model.
+  * `sound_detection=<true|false>` / `sound_threshold=<0..100>` / `sound_adaptive_floor=<true|false>` / `sound_cooldown_seconds=<0..3600>`: RMS sound trigger settings.
+  * `sound_classification=<true|false>` / `sound_confidence=<0..100>`: YAMNet labels on sound events (annotate-only).
+  * `sound_model_download=true`: Download and verify the optional YAMNet model.
+  * `eco_idle=<true|false>`: Drop to a low frame rate when unplugged, idle and thermally normal.
+  * `ftp_enabled`, `ftp_host`, `ftp_port`, `ftp_user`, `ftp_password`, `ftp_remote_path`, `ftp_passive`, `ftp_tls`, `ftp_delete_after_upload`: Upload finished recordings to FTP/FTPS. The password is stored in encrypted preferences and never returned by `/info.json`.
+  * `ftp_test=true`: Test the FTP connection and report the result in `/info.json` (`ftpStatus`, `ftpLastError`).
   * `motion_sensitivity=<1..10>`: Motion detector sensitivity.
   * `motion_record_stop_delay=<0..300>`: Seconds to keep a motion clip after motion clears.
   * `rotate=<degrees>`: Rotate video stream/snapshot (persisted per-camera).
@@ -470,7 +659,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `auto_night_schedule_start=<HH:mm>` / `auto_night_schedule_end=<HH:mm>`: Local-time window for the `schedule` trigger (default `21:00`–`06:00`). The window may cross midnight.
   * `auto_night_camera_ae_threshold=<50..100>`: ISO percentage used to enter night in `camera_ae` mode (default 90). Entry also requires exposure at least 90% of the frame duration, or a clearly dark frame luma from the day-referenced stream, plus 15 seconds of continuous darkness. Exit normally takes 60 seconds of brightness; a nearly pure-white day-referenced frame (luma ≥ 240) forces a day switch after 10 seconds. Processed night stills are never used for metering. On demand meters only while the camera is running; Camera always on meters continuously.
   * `auto_night_camera_ae_exit_luma=<45..200>`: Frame luma needed to leave night in `camera_ae` mode (default 60). Lower it for dim indoor rooms whose fully lit frames stay below 60; the normal 60-second exit dwell still applies. `/info.json` reports the value as `autoCameraAeExitLuma`.
-  * `night_torch_mode=<off|motion|always>`: Torch profile while the automatic trigger says it is dark. It is independent of Auto Night-sight mode and Auto grayscale; all three can be selected together. `motion` turns the torch on for motion and restores night-sight/grayscale after the timer; it requires an always-on camera mode with motion notifications enabled (Motion clips, or Camera always on/Continuous recording with Notify on motion). `always` keeps the torch on while the trigger says dark: in On demand it runs only while the camera session is active (viewer, recording, snapshot or preview) and turns off when the camera is released, while always-on modes keep it on for the whole dark period. **While any torch (manual, motion or always) is lit, night-sight and grayscale are paused without clearing their selections, and return when the torch turns off.** Camera AE can be combined with `always` in On demand because the dark decision is latched for that streaming session (LUX is also latched while the torch is on); it cannot be combined with `always` in always-on modes because the torch would blind the meter. `/info.json` reports `settings.nightMode.torchMode` (legacy `autoFlash` remains true only for `motion`) and `flashPaused` while the suppression is active.
+  * `night_torch_mode=<off|motion|always>`: Torch profile while the automatic trigger says it is dark. It is independent of Auto Night-sight mode and Auto grayscale; all three can be selected together. `motion` turns the torch on for motion and restores night-sight/grayscale after the timer; it requires an always-on camera mode with motion notifications enabled (Record on event, or Camera always on/Continuous recording with Notify on event). `always` keeps the torch on while the trigger says dark: in On demand it runs only while the camera session is active (viewer, recording, snapshot or preview) and turns off when the camera is released, while always-on modes keep it on for the whole dark period. **While any torch (manual, motion or always) is lit, night-sight and grayscale are paused without clearing their selections, and return when the torch turns off.** Camera AE can be combined with `always` in On demand because the dark decision is latched for that streaming session (LUX is also latched while the torch is on); it cannot be combined with `always` in always-on modes because the torch would blind the meter. `/info.json` reports `settings.nightMode.torchMode` (legacy `autoFlash` remains true only for `motion`) and `flashPaused` while the suppression is active.
   * `night_auto_flash=<true|false>`: Legacy alias for `night_torch_mode=motion|off`.
   * `night_auto_flash_seconds=<1..99>`: Seconds to keep the torch on after motion clears (default 10). Additional motion during this wait restarts the timer.
   * `osd_enabled=<true|false>`: Burn the text overlay into the video itself (H.264 and MJPEG, including RTSP and recordings). `/info.json` reports the per-element choices under `settings.osd`.
@@ -483,7 +672,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
 
 Choose a camera and automatic-recording mode under **Recordings** above. This section covers motion-event delivery and where clips are stored.
 
-When Notify on motion is enabled (or Motion clips is selected), the app compares luma frames in the background. **Sensitivity** (1 = least sensitive, 10 = most sensitive, default 5) controls how much the frame must change; lighting changes such as a TV cutting between scenes are ignored. Motion is published as `tns1:RuleEngine/CellMotionDetector/Motion` and `tns1:VideoSource/MotionAlarm` over both PullPoint (`CreatePullPointSubscription` + `PullMessages`) and WS-BaseNotification (`wsnt:Subscribe`, `Renew`, `Unsubscribe`). Home Assistant, ONVIF Device Manager and UniFi Protect poll via PullPoint; hardware NVRs (for example Xiongmai/VMS) subscribe and receive `wsnt:Notify` HTTP POSTs at their consumer address whenever motion starts or stops. With Notify on motion off, the ONVIF service stays available but no motion events are published.
+When Notify on event is enabled or Record on event is selected, the app compares luma frames in the background. **Sensitivity** (1 = least sensitive, 10 = most sensitive, default 5) controls how much the frame must change; lighting changes such as a TV cutting between scenes are ignored. Motion is published as `tns1:RuleEngine/CellMotionDetector/Motion` and `tns1:VideoSource/MotionAlarm` over both PullPoint (`CreatePullPointSubscription` + `PullMessages`) and WS-BaseNotification (`wsnt:Subscribe`, `Renew`, `Unsubscribe`). Home Assistant, ONVIF Device Manager and UniFi Protect poll via PullPoint; hardware NVRs (for example Xiongmai/VMS) subscribe and receive `wsnt:Notify` HTTP POSTs at their consumer address whenever motion starts or stops. With Notify on event off, or outside a Scheduled recording window, the ONVIF service stays available but no motion events are published; Record on event still uses motion detection.
 
 Notifications to an NVR contain event metadata only (topic and motion state, no video) and are posted to the consumer URL the authenticated NVR supplies, which is normally plain HTTP on the local network.
 

@@ -53,6 +53,8 @@ class H264HardwareEncoder(
 
     /** Optional burned-in OSD; evaluated once per frame in the byte-buffer/night paths. */
     @Volatile var overlayProvider: ((Int, Int) -> CameraOverlayRenderer.Frame?)? = null
+    /** Privacy masks in displayed-picture space; applied before the OSD. */
+    @Volatile var privacyZones: List<MaskZone> = emptyList()
 
     /** Elapsed realtime of the last encoded output, so the service can tell a stalled encoder from a live one. */
     @Volatile var lastOutputAtMs = 0L
@@ -175,7 +177,7 @@ class H264HardwareEncoder(
                 if (idx < 0) return
                 val osd = overlayProvider?.invoke(width, height)
 
-                if (rotation % 360 == 0 && crop == null) {
+                if (rotation % 360 == 0 && crop == null && privacyZones.isEmpty()) {
                     // Always use getInputImage for proper stride handling; when mirror is needed
                     // we copy source pixels in reversed column order instead of post-mirroring.
                     val dstImage = codec.getInputImage(idx)
@@ -218,6 +220,9 @@ class H264HardwareEncoder(
                     var dstArr = rotYuv
                     if (dstArr == null || dstArr.size != dstSize) { dstArr = ByteArray(dstSize); rotYuv = dstArr }
                     rotateYuv(srcArr, image.width, image.height, rotation, mirror, semiPlanar, dstArr, crop)
+                    if (privacyZones.isNotEmpty()) {
+                        PrivacyMasker.applyDenseYuv(dstArr, width, height, semiPlanar, privacyZones)
+                    }
                     if (osd != null) YuvOverlay.blendIntoDenseYuv(dstArr, width, height, semiPlanar, osd)
                     writeRotatedDenseToInputImage(dstImage, dstArr, width, height)
                     codec.queueInputBuffer(idx, 0, dstSize, ptsUs, 0)
@@ -234,6 +239,9 @@ class H264HardwareEncoder(
                 var dstArr = rotYuv
                 if (dstArr == null || dstArr.size != dstSize) { dstArr = ByteArray(dstSize); rotYuv = dstArr }
                 rotateYuv(srcArr, image.width, image.height, rotation, mirror, semiPlanar, dstArr)
+                if (privacyZones.isNotEmpty()) {
+                    PrivacyMasker.applyDenseYuv(dstArr, width, height, semiPlanar, privacyZones)
+                }
                 if (osd != null) YuvOverlay.blendIntoDenseYuv(dstArr, width, height, semiPlanar, osd)
                 val buf = codec.getInputBuffer(idx)
                 if (buf == null) { codec.queueInputBuffer(idx, 0, 0, ptsUs, 0); return }
@@ -257,6 +265,9 @@ class H264HardwareEncoder(
         synchronized(codecLock) {
             if (!running) return
             val osd = overlayProvider?.invoke(width, height)
+            if (privacyZones.isNotEmpty()) {
+                PrivacyMasker.applyDenseYuv(nv21, width, height, true, privacyZones)
+            }
             if (osd != null) YuvOverlay.blendIntoNv21(nv21, width, height, osd)
             var idx = -1
             try {

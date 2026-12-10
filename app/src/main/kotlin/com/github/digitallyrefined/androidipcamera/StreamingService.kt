@@ -62,6 +62,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -103,6 +104,10 @@ class StreamingService : LifecycleService() {
 
     /** Frame-difference motion detection is active in the selected recording mode. */
     private fun motionDetectionEnabled(): Boolean = motionMonitor?.motionDetection == true
+
+    /** Motion detection is configured, even if the scheduled window is currently closed. */
+    private fun motionDetectionConfigured(): Boolean =
+        motionMonitor?.motionDetectionConfigured == true
 
     /**
      * Camera AE auto-night-mode is selected. Metering is passive: it samples whatever frames the
@@ -152,6 +157,8 @@ class StreamingService : LifecycleService() {
      *  than the streaming camera's own session. Tracked so it can be released on shutdown — unlike
      *  session-bound torch, a setTorchMode torch survives process death. */
     @Volatile private var deviceTorchOn = false
+    /** API 33+ maximum level of the flash unit, or null when unsupported/unknown. */
+    @Volatile private var torchStrengthMaxLevel: Int? = null
     @Volatile private var localRecorder: LocalRecorder? = null
     /** One microphone capture shared by the RTSP audio track and local recordings. */
     private val microphoneAudio by lazy {
@@ -168,8 +175,50 @@ class StreamingService : LifecycleService() {
     private val recordingLock = Any()
     /** Pending auto-stop for a motion-triggered recording (cancelled when motion resumes). */
     @Volatile private var motionStopJob: kotlinx.coroutines.Job? = null
+    /** Handoff lock between an ML result and a motion clip that is still starting. */
+    private val motionTagLock = Any()
+    /** Event filename tags waiting for the motion clip to start. Guarded by [motionTagLock]. */
+    private var pendingEventTags: List<String> = emptyList()
+    /** True while a selected video event is keeping the current event clip alive. */
+    @Volatile private var eventVideoActive = false
+    /** Wall-clock deadline for an audio-triggered event clip. 0 when no audio event is active. */
+    @Volatile private var eventAudioUntilMs = 0L
+    /** Wall-clock deadline for the last matched video class detection. */
+    @Volatile private var eventVideoUntilMs = 0L
+    /** Periodic video-event detector, independent of motion-session alerts. */
+    private var eventDetectionJob: kotlinx.coroutines.Job? = null
+    /** Ages the ONVIF motion state out on the same hold used by object events. */
+    private var motionClearJob: kotlinx.coroutines.Job? = null
+    private val eventInferenceBusy = AtomicBoolean(false)
+    /** Software siren and its optional auto-stop timer. */
+    private val siren = SirenPlayer()
+    private var sirenStopJob: kotlinx.coroutines.Job? = null
+    /** On-demand object-detection model and its single-flight inference worker. */
+    private val objectModelStore by lazy {
+        ModelStore(this, ModelStore.OBJECT_DETECTION) { MlDetectionState.objectModel = it }
+    }
+    private val objectDetector by lazy {
+        ObjectDetectionEngine(this) { objectModelStore.resolve() }
+    }
+    private val mlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MlObjectGate").apply { isDaemon = true }
+    }
+    @Volatile private var mlSessionPublished = false
+    @Volatile private var mlGeneration = 0
+    /** Eco idle state and its 5 s evaluator. */
+    private var ecoIdleJob: kotlinx.coroutines.Job? = null
+    private var ecoState = EcoIdlePolicy.State()
+    /** Sound detection tap over the shared microphone and its on-demand YAMNet model. */
+    private val soundModelStore by lazy {
+        ModelStore(this, ModelStore.YAMNET) { MlDetectionState.soundModel = it }
+    }
+    private var soundMonitor: SoundMonitor? = null
     /** Segmented continuous-recording loop (null unless the continuous mode is active). */
     @Volatile private var continuousRecordingJob: kotlinx.coroutines.Job? = null
+    /** Re-evaluates the Scheduled recording window. */
+    private var scheduledRecordingJob: kotlinx.coroutines.Job? = null
+    /** Last evaluated state of the scheduled recording window. */
+    @Volatile private var scheduledWindowActive = false
     /** Smaller encoder feeding the RTSP sub stream (/live/sub) while it has viewers. */
     @Volatile private var subEncoder: H264HardwareEncoder? = null
     /** Sub stream settings the running sub encoder was built with. */
@@ -299,6 +348,11 @@ class StreamingService : LifecycleService() {
         /** Alerts when motion is seen in the always-on and motion-clip modes. */
         private const val MOTION_NOTIFICATION_ID = 2
         private const val MOTION_CHANNEL_ID = "motion_events_channel"
+        private const val SOUND_NOTIFICATION_ID = 5
+        /** How often Record on event re-checks the newest frame for selected video classes. */
+        private const val EVENT_DETECTION_INTERVAL_MS = 2_000L
+        /** A matched class keeps an event clip alive for at least this long. */
+        private const val EVENT_VIDEO_HOLD_MS = 5_000L
         /** Prompts for the location runtime permission when GPS night mode is selected. */
         private const val LOCATION_NOTIFICATION_ID = 4
         private const val LOCATION_CHANNEL_ID = "location_permission_channel"
@@ -317,6 +371,9 @@ class StreamingService : LifecycleService() {
         private const val PREF_ONVIF_PORT = "onvif_port"
         /** "on"/"off". Already surfaced by /info.json, which until now reported a value nobody wrote. */
         private const val PREF_CAMERA_TORCH = "camera_torch"
+        private const val PREF_SIREN_DURATION = "siren_duration_seconds"
+        private const val PREF_TORCH_STRENGTH = "torch_strength"
+        private const val PREF_ECO_IDLE = "eco_idle_enabled"
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -484,8 +541,14 @@ class StreamingService : LifecycleService() {
             NightMode.setTorchMode(this, NightMode.TORCH_MODE_OFF)
         }
         CameraLightMeter.reset()
+        refreshTorchStrengthMaxLevel()
         refreshFlashSuppression()
         nightModeEnabled = NightMode.isActive(this)
+        PrivacyMaskState.refresh(this)
+        MlDetectionState.objectModel = objectModelStore.currentState
+        MlDetectionState.soundModel = soundModelStore.currentState
+        ensureRecordingEventModels()
+        ensureNotificationModels()
         applyGrayscaleState()
         // Retry an unknown or expired GPS position right away when the app process starts instead
         // of inheriting the previous run's backoff. A fresh 24-hour fix is kept.
@@ -493,6 +556,7 @@ class StreamingService : LifecycleService() {
         startAutoNightModeLoop()
         AutoNightMode.syncLuxMonitor(this)
         startOverheatMonitor()
+        startEcoIdleLoop()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             registerReceiver(notificationChannelReceiver,
                 IntentFilter(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
@@ -544,11 +608,14 @@ class StreamingService : LifecycleService() {
         // Plain thread: the lifecycle scope is already cancelled once the service is destroyed.
         rtspServer?.let { server -> Thread { server.stop() }.start() }
         motionMonitor?.detector?.reset()
+        motionMonitor?.stop()
+        soundMonitor?.stop()
         AutoNightMode.stopLuxMonitor()
         AutoNightMode.setCurrentDark(null)
         NightMode.clearGrayscaleOverride()
         NightMode.clearNightSightOverride()
         NightMode.setFlashSuppressed(false)
+        setSiren(false)
         stopOnvif()
         stopOpenTunnel()
         releaseStreamingWakeLock()
@@ -762,12 +829,243 @@ class StreamingService : LifecycleService() {
         }
     }
 
+    /** Start or stop the software siren, with an optional auto-stop timer. */
+    private fun setSiren(on: Boolean) {
+        if (on) {
+            siren.start()
+        } else {
+            sirenStopJob?.cancel()
+            sirenStopJob = null
+            siren.stop()
+        }
+    }
+
+    private fun armSirenAutoStop(seconds: Int) {
+        sirenStopJob?.cancel()
+        sirenStopJob = lifecycleScope.launch(Dispatchers.Main) {
+            delay(seconds.coerceAtLeast(1) * 1000L)
+            if (siren.isRunning()) setSiren(false)
+        }
+    }
+
+    /**
+     * Runs the detection switches for a motion session. "Notify on motion" publishes the raw
+     * motion alert immediately; the People/Animals/Vehicles switches classify the newest frame and
+     * alert only for the selected classes. Event-recording classes are evaluated independently of
+     * the notification switches.
+     */
+    private fun handleDetectionSession(active: Boolean) {
+        if (!active) {
+            mlGeneration++
+            synchronized(motionTagLock) { pendingEventTags = emptyList() }
+            if (mlSessionPublished) {
+                mlSessionPublished = false
+                onvifServer?.setMotion(false)
+            }
+            return
+        }
+        synchronized(motionTagLock) { pendingEventTags = emptyList() }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val eventConfig = RecordingEventConfig.read(prefs)
+        val notifications = MlDetectionSettings.notifications(prefs)
+        val masterEnabled = motionMonitor?.notifyOnMotion == true
+
+        // "Notify on motion" is the raw-motion switch: it never waits for object detection.
+        if (notifications.motion && masterEnabled) publishMotion()
+
+        val eventNeeded = eventConfig.needsObjectDetection()
+        val classNeeded = masterEnabled && notifications.classNotifications
+        if (!eventNeeded && !classNeeded) return
+
+        val frame = motionMonitor?.latestFrame()
+        if (frame == null) {
+            // No colour frame to verify. Raw motion has already notified if its switch is on;
+            // without a frame there is no class to report for the per-type switches.
+            return
+        }
+        val generation = ++mlGeneration
+        objectModelStore // ensure the model store is initialised
+        mlExecutor.execute {
+            val result = objectDetector.classify(frame)
+            if (generation != mlGeneration) return@execute
+            val detections = when (result) {
+                is ObjectDetectionEngine.Classification.Success -> result.detections
+                ObjectDetectionEngine.Classification.Unavailable -> null
+            }
+            if (detections == null) return@execute
+
+            if (eventNeeded) {
+                val eventLabels = DetectionClassPolicy.filter(
+                    detections,
+                    MlDetectionSettings.confidence(prefs),
+                    DetectionClassPolicy.classesFor(eventConfig.categories()),
+                )
+                handleVideoEvent(eventLabels.mapNotNull(DetectionClassPolicy::categoryFor).distinct())
+            }
+
+            if (!classNeeded) return@execute
+            val labels = notifications.classLabels(
+                detections,
+                MlDetectionSettings.confidence(prefs),
+            )
+            if (labels.isEmpty()) return@execute
+            MlDetectionState.lastLabels = labels
+            publishDetection(labels, prefs)
+        }
+    }
+
+    /**
+     * Starts or tags an event clip when the selected video classes were detected. If a clip is
+     * still starting, the tags wait under [motionTagLock] until [startRecording] has created it.
+     */
+    private fun handleVideoEvent(categories: List<RecordingEventCategory>) {
+        if (categories.isEmpty()) return
+        if (motionMonitor?.recordingOnMotion != true) return
+        val config = RecordingEventConfig.read(this)
+        if (!config.video) return
+        val selected = categories.filter { config.categorySelected(it) }
+        if (selected.isEmpty()) return
+        val tags = selected.map { "video-${it.tag}" }
+        Log.i(TAG, "Record on event: video ${selected.joinToString(",")}")
+        eventVideoUntilMs = System.currentTimeMillis() + EVENT_VIDEO_HOLD_MS
+        eventVideoActive = config.any && motionMonitor?.detector?.active == true
+        requestEventRecording(tags)
+        scheduleEventRecordingStop()
+    }
+
+    /** Starts a motion-triggered clip, or adds the tags to the clip already being recorded. */
+    private fun requestEventRecording(tags: List<String>) {
+        synchronized(motionTagLock) {
+            val recorder = localRecorder
+            if (recorder?.isRecording == true) {
+                if (tags.isNotEmpty() && recorder.trigger == LocalRecorder.Trigger.MOTION) {
+                    recorder.addDetectionTags(tags)
+                }
+                return
+            }
+            if (tags.isNotEmpty()) {
+                pendingEventTags = (pendingEventTags + tags).distinct()
+            }
+        }
+        lifecycleScope.launch(Dispatchers.IO) { startMotionRecordingIfNeeded() }
+    }
+
+    /** True when the scheduled window permits detection and notification output right now. */
+    private fun notificationsAllowedNow(): Boolean =
+        MotionMonitor.modeFor(this) != MotionMonitor.MODE_SCHEDULED ||
+            ScheduledRecordingPolicy.isActive(this)
+
+    /** Publishes raw motion state and sends the generic motion notification. */
+    private fun publishMotion() {
+        mlSessionPublished = true
+        onvifServer?.setMotion(true)
+        if (motionMonitor?.notifyOnMotion == true) notifyMotion()
+    }
+
+    /** Publishes the detected classes and sends a notification naming them. */
+    private fun publishDetection(labels: List<String>, prefs: android.content.SharedPreferences) {
+        onvifServer?.publishObject(labels, MlDetectionSettings.confidence(prefs))
+        if (motionMonitor?.notifyOnMotion == true) notifyMotion(labels)
+    }
+
+    private fun handleSoundEvent(rms: Double, label: String?, confidence: Float) {
+        // Scheduled recording pauses every notification, including sound, outside its window.
+        if (!notificationsAllowedNow()) return
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val (minute, isoDay) = MotionArmingPolicy.nowMinuteAndDay()
+        val armed = MotionArmingPolicy.isArmed(
+            detectionEnabled = SoundDetectionSettings.enabled(prefs),
+            scheduleEnabled = prefs.getBoolean(MotionMonitor.PREF_ARM_ENABLED, false),
+            startMinute = MotionArmingPolicy.parseClock(
+                prefs.getString(MotionMonitor.PREF_ARM_START, MotionMonitor.DEFAULT_ARM_START),
+                0,
+            ),
+            endMinute = MotionArmingPolicy.parseClock(
+                prefs.getString(MotionMonitor.PREF_ARM_END, MotionMonitor.DEFAULT_ARM_END),
+                0,
+            ),
+            minuteOfDay = minute,
+            daysMask = prefs.getInt(MotionMonitor.PREF_ARM_DAYS, MotionMonitor.DEFAULT_ARM_DAYS),
+            isoDayIndex = isoDay,
+        )
+        if (!armed) return
+        MlDetectionState.lastSoundLabel = label
+        SoundDetectionState.lastLabel = label
+        onvifServer?.publishSound(label, confidence.toInt(), rms.toInt())
+        notifySound(label)
+        handleAudioEvent(label)
+    }
+
+    /** Starts or extends a record-on-event clip for the selected audio classes. */
+    private fun handleAudioEvent(label: String?) {
+        if (motionMonitor?.recordingOnMotion != true) return
+        val config = RecordingEventConfig.read(this)
+        if (!config.audio) return
+        val category = SoundEventClassPolicy.categoryFor(label)
+        val tags = when {
+            category != null -> {
+                if (!config.any && !config.categorySelected(category)) return
+                listOf("audio-${category.tag}")
+            }
+            config.any -> listOf("audio-sound")
+            else -> return
+        }
+        val stopDelay = motionMonitor?.stopDelaySeconds ?: MotionMonitor.DEFAULT_STOP_DELAY
+        Log.i(TAG, "Record on event: audio ${tags.joinToString(",")}")
+        eventAudioUntilMs = System.currentTimeMillis() + stopDelay.coerceAtLeast(0) * 1000L
+        requestEventRecording(tags)
+        scheduleEventRecordingStop()
+    }
+
+    private fun notifySound(label: String?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel(
+                        MOTION_CHANNEL_ID,
+                        getString(R.string.notification_motion_channel),
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Sound notification channel: ${e.message}")
+            }
+        }
+        val contentText = if (!label.isNullOrBlank()) {
+            getString(R.string.notification_sound_labels, label)
+        } else {
+            getString(R.string.notification_sound_text)
+        }
+        val contentPI = PendingIntent.getActivity(this, 5,
+            Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(this, MOTION_CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_sound_title))
+            .setContentText(contentText)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
+            .setContentIntent(contentPI)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(SOUND_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Sound notification: ${e.message}")
+        }
+    }
+
     /**
      * Posts the motion alert used by the always-on and motion-clip modes. Uses its own channel so
      * it can make a sound while the ongoing streaming notification stays quiet. Skipped when the
      * user denied the notification permission.
      */
-    private fun notifyMotion() {
+    private fun notifyMotion(labels: List<String> = emptyList()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -788,9 +1086,14 @@ class StreamingService : LifecycleService() {
         val contentPI = PendingIntent.getActivity(this, 3,
             Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val contentText = if (labels.isNotEmpty()) {
+            getString(R.string.notification_motion_labels, labels.joinToString(", "))
+        } else {
+            getString(R.string.notification_motion_text)
+        }
         val notification = NotificationCompat.Builder(this, MOTION_CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_motion_title))
-            .setContentText(getString(R.string.notification_motion_text))
+            .setContentText(contentText)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
             .setContentIntent(contentPI)
@@ -1091,6 +1394,7 @@ class StreamingService : LifecycleService() {
                     (nightModeSelected || nightModeEnabled) &&
                         (nightProfileLiveVideoCamera == camId() || nightVideoFallbackCamera == camId())
                 },
+                torchStrengthMaxLevel = { torchStrengthMaxLevel },
                 // /control/stop must also drop RTSP viewers, which the HTTP server does not own.
                 onStreamingEnabledChanged = { enabled -> if (!enabled) rtspServer?.disconnectAll() },
                 liveStatus = {
@@ -1107,16 +1411,33 @@ class StreamingService : LifecycleService() {
                 .also { it.overlayRenderer = osdRenderer }
             mjpegStreamingEncoder = MjpegStreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "MJPEG: $it"); onLog?.invoke(it) }
                 .also { it.overlayRenderer = osdRenderer }
-            motionMonitor = MotionMonitor(this) { active ->
-                Log.i(TAG, "Motion ${if (active) "started" else "ended"}")
-                // Suppress the start event when notifications are off; always publish the end so a
-                // client that saw an earlier motion-start is not left stuck on.
-                if (!active || motionMonitor?.notifyOnMotion == true) {
-                    onvifServer?.setMotion(active)
-                }
-                handleMotionRecording(active)
-                handleAutoFlashMotion(active)
-            }
+            motionMonitor = MotionMonitor(
+                this,
+                onMotion = { active ->
+                    Log.i(TAG, "Motion ${if (active) "started" else "ended"}")
+                    handleMotionRecording(active)
+                    handleAutoFlashMotion(active)
+                },
+                onSession = { active ->
+                    Log.i(TAG, "Motion session ${if (active) "opened" else "closed"}")
+                    handleDetectionSession(active)
+                },
+            )
+            soundMonitor = SoundMonitor(
+                this,
+                microphoneAudio,
+                classifierFactory = { onLabel ->
+                    if (SoundDetectionSettings.classification(this) ||
+                        RecordingEventConfig.read(this).needsSoundClassification()) {
+                        SoundClassificationEngine(this, { soundModelStore.resolve() }, onLabel)
+                    } else {
+                        null
+                    }
+                },
+                onSound = { rms, label, confidence -> handleSoundEvent(rms, label, confidence) },
+            ).also { it.start() }
+            startEventDetectionLoop()
+            startMotionClearLoop()
             // Drop a stored motion/always profile that the current camera mode cannot run.
             sanitizeTorchMode()
             rtspServer = RtspServer(
@@ -1145,12 +1466,18 @@ class StreamingService : LifecycleService() {
         // An always-on recording mode keeps the camera running with no viewer, which also gives
         // Camera AE continuous telemetry. On demand starts the camera only for a real consumer.
         // Continuous mode also starts the segmented recorder; its first start brings the camera up itself.
+        if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) {
+            startScheduledRecordingLoop()
+            updateScheduledRecording()
+        }
         if (cameraAlwaysOn()) {
             acquireStreamingWakeLock()
-            if (motionMonitor?.continuousRecording == true) {
-                startContinuousRecording()
-            } else {
-                launchMain { startCameraIfNeeded() }
+            when {
+                motionMonitor?.scheduledRecording == true ->
+                    startContinuousRecording(LocalRecorder.Trigger.SCHEDULED)
+                motionMonitor?.continuousRecording == true ->
+                    startContinuousRecording()
+                else -> launchMain { startCameraIfNeeded() }
             }
         }
         // Reconnect a registered tunnel whenever the app/server starts again.
@@ -1240,7 +1567,7 @@ class StreamingService : LifecycleService() {
                     return@launch
                 }
                 onvifServer = onvif
-                motionMonitor?.detector?.let { if (it.active) onvif.setMotion(true) }
+                if (MotionSessionState.active) onvif.setMotion(true)
             } catch (e: Exception) {
                 Log.e(TAG, "ONVIF start failed", e)
                 onLog?.invoke("ONVIF failed to start: ${e.message}")
@@ -2192,8 +2519,10 @@ class StreamingService : LifecycleService() {
                     it.denoise = effectiveDenoise()
                     it.grayscale = readGrayscalePref()
                     it.crop = readCropPref()
+                    it.privacyMasks = PrivacyMaskState.active
                     it.overlayRenderer = osdRenderer
                     it.start()
+                    if (EcoIdleState.active) it.setTargetFps(EcoIdleState.effectiveFps)
                     cameraXGlPipe = it
                 }
 
@@ -2219,6 +2548,15 @@ class StreamingService : LifecycleService() {
         } else if (h264 != null) {
             // Fall back to YUV mode immediately (previous method)
             h264.setEncoder(null)
+        }
+
+        // A driver that rejected the mask-capable shader must not silently stream unmasked H.264.
+        if (PrivacyMaskState.active.isNotEmpty() && cameraXGlPipe?.maskShaderSupported == false) {
+            Log.w(TAG, "GL mask shader unavailable; switching H.264 to the software YUV path")
+            h264?.setEncoder(null)
+            cameraXGlPipe?.stop()
+            cameraXGlPipe = null
+            h264SurfaceProvider = null
         }
 
         val showScreenPreview = demand.screenPreview
@@ -2291,6 +2629,68 @@ class StreamingService : LifecycleService() {
      * [OverheatProtection.RESUME_HYSTERESIS_C] degrees, or immediately when the threshold is set
      * to [OverheatProtection.DISABLED].
      */
+    /** Eco idle FPS: drop the pipeline rate when unplugged, no consumers and thermal is normal. */
+    private fun startEcoIdleLoop() {
+        if (ecoIdleJob != null) return
+        EcoIdleState.applyFps(streamFps())
+        ecoIdleJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    evaluateEcoIdle()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Eco idle check failed: ${e.message}")
+                }
+                kotlinx.coroutines.delay(EcoIdlePolicy.EVALUATION_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun evaluateEcoIdle() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val enabled = prefs.getBoolean(PREF_ECO_IDLE, false)
+        val consumers = hasActiveClients() ||
+            (rtspServer?.videoClientCount() ?: 0) > 0 ||
+            localRecorder?.isRecording == true ||
+            snapshotInProgress ||
+            currentSurfaceProvider != null
+        val decision = EcoIdlePolicy.evaluate(
+            enabled = enabled,
+            charging = DeviceStatus.isCharging(this),
+            hasConsumers = consumers,
+            thermalNormal = DeviceStatus.thermalNormal(this),
+            nowMs = System.currentTimeMillis(),
+            state = ecoState,
+        )
+        ecoState = decision.nextState
+        when (decision.verdict) {
+            EcoIdlePolicy.Verdict.Drop -> {
+                EcoIdleState.active = true
+                applyEcoFps()
+                Log.i(TAG, "Eco idle: pipeline dropped to ${EcoIdleState.effectiveFps} fps")
+            }
+            EcoIdlePolicy.Verdict.Restore -> {
+                EcoIdleState.active = false
+                applyEcoFps()
+                Log.i(TAG, "Eco idle: full frame rate restored")
+            }
+            EcoIdlePolicy.Verdict.Hold -> {
+                if (!enabled && EcoIdleState.active) {
+                    EcoIdleState.active = false
+                    applyEcoFps()
+                }
+            }
+        }
+    }
+
+    private fun applyEcoFps() {
+        val user = streamFps()
+        EcoIdleState.applyFps(user)
+        val fps = EcoIdleState.effectiveFps
+        glPipe?.setTargetFps(fps)
+        cameraXGlPipe?.setTargetFps(fps)
+        h264StreamingEncoder?.setEcoFps(fps)
+    }
+
     private fun startOverheatMonitor() {
         if (overheatJob != null) return
         overheatJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -3018,6 +3418,16 @@ class StreamingService : LifecycleService() {
         cameraXGlPipe?.denoise = strength
     }
 
+    /** Push the cached mask list into every live path without restarting the camera. */
+    private fun applyPrivacyMaskState() {
+        val zones = PrivacyMaskState.active
+        glPipe?.privacyMasks = zones
+        cameraXGlPipe?.privacyMasks = zones
+        h264StreamingEncoder?.updatePrivacyZones()
+        // Snapshots are cached; a mask change must invalidate them.
+        snapCache.clear()
+    }
+
     /**
      * Grayscale Night Mode applies to the GL video pipe as well as the night still loop. The legacy
      * live night profile always removes colour for noise reduction; the stored setting only controls
@@ -3098,8 +3508,10 @@ class StreamingService : LifecycleService() {
             it.denoise = effectiveDenoise()
             it.grayscale = readGrayscalePref()
             it.crop = readCropPref()
+            it.privacyMasks = PrivacyMaskState.active
             it.overlayRenderer = osdRenderer
             it.start()
+            if (EcoIdleState.active) it.setTargetFps(EcoIdleState.effectiveFps)
             // Camera1 renders at [cameraSize]; the pipe turns that frame into [frame].
             it.setCameraBufferSize(cameraSize.width, cameraSize.height)
             glPipe = it
@@ -3183,6 +3595,24 @@ class StreamingService : LifecycleService() {
         }
     } catch (_: Exception) { null }
 
+    /** Query the API 33+ flash strength ceiling once per camera bind. */
+    private fun refreshTorchStrengthMaxLevel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            torchStrengthMaxLevel = null
+            return
+        }
+        torchStrengthMaxLevel = try {
+            val id = flashAnchorCameraId()
+            if (id == null) null else {
+                val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                cm.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Applies the torch through whichever camera path currently owns the device. While night
      * stills run there is no streaming backend, and [CameraManager.setTorchMode] is refused with
@@ -3196,6 +3626,9 @@ class StreamingService : LifecycleService() {
             if (deviceTorchOn) setDeviceTorch(false)
             return
         }
+        // The strength API is CameraManager-level. Try it first when a level is requested; if the
+        // platform refuses it (e.g. CAMERA_IN_USE), fall back to the binary backend torch.
+        if (on && effectiveTorchStrength() != null && setDeviceTorch(true)) return
         val active = backend?.takeIf { captureRunning }
         if (active != null && active.hasFlashUnit) active.setTorch(on)
         if (on) {
@@ -3203,6 +3636,17 @@ class StreamingService : LifecycleService() {
         } else {
             setDeviceTorch(false)
         }
+    }
+
+    /** The strength level the current settings ask for, or null for the binary/default path. */
+    private fun effectiveTorchStrength(): Int? {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val requested = prefs.getString(PREF_TORCH_STRENGTH, "0")?.toIntOrNull()
+        return TorchStrengthPolicy.effectiveLevel(
+            TorchStrengthPolicy.sanitize(requested),
+            torchStrengthMaxLevel,
+            Build.VERSION.SDK_INT,
+        )
     }
 
     /**
@@ -3213,7 +3657,13 @@ class StreamingService : LifecycleService() {
     private fun setDeviceTorch(on: Boolean): Boolean {
         deviceTorchOn = try {
             val id = flashAnchorCameraId() ?: return false
-            (getSystemService(Context.CAMERA_SERVICE) as CameraManager).setTorchMode(id, on)
+            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val level = if (on) effectiveTorchStrength() else null
+            if (level != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                cm.turnOnTorchWithStrengthLevel(id, level)
+            } else {
+                cm.setTorchMode(id, on)
+            }
             on
         } catch (e: Exception) {
             // Releasing the device torch while the camera session owns the flash
@@ -3602,7 +4052,10 @@ class StreamingService : LifecycleService() {
     ): ByteArray {
         val angle = ((degrees % 360) + 360) % 360
         val scaling = scaleWidth > 0 && scaleHeight > 0
-        if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0 && !scaling) return jpeg
+        val maskZones = PrivacyMaskState.active
+        if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0 && !scaling &&
+            maskZones.isEmpty()
+        ) return jpeg
         return try {
             val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
             val allocated = LinkedHashSet<Bitmap>()
@@ -3679,6 +4132,13 @@ class StreamingService : LifecycleService() {
                     if (scaled !== current) {
                         allocated.add(scaled)
                         current = scaled
+                    }
+                }
+                if (maskZones.isNotEmpty()) {
+                    val masked = PrivacyMasker.applyBitmap(current, maskZones)
+                    if (masked !== current) {
+                        allocated.add(masked)
+                        current = masked
                     }
                 }
                 if (current === decoded) return jpeg
@@ -3924,7 +4384,7 @@ class StreamingService : LifecycleService() {
             "night_torch_mode" -> {
                 val mode = NightMode.normalizeTorchMode(value)
                 // Motion flashes need an always-on camera with motion detection enabled.
-                if (mode == NightMode.TORCH_MODE_MOTION && !motionDetectionEnabled()) {
+                if (mode == NightMode.TORCH_MODE_MOTION && !motionDetectionConfigured()) {
                     Log.w(TAG, "Ignoring night_torch_mode=motion: motion detection is not enabled")
                     NightMode.setTorchMode(this, NightMode.TORCH_MODE_OFF)
                     stopAlwaysTorch()
@@ -3953,7 +4413,7 @@ class StreamingService : LifecycleService() {
                     "off", "false", "0" -> false
                     else -> return
                 }
-                if (next && !motionDetectionEnabled()) {
+                if (next && !motionDetectionConfigured()) {
                     Log.w(TAG, "Ignoring night_auto_flash=on: motion detection is not enabled")
                     NightMode.setTorchMode(this, NightMode.TORCH_MODE_OFF)
                     return
@@ -4005,6 +4465,31 @@ class StreamingService : LifecycleService() {
                         stopCameraWhenIdle()
                     }
                 }
+            }
+            "torch_strength" -> {
+                val level = TorchStrengthPolicy.sanitize(value.trim().toIntOrNull() ?: return)
+                prefs.edit { putString(PREF_TORCH_STRENGTH, level.toString()) }
+                // Re-apply immediately if the torch is already on; otherwise it takes effect next on.
+                val torchOn = deviceTorchOn || (backend?.getTorch() == true)
+                if (torchOn) launchMain { applyTorch(true) }
+            }
+            "siren" -> {
+                val next = when (value.trim().lowercase()) {
+                    "on", "true", "1", "start" -> true
+                    "off", "false", "0", "stop" -> false
+                    "toggle" -> !siren.isRunning()
+                    else -> return
+                }
+                setSiren(next)
+                if (next) {
+                    val seconds = prefs.getString(PREF_SIREN_DURATION, "0")?.toIntOrNull() ?: 0
+                    if (seconds > 0) armSirenAutoStop(seconds)
+                }
+            }
+            "siren_duration_seconds" -> {
+                val seconds = value.trim().toIntOrNull()?.coerceIn(0, 3600) ?: return
+                prefs.edit { putString(PREF_SIREN_DURATION, seconds.toString()) }
+                if (siren.isRunning() && seconds > 0) armSirenAutoStop(seconds)
             }
             "exposure" -> {
                 val ev = value.toIntOrNull() ?: return
@@ -4119,6 +4604,7 @@ class StreamingService : LifecycleService() {
                 NightMode.clearNightSightOverride()
                 NightMode.clearGrayscaleOverride()
                 selectCamera(target.first, target.second)
+                refreshTorchStrengthMaxLevel()
                 // Save the original value (e.g. "1:3") so the dropdown can match it;
                 // selectedCameraId may be the bare physical ID (e.g. "3") used by CameraX.
                 // Persist the canonical camera id (what camId() will return) so per-camera
@@ -4297,6 +4783,28 @@ class StreamingService : LifecycleService() {
             "osd_camera_name" -> {
                 prefs.edit { putString(CameraOsd.PREF_CAMERA_NAME, CameraOsd.sanitizeName(value)) }
             }
+            "masking_enabled" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(PrivacySettings.PREF_ENABLED, next) }
+                PrivacyMaskState.refresh(this)
+                applyPrivacyMaskState()
+            }
+            "masking_zones" -> {
+                val zones = PrivacySettings.parseZones(value)
+                PrivacySettings.writeZones(prefs, zones)
+                // A zones write always turns the feature on; the separate switch can still turn it off.
+                prefs.edit { putBoolean(PrivacySettings.PREF_ENABLED, true) }
+                PrivacyMaskState.refresh(this)
+                applyPrivacyMaskState()
+            }
+            "eco_idle" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(PREF_ECO_IDLE, next) }
+                if (!next && EcoIdleState.active) {
+                    EcoIdleState.active = false
+                    applyEcoFps()
+                }
+            }
             "overheat_pause_c" -> {
                 val threshold = OverheatProtection.parse(value) ?: return
                 prefs.edit { putString(OverheatProtection.PREF, threshold.toString()) }
@@ -4422,25 +4930,28 @@ class StreamingService : LifecycleService() {
             }
             MotionMonitor.PREF_MODE -> {
                 val mode = MotionMonitor.normalizeMode(value) ?: return
-                // Motion clips forces notifications on, On demand forces them off, and the other
-                // modes keep whatever the independent Notify on motion switch says.
+                // On demand forces notifications off; the other modes keep the independent
+                // Notify on event switch. Legacy Notify turns it on.
+                val storedNotify = prefs.getBoolean(
+                    MotionMonitor.PREF_NOTIFY,
+                    MotionMonitor.legacyNotifyDefault(prefs.getString(MotionMonitor.PREF_MODE, null), mode),
+                )
                 val notify = when {
                     mode == MotionMonitor.MODE_OFF -> false
-                    mode == MotionMonitor.MODE_MOTION -> true
                     MotionMonitor.isLegacyNotifyMode(value) -> true
-                    else -> MotionMonitor.notifyEnabled(this)
+                    else -> storedNotify
                 }
                 prefs.edit {
                     putString(MotionMonitor.PREF_MODE, mode)
                     putBoolean(MotionMonitor.PREF_ENABLED, mode != MotionMonitor.MODE_OFF)
                     putBoolean(MotionMonitor.PREF_NOTIFY, notify)
-                    // Modes that force notifications (Motion clips and legacy Notify) need ONVIF
-                    // to publish the events, so keep its switch on for them.
+                    // Notify on event is delivered over ONVIF, so keep its switch on when the
+                    // notification option is enabled.
                     if (notify) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
                 motionMonitor?.onSettingsChanged()
-                if (!notify) onvifServer?.setMotion(false)
                 applyRecordingMode(mode)
+                ensureNotificationModels()
             }
             MotionMonitor.PREF_NOTIFY -> {
                 val requested = when (value.lowercase()) {
@@ -4449,12 +4960,8 @@ class StreamingService : LifecycleService() {
                     else -> return
                 }
                 val mode = MotionMonitor.modeFor(this)
-                val enabled = when (mode) {
-                    MotionMonitor.MODE_OFF -> false
-                    MotionMonitor.MODE_MOTION -> true
-                    else -> requested
-                }
-                // Motion notifications are delivered over ONVIF, so checking Notify on motion
+                val enabled = if (mode == MotionMonitor.MODE_OFF) false else requested
+                // Motion notifications are delivered over ONVIF, so checking Notify on event
                 // turns the ONVIF switch on instead of silently leaving it unavailable.
                 val enableOnvif = requested && enabled
                 val wasDetecting = motionMonitor?.motionDetection == true
@@ -4462,14 +4969,13 @@ class StreamingService : LifecycleService() {
                     putBoolean(MotionMonitor.PREF_NOTIFY, enabled)
                     if (enableOnvif) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
-                if (enableOnvif) startOnvifIfEnabled()
+                if (enableOnvif) {
+                    startOnvifIfEnabled()
+                    ensureNotificationModels()
+                }
+                motionMonitor?.refreshAnalysisFrames()
                 val nowDetecting = motionMonitor?.motionDetection == true
                 if (wasDetecting != nowDetecting) motionMonitor?.onSettingsChanged()
-                if (!nowDetecting) {
-                    onvifServer?.setMotion(false)
-                } else if (motionMonitor?.detector?.active == true) {
-                    onvifServer?.setMotion(true)
-                }
             }
             OnvifConfig.PREF_ENABLED -> {
                 val enabled = when (value.lowercase()) {
@@ -4477,8 +4983,8 @@ class StreamingService : LifecycleService() {
                     "false", "off", "0" -> false
                     else -> return
                 }
-                // ONVIF carries the motion events Notify on motion promises, so turning the
-                // switch off also clears that setting. Motion clips still records on motion.
+                // ONVIF carries the events Notify on event promises, so turning the switch off
+                // also clears that setting. Motion clips still records on motion.
                 val wasDetecting = motionMonitor?.motionDetection == true
                 prefs.edit {
                     putBoolean(OnvifConfig.PREF_ENABLED, enabled)
@@ -4486,9 +4992,11 @@ class StreamingService : LifecycleService() {
                 }
                 if (enabled) {
                     startOnvifIfEnabled()
+                    ensureNotificationModels()
                 } else {
                     stopOnvif()
                 }
+                motionMonitor?.refreshAnalysisFrames()
                 val nowDetecting = motionMonitor?.motionDetection == true
                 if (wasDetecting != nowDetecting) motionMonitor?.onSettingsChanged()
                 if (!nowDetecting) onvifServer?.setMotion(false)
@@ -4496,10 +5004,179 @@ class StreamingService : LifecycleService() {
             MotionMonitor.PREF_SENSITIVITY -> {
                 val sensitivity = value.toIntOrNull()?.coerceIn(1, 10) ?: return
                 prefs.edit { putString(MotionMonitor.PREF_SENSITIVITY, sensitivity.toString()) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_zones" -> {
+                val zones = MotionZoneSettings.parseZones(value)
+                MotionZoneSettings.writeZones(prefs, zones)
+                motionMonitor?.onSettingsChanged()
+            }
+            RecordingEventConfig.PREF -> {
+                RecordingEventConfig.write(prefs, RecordingEventConfig.parse(value))
+                ensureRecordingEventModels()
+                motionMonitor?.refreshAnalysisFrames()
+                soundMonitor?.onSettingsChanged()
+            }
+            ScheduledRecordingPolicy.PREF_START -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(ScheduledRecordingPolicy.PREF_START, MotionArmingPolicy.formatClock(minutes)) }
+                if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
+            }
+            ScheduledRecordingPolicy.PREF_END -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(ScheduledRecordingPolicy.PREF_END, MotionArmingPolicy.formatClock(minutes)) }
+                if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
+            }
+            ScheduledRecordingPolicy.PREF_DAYS -> {
+                val mask = value.toIntOrNull()?.let { if (it == 0) ScheduledRecordingPolicy.DEFAULT_DAYS else it and 0x7f }
+                    ?: return
+                prefs.edit { putInt(ScheduledRecordingPolicy.PREF_DAYS, mask) }
+                if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
+            }
+            "motion_arm_schedule" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MotionMonitor.PREF_ARM_ENABLED, next) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_start" -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(MotionMonitor.PREF_ARM_START, MotionArmingPolicy.formatClock(minutes)) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_end" -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(MotionMonitor.PREF_ARM_END, MotionArmingPolicy.formatClock(minutes)) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_arm_days" -> {
+                val mask = value.toIntOrNull()?.let { if (it == 0) MotionMonitor.DEFAULT_ARM_DAYS else it and 0x7f }
+                    ?: return
+                prefs.edit { putInt(MotionMonitor.PREF_ARM_DAYS, mask) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "motion_cooldown_seconds" -> {
+                val seconds = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_MOTION_COOLDOWN) ?: return
+                prefs.edit { putString(MotionMonitor.PREF_MOTION_COOLDOWN, seconds.toString()) }
+                motionMonitor?.onSettingsChanged()
+            }
+            "ml_detection" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_NOTIFY_MOTION, next) }
+                if (next) {
+                    ensureNotificationModels()
+                } else {
+                    // Stop a raw motion state that this switch owns; object events clear on
+                    // their own hold timer.
+                    mlSessionPublished = false
+                    onvifServer?.setMotion(false)
+                }
+                motionMonitor?.refreshAnalysisFrames()
+            }
+            "ml_confidence" -> {
+                val percent = value.toIntOrNull()?.coerceIn(0, 100) ?: return
+                prefs.edit { putString(MlDetectionSettings.PREF_CONFIDENCE, percent.toString()) }
+            }
+            "ml_people" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_PEOPLE, next) }
+                if (next) ensureObjectModel()
+                motionMonitor?.refreshAnalysisFrames()
+            }
+            "ml_animals" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_ANIMALS, next) }
+                if (next) ensureObjectModel()
+                motionMonitor?.refreshAnalysisFrames()
+            }
+            "ml_vehicles" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_VEHICLES, next) }
+                if (next) ensureObjectModel()
+                motionMonitor?.refreshAnalysisFrames()
+            }
+            "ml_model_download" -> {
+                objectModelStore.download()
+            }
+            "sound_detection" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(SoundDetectionSettings.PREF_ENABLED, next) }
+                if (next) {
+                    if (soundModelStore.resolve() == null && SoundDetectionSettings.classification(prefs)) {
+                        soundModelStore.download()
+                    }
+                    soundMonitor?.refresh()
+                    startOnvifIfEnabled()
+                } else {
+                    soundMonitor?.refresh()
+                }
+            }
+            "sound_threshold" -> {
+                val percent = value.toIntOrNull()?.coerceIn(0, 100) ?: return
+                prefs.edit { putString(SoundDetectionSettings.PREF_THRESHOLD, percent.toString()) }
+            }
+            "sound_adaptive_floor" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(SoundDetectionSettings.PREF_ADAPTIVE, next) }
+            }
+            "sound_cooldown_seconds" -> {
+                val seconds = value.toIntOrNull()?.coerceIn(0, 3600) ?: return
+                prefs.edit { putString(SoundDetectionSettings.PREF_COOLDOWN, seconds.toString()) }
+            }
+            "sound_classification" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(SoundDetectionSettings.PREF_CLASSIFY, next) }
+                if (next && soundModelStore.resolve() == null) soundModelStore.download()
+                soundMonitor?.refresh()
+            }
+            "sound_confidence" -> {
+                val percent = value.toIntOrNull()?.coerceIn(0, 100) ?: return
+                prefs.edit { putString(SoundDetectionSettings.PREF_CONFIDENCE, percent.toString()) }
+            }
+            "sound_model_download" -> {
+                soundModelStore.download()
             }
             MotionMonitor.PREF_STOP_DELAY -> {
                 val delay = value.toIntOrNull()?.coerceIn(0, MotionMonitor.MAX_STOP_DELAY) ?: return
                 prefs.edit { putString(MotionMonitor.PREF_STOP_DELAY, delay.toString()) }
+            }
+            "ftp_enabled" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_ENABLED, next) }
+            }
+            "ftp_host" -> prefs.edit { putString(FtpSettings.PREF_HOST, value.trim()) }
+            "ftp_port" -> {
+                val port = value.toIntOrNull()?.coerceIn(1, 65535) ?: return
+                prefs.edit { putString(FtpSettings.PREF_PORT, port.toString()) }
+            }
+            "ftp_user" -> prefs.edit { putString(FtpSettings.PREF_USER, value.trim()) }
+            "ftp_password" -> {
+                SecureStorage(this).putSecureString(SecureStorage.KEY_FTP_PASSWORD, value)
+            }
+            "ftp_remote_path" -> {
+                val path = value.trim().ifBlank { FtpSettings.DEFAULT_REMOTE_PATH }
+                prefs.edit { putString(FtpSettings.PREF_REMOTE_PATH, path) }
+            }
+            "ftp_passive" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_PASSIVE, next) }
+            }
+            "ftp_tls" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_TLS, next) }
+            }
+            "ftp_delete_after_upload" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(FtpSettings.PREF_DELETE_AFTER, next) }
+            }
+            "ftp_test" -> {
+                FtpSettings.setStatus(this, "testing")
+                FtpConnectionTester.test(this) { ok, message ->
+                    FtpSettings.setStatus(this, if (ok) "connected" else "error", if (ok) null else message)
+                }
             }
             MotionMonitor.PREF_SEGMENT_MINUTES -> {
                 val minutes = value.toIntOrNull()
@@ -4580,12 +5257,19 @@ class StreamingService : LifecycleService() {
                     enc.width,
                     enc.height,
                     trigger,
-                    microphoneAudio.takeIf { it.isAvailable() }
+                    microphoneAudio.takeIf { it.isAvailable() },
+                    onFinalized = { path -> FtpUploadScheduler.enqueue(this, path) },
                 )
                 recorder.start()
                 enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }
                 enc.requestKeyFrame()
-                localRecorder = recorder
+                synchronized(motionTagLock) {
+                    if (trigger == LocalRecorder.Trigger.MOTION && pendingEventTags.isNotEmpty()) {
+                        recorder.addDetectionTags(pendingEventTags)
+                        pendingEventTags = emptyList()
+                    }
+                    localRecorder = recorder
+                }
                 recordingNeeded = false
                 Triple(true, "201 Created", recorder.statusJson())
             } catch (e: Exception) {
@@ -4619,6 +5303,11 @@ class StreamingService : LifecycleService() {
                 val finalStatus = recorder.statusJson()
                 recorder.stop()
                 localRecorder = null
+                if (recorder.trigger == LocalRecorder.Trigger.MOTION) {
+                    eventVideoActive = false
+                    eventAudioUntilMs = 0L
+                    eventVideoUntilMs = 0L
+                }
 
                 // If no remote network streaming clients are connected, update camera state
                 if (!encoders.any { it.hasClients() }) {
@@ -4629,6 +5318,9 @@ class StreamingService : LifecycleService() {
             } catch (e: Exception) {
                 Log.e(TAG, "stopRecording failed", e)
                 localRecorder = null
+                eventVideoActive = false
+                eventAudioUntilMs = 0L
+                eventVideoUntilMs = 0L
                 Triple(false, "500 Internal Server Error",
                     """{"error":"stop_failed","message":"${e.message?.replace("\"", "'") ?: "unknown error"}"}"""
                 )
@@ -4643,8 +5335,9 @@ class StreamingService : LifecycleService() {
                 .put("mode", motionMonitor?.mode ?: MotionMonitor.modeFor(this))
                 .put(
                     "notifyOnMotion",
-                    motionMonitor?.notifyOnMotion ?: MotionMonitor.notifyEnabled(this)
+                    MotionMonitor.notifyEnabled(this)
                 )
+                .put("recordingScheduleActive", ScheduledRecordingPolicy.isActive(this))
                 .toString()
         } catch (_: Exception) {
             status
@@ -4706,10 +5399,24 @@ class StreamingService : LifecycleService() {
                 startContinuousRecording()
             }
 
+            MotionMonitor.MODE_SCHEDULED -> {
+                motionStopJob?.cancel()
+                motionStopJob = null
+                if (recorder?.isRecording == true &&
+                    (recorder.trigger == LocalRecorder.Trigger.MOTION ||
+                        recorder.trigger == LocalRecorder.Trigger.CONTINUOUS)
+                ) {
+                    stopRecording()
+                }
+                updateScheduledRecording()
+                startScheduledRecordingLoop()
+            }
+
             else -> { // MODE_ALWAYS_ON or MODE_MOTION
                 stopContinuousRecording()
                 if (recorder?.isRecording == true &&
                     (recorder.trigger == LocalRecorder.Trigger.CONTINUOUS ||
+                        recorder.trigger == LocalRecorder.Trigger.SCHEDULED ||
                         (mode != MotionMonitor.MODE_MOTION && recorder.trigger == LocalRecorder.Trigger.MOTION))
                 ) {
                     stopRecording()
@@ -4720,24 +5427,51 @@ class StreamingService : LifecycleService() {
         }
         // The selected torch profile may no longer be valid for this camera mode.
         sanitizeTorchMode()
+        if (mode == MotionMonitor.MODE_MOTION) ensureRecordingEventModels()
         // ONVIF is also available while an always-on mode is selected, even with RTSP disabled.
         startOnvifIfEnabled()
     }
 
+    /** Downloads the ML models required by the current record-on-event selection. */
+    private fun ensureRecordingEventModels() {
+        if (MotionMonitor.modeFor(this) != MotionMonitor.MODE_MOTION) return
+        val config = RecordingEventConfig.read(this)
+        if (config.needsObjectDetection() && objectModelStore.resolve() == null) {
+            objectModelStore.download()
+        }
+        if (config.needsSoundClassification() && soundModelStore.resolve() == null) {
+            soundModelStore.download()
+        }
+    }
+
+    /** Downloads the object model when class notifications are active and delivered. */
+    private fun ensureNotificationModels() {
+        if (!MlDetectionSettings.needsObjectDetection(this)) return
+        if (!MotionMonitor.notifyEnabled(this)) return
+        ensureObjectModel()
+    }
+
+    /** Downloads the on-device object model if it is not available yet. */
+    private fun ensureObjectModel() {
+        if (objectModelStore.resolve() == null) objectModelStore.download()
+    }
+
     /** Runs the camera continuously, closing and reopening a new file every segment. */
-    private fun startContinuousRecording() {
+    private fun startContinuousRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.CONTINUOUS) {
         if (continuousRecordingJob?.isActive == true) return
+        val stillWanted = {
+            if (trigger == LocalRecorder.Trigger.SCHEDULED) motionMonitor?.scheduledRecording == true
+            else motionMonitor?.continuousRecording == true
+        }
         continuousRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
             val self = coroutineContext[kotlinx.coroutines.Job]
-            while (isActive && continuousRecordingJob === self &&
-                motionMonitor?.continuousRecording == true
-            ) {
+            while (isActive && continuousRecordingJob === self && stillWanted()) {
                 if (localRecorder?.isRecording == true) {
                     // A manual clip owns the encoder; wait for it instead of failing every second.
                     kotlinx.coroutines.delay(1_000)
                     continue
                 }
-                val (ok, status, body) = startRecording(LocalRecorder.Trigger.CONTINUOUS)
+                val (ok, status, body) = startRecording(trigger)
                 if (!ok) {
                     Log.w(TAG, "Continuous recording failed to start: $status $body")
                     // The failure may be a full drive; free space before retrying.
@@ -4748,9 +5482,7 @@ class StreamingService : LifecycleService() {
                 // The mode may have changed while the camera was starting. Only this job's own
                 // recorder is stopped: a newer continuous job may already own a fresh one.
                 val recorder = localRecorder
-                if (!isActive || continuousRecordingJob !== self ||
-                    motionMonitor?.continuousRecording != true
-                ) {
+                if (!isActive || continuousRecordingJob !== self || !stillWanted()) {
                     if (localRecorder === recorder) stopRecordingInternal()
                     break
                 }
@@ -4763,7 +5495,7 @@ class StreamingService : LifecycleService() {
                     if (localRecorder === recorder) stopRecordingInternal()
                     break
                 }
-                if (motionMonitor?.continuousRecording != true) {
+                if (!stillWanted()) {
                     if (localRecorder === recorder) stopRecordingInternal()
                     break
                 }
@@ -4777,18 +5509,82 @@ class StreamingService : LifecycleService() {
         continuousRecordingJob = null
     }
 
-    /** Motion true starts a motion clip; motion false schedules the auto-stop after the set delay. */
+    /** Re-evaluate the Scheduled recording window every 15 s. */
+    private fun startScheduledRecordingLoop() {
+        if (scheduledRecordingJob?.isActive == true) return
+        scheduledRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (MotionMonitor.modeFor(this@StreamingService) != MotionMonitor.MODE_SCHEDULED) break
+                try {
+                    updateScheduledRecording()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Scheduled recording check failed: ${e.message}")
+                }
+                kotlinx.coroutines.delay(15_000)
+            }
+        }
+    }
+
+    private fun updateScheduledRecording() {
+        if (MotionMonitor.modeFor(this) != MotionMonitor.MODE_SCHEDULED) {
+            scheduledRecordingJob?.cancel()
+            scheduledRecordingJob = null
+            scheduledWindowActive = false
+            return
+        }
+        if (ScheduledRecordingPolicy.isActive(this)) {
+            if (!scheduledWindowActive) {
+                scheduledWindowActive = true
+                motionMonitor?.onSettingsChanged()
+                ensureNotificationModels()
+                startOnvifIfEnabled()
+            }
+            acquireStreamingWakeLock()
+            startContinuousRecording(LocalRecorder.Trigger.SCHEDULED)
+        } else {
+            if (scheduledWindowActive) {
+                scheduledWindowActive = false
+                motionMonitor?.onSettingsChanged()
+            }
+            stopContinuousRecording()
+            val recorder = localRecorder
+            if (recorder?.isRecording == true && recorder.trigger == LocalRecorder.Trigger.SCHEDULED) {
+                stopRecording()
+            }
+            launchMain {
+                if (localRecorder?.isRecording != true &&
+                    !encoders.any { it.hasClients() } &&
+                    currentSurfaceProvider == null
+                ) {
+                    stopCameraWhenIdle()
+                }
+            }
+            if (!hasActiveClients()) releaseStreamingWakeLock()
+        }
+    }
+
+    /** Motion starts/extends the selected video event; clearing motion schedules the auto-stop. */
     private fun handleMotionRecording(active: Boolean) {
         val monitor = motionMonitor ?: return
+        if (!monitor.recordingOnMotion) {
+            eventVideoActive = false
+            return
+        }
+        val config = RecordingEventConfig.read(this)
         if (active) {
-            motionStopJob?.cancel()
-            motionStopJob = null
-            if (monitor.notifyOnMotion) notifyMotion()
-            if (monitor.recordingOnMotion) {
-                lifecycleScope.launch(Dispatchers.IO) { startMotionRecordingIfNeeded() }
+            if (config.video && config.any) {
+                motionStopJob?.cancel()
+                motionStopJob = null
+                eventVideoActive = true
+                requestEventRecording(emptyList())
+            } else {
+                // A specific-class clip is kept alive by its detection deadline, not by unrelated
+                // motion. Do not cancel its stop timer here.
+                eventVideoActive = false
             }
-        } else if (monitor.recordingOnMotion) {
-            scheduleMotionRecordingStop()
+        } else {
+            eventVideoActive = false
+            scheduleEventRecordingStop()
         }
     }
 
@@ -4828,7 +5624,7 @@ class StreamingService : LifecycleService() {
     /** Keep the stored torch profile valid after the camera/recording mode changes. */
     private fun sanitizeTorchMode() {
         val torch = NightMode.torchMode(this)
-        if (torch == NightMode.TORCH_MODE_MOTION && !motionDetectionEnabled()) {
+        if (torch == NightMode.TORCH_MODE_MOTION && !motionDetectionConfigured()) {
             NightMode.setTorchMode(this, NightMode.TORCH_MODE_OFF)
             endAutoFlashCycle()
             return
@@ -4944,31 +5740,146 @@ class StreamingService : LifecycleService() {
         if (motionMonitor?.recordingOnMotion != true || localRecorder?.isRecording == true) return
         val (ok, status, body) = startRecording(LocalRecorder.Trigger.MOTION)
         if (!ok) {
-            Log.w(TAG, "Motion recording failed to start: $status $body")
+            Log.w(TAG, "Event recording failed to start: $status $body")
             return
         }
-        // Record on Motion may have been turned off, or motion cleared, while the camera/encoder
-        // was starting. In both cases the clip should not linger.
+        // The mode may have changed while the camera/encoder was starting.
         if (motionMonitor?.recordingOnMotion != true) {
             stopRecording()
-        } else if (motionMonitor?.detector?.active != true) {
-            scheduleMotionRecordingStop()
+        } else {
+            scheduleEventRecordingStop()
         }
     }
 
-    private fun scheduleMotionRecordingStop() {
+    private fun scheduleEventRecordingStop() {
         if (motionMonitor?.recordingOnMotion != true) return
         val recorder = localRecorder
         if (recorder?.isRecording != true || recorder.trigger != LocalRecorder.Trigger.MOTION) return
         motionStopJob?.cancel()
-        val delaySec = motionMonitor?.stopDelaySeconds ?: MotionMonitor.DEFAULT_STOP_DELAY
+        val delaySec = (motionMonitor?.stopDelaySeconds ?: MotionMonitor.DEFAULT_STOP_DELAY).coerceAtLeast(0)
         motionStopJob = lifecycleScope.launch(Dispatchers.IO) {
-            if (delaySec > 0) kotlinx.coroutines.delay(delaySec * 1000L)
+            val now = System.currentTimeMillis()
+            val waitMs = maxOf(delaySec * 1000L, eventAudioUntilMs - now, eventVideoUntilMs - now)
+            if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
             val current = localRecorder
+            val currentNow = System.currentTimeMillis()
             if (current?.isRecording == true &&
                 current.trigger == LocalRecorder.Trigger.MOTION &&
-                motionMonitor?.detector?.active != true) {
+                !eventVideoActive &&
+                currentNow >= eventAudioUntilMs &&
+                currentNow >= eventVideoUntilMs) {
                 stopRecording()
+            }
+        }
+    }
+
+    /**
+     * Keeps the ONVIF motion state on the same hold as object events. It stays active while motion
+     * frames keep arriving and clears [OnvifServer.OBJECT_EVENT_HOLD_MS] after the last one,
+     * independent of the longer notification-session cooldown.
+     */
+    private fun startMotionClearLoop() {
+        motionClearJob?.cancel()
+        motionClearJob = lifecycleScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                try {
+                    val monitor = motionMonitor
+                    val rawMotionEnabled = MlDetectionSettings.notifyMotion(
+                        PreferenceManager.getDefaultSharedPreferences(this@StreamingService),
+                    )
+                    if (monitor != null && rawMotionEnabled &&
+                        monitor.sessionActive && monitor.notifyOnMotion
+                    ) {
+                        val last = monitor.lastMotionAtMs
+                        val recent = last > 0 &&
+                            System.currentTimeMillis() - last < OnvifServer.OBJECT_EVENT_HOLD_MS
+                        if (recent && !mlSessionPublished) {
+                            mlSessionPublished = true
+                            onvifServer?.setMotion(true)
+                        } else if (!recent && mlSessionPublished) {
+                            mlSessionPublished = false
+                            onvifServer?.setMotion(false)
+                        }
+                    } else if (mlSessionPublished) {
+                        mlSessionPublished = false
+                        onvifServer?.setMotion(false)
+                    }
+                } catch (_: Exception) {
+                }
+                kotlinx.coroutines.delay(250)
+            }
+        }
+    }
+
+    /**
+     * Periodically classifies the newest frame for the selected notification classes and video
+     * event classes. This is independent of the motion-session alert timing, so ONVIF object events
+     * and person/vehicle/animal recording keep working while motion detection has no session.
+     */
+    private fun startEventDetectionLoop() {
+        eventDetectionJob?.cancel()
+        eventDetectionJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                try {
+                    val prefs = PreferenceManager.getDefaultSharedPreferences(this@StreamingService)
+                    val config = RecordingEventConfig.read(prefs)
+                    val notifications = MlDetectionSettings.notifications(prefs)
+                    val mode = MotionMonitor.modeFor(this@StreamingService)
+                    val classNeeded = motionMonitor?.notifyOnMotion == true &&
+                        notifications.classNotifications
+                    // Record-on-event only applies to its own mode; do not run that inference in
+                    // scheduled recording or the other always-on modes.
+                    val eventNeeded = mode == MotionMonitor.MODE_MOTION &&
+                        config.video && config.categories().isNotEmpty()
+                    val needed = captureRunning && (classNeeded || eventNeeded)
+                    if (needed && !eventInferenceBusy.get()) {
+                        val frame = motionMonitor?.latestFrame()
+                        if (frame != null) {
+                            eventInferenceBusy.set(true)
+                            mlExecutor.execute {
+                                try {
+                                    if (!captureRunning) return@execute
+                                    val result = objectDetector.classify(frame)
+                                    if (result is ObjectDetectionEngine.Classification.Success) {
+                                        val confidence = MlDetectionSettings.confidence(prefs)
+                                        val eventLabels = if (eventNeeded) {
+                                            DetectionClassPolicy.filter(
+                                                result.detections,
+                                                confidence,
+                                                DetectionClassPolicy.classesFor(config.categories()),
+                                            )
+                                        } else {
+                                            emptyList()
+                                        }
+                                        val alertLabels = if (classNeeded) {
+                                            notifications.classLabels(result.detections, confidence)
+                                        } else {
+                                            emptyList()
+                                        }
+                                        if (eventLabels.isNotEmpty()) {
+                                            handleVideoEvent(
+                                                eventLabels
+                                                    .mapNotNull(DetectionClassPolicy::categoryFor)
+                                                    .distinct(),
+                                            )
+                                        }
+                                        if (alertLabels.isNotEmpty()) {
+                                            MlDetectionState.lastLabels = alertLabels
+                                        }
+                                        onvifServer?.publishObject(
+                                            (alertLabels + eventLabels).distinct(),
+                                            confidence,
+                                        )
+                                    }
+                                } finally {
+                                    eventInferenceBusy.set(false)
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                kotlinx.coroutines.delay(EVENT_DETECTION_INTERVAL_MS)
             }
         }
     }
