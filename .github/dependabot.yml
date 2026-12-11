@@ -27,8 +27,8 @@ updates:
         patterns:
           - androidx.*
 
-  # app/ has its own dependency declarations that are not in the root version
-  # catalog. Listing the module explicitly makes sure Dependabot checks them.
+  # app/ has its own dependency declarations. Listing the module explicitly
+  # makes sure Dependabot checks them.
   - package-ecosystem: gradle
     directory: /app
     schedule:
@@ -54,6 +54,10 @@ updates:
       bouncycastle:
         patterns:
           - org.bouncycastle:*
+      test:
+        patterns:
+          - junit:junit
+          - org.json:json
     # LiteRT 2.0.0 through 2.4.x pull com.google.android.play:ai-delivery
     # (Play Core and Play services), so they are not acceptable for the F-Droid
     # build. 2.5.0 is expected to publish the Play-free artifacts; allow it (and
@@ -62,6 +66,21 @@ updates:
       - dependency-name: 'com.google.ai.edge.litert:litert'
         versions:
           - '[2.0.0,2.5.0)'
+      # CameraX 1.7 deprecates the Camera2 interop API the app uses, and
+      # -PstrictChecks turns those deprecation warnings into build failures.
+      # Remove this once CameraXCapture/NightModeCapture use the new
+      # camera2Interop/applyCamera2Interop extensions.
+      - dependency-name: 'androidx.camera:*'
+        versions:
+          - '>=1.7.0'
+      # androidx.core 1.19 requires compileSdk 37. Remove these once the
+      # project (and the F-Droid/Docker toolchains) move to API 37.
+      - dependency-name: 'androidx.core:core'
+        versions:
+          - '>=1.19.0'
+      - dependency-name: 'androidx.core:core-ktx'
+        versions:
+          - '>=1.19.0'
 
   - package-ecosystem: rust-toolchain
     directory: /
@@ -74,6 +93,8 @@ updates:
     cooldown:
       default-days: 5
 
+  # Dependabot updates Cargo.toml/Cargo.lock here. The Docker builder's
+  # CARGO_HOME cache (/cache/cargo) fetches the new versions on the next build.
   - package-ecosystem: cargo
     directory: /opentunnel-native
     schedule:

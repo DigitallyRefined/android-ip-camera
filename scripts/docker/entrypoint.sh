@@ -103,10 +103,30 @@ ensure_rust() {
     armv7-linux-androideabi >/dev/null
 }
 
+fetch_rust_crates() {
+  local crate_dir="$WORKSPACE/opentunnel-native"
+  if [ ! -f "$crate_dir/Cargo.lock" ]; then
+    return
+  fi
+
+  # Populate $CARGO_HOME (mounted at /cache/cargo) before Gradle runs. Cargo
+  # verifies every crate against Cargo.lock, and fetches only the versions
+  # that are missing from the cache, so a Dependabot lockfile update pulls in
+  # the new crates on the next build without discarding the cached ones.
+  log "Prefetching Rust crates pinned by Cargo.lock into ${CARGO_HOME}"
+  (
+    cd "$crate_dir"
+    cargo fetch --locked \
+      --target aarch64-linux-android \
+      --target armv7-linux-androideabi
+  )
+}
+
 provision() {
   ensure_cache
   ensure_android_sdk
   ensure_rust
+  fetch_rust_crates
 }
 
 check_release_sha256() {

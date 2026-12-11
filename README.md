@@ -757,7 +757,7 @@ Signing: copy `signing.properties.default` to `signing.properties`, set `storeFi
 
 The release variant will automatically sign the APK and app bundle builds. Build-tools 35+ is known to produce signatures that fail reproducibility verification.
 
-The OpenTunnel client is compiled from `opentunnel-native` by the Gradle build, so a local build also needs the Android NDK `27.2.12479018` and a Rust toolchain with the `aarch64-linux-android` and `armv7-linux-androideabi` targets. The Docker builder installs both.
+The OpenTunnel client is compiled from `opentunnel-native` by the Gradle build, so a local build also needs the Android NDK `27.2.12479018` and a Rust toolchain with the `aarch64-linux-android` and `armv7-linux-androideabi` targets. The Docker builder installs both. Cargo builds with `--locked`, so crate versions come from `opentunnel-native/Cargo.lock`. The Docker builder caches downloaded crates in `$HOME/.cache/cargo` (`CARGO_HOME`) and fetches only the changed crates after a lockfile update.
 
 ### Build Variants
 

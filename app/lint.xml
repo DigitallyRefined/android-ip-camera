@@ -6,7 +6,7 @@
       warning points inside the dependency JAR rather than at our code.
     -->
     <issue id="TrustAllX509TrustManager">
-        <ignore regexp="bcpkix-jdk15on-.*\.jar" />
+        <ignore regexp="bcpkix-jdk18on-.*\.jar" />
         <!-- Commons Net ships a trust-all manager for its own FTPS test helpers; the app's
              FTPSClient uses the platform default context. -->
         <ignore regexp="commons-net-.*\.jar" />
@@ -29,6 +29,12 @@
     -->
     <issue id="NewerVersionAvailable">
         <ignore regexp="com\.google\.ai\.edge\.litert:litert.*2\.[0-4]\." />
+        <!-- CameraX 1.7 deprecates the Camera2 interop API used by the app; see
+             the version note in app/build.gradle and the Dependabot ignore. -->
+        <ignore regexp="androidx\.camera:.*1\.7\.0" />
+        <!-- androidx.core 1.19 requires compileSdk 37; 1.18 is the newest
+             release that works with the current compileSdk 36. -->
+        <ignore regexp="androidx\.core:core(-ktx)?.*1\.19\." />
     </issue>
 
 </lint>
