@@ -61,7 +61,7 @@ Some models include an option to only charge to 80%, make sure this is enabled w
 
 Note: running at a higher image quality may cause some phones to over heat, which can also damage the battery.
 
-Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it.
+Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it. The same guard pauses automatic recording and releases the camera; recording resumes after the battery cools by 3 °C.
 
 ## 🔋 Background Usage
 
@@ -152,7 +152,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **Audio gain** applies to the camera microphone output, including RTSP audio.
 * **Text overlay (OSD):** burns time, date, battery, Wi-Fi, temperature and camera name into the video. Leave the camera name blank to use the selected lens.
 * **RTSP substream:** a smaller stream for slow links. Keep its bitrate around half the viewer's connection speed so dips do not stall it. Changes apply the next time an RTSP viewer connects.
-* **Device Safety:** pause streaming at a chosen battery temperature. Defaults to 45 °C when no value has been set; `0` disables the guard. Streaming resumes after the battery cools by 3 °C. Continuous streaming from an always-on mode, browser or NVR can overheat some devices.
+* **Device Safety:** pause streaming and automatic recording at a chosen battery temperature. Defaults to 45 °C when no value has been set; `0` disables the guard. Streaming and recording resume after the battery cools by 3 °C. Continuous streaming from an always-on mode, browser or NVR can overheat some devices.
 
 ### Recordings tab
 
@@ -546,7 +546,7 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
     * `500 Internal Server Error`: `{"error":"stop_failed", ...}` - failed to finalize the recording.
 * **Recording Status (`/record/status`, GET)**
   * **Usage:** Query whether a local MP4 recording is currently active.
-  * **Format:** `application/json` - `{"recording":<bool>, "uri":<string>, "durationMs":<long>, "width":<int>, "height":<int>, "mode":<string>}` (or `{"recording":false, "mode":<string>}` when idle). `mode` is `off`, `notify`, `motion` or `continuous`.
+  * **Format:** `application/json` - `{"recording":<bool>, "uri":<string>, "durationMs":<long>, "width":<int>, "height":<int>, "mode":<string>, "lastError":<string|null>}` (or `{"recording":false, "mode":<string>, "lastError":<string|null>}` when idle). `mode` is `off`, `notify`, `motion` or `continuous`. `lastError` explains the latest continuous-recording failure (full storage, missing encoder, camera restart loop) until a clip starts again.
 * **Recordings Index (`/files`, GET)**
   * **Usage:** Open `https://[ip_address]:[port]/files` in a web browser for a folder browser of the recordings stored on the device (`Movies/AndroidIPCamera`). Folders can be opened from the list or via the breadcrumb.
   * **Format:** `text/html` - static page shell that loads the current folder listing from `/files.json?dir=<relative path>`, renders folders as navigation links, and renders every entry with emoji-only 💾 **Download** and 🗑️ **Delete** buttons (the Delete button asks for confirmation and issues a `DELETE /files/<relative path>` request). File names open the recording in the browser's video player. Deleting a folder removes the folder and all of its contents.
@@ -665,7 +665,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `osd_enabled=<true|false>`: Burn the text overlay into the video itself (H.264 and MJPEG, including RTSP and recordings). `/info.json` reports the per-element choices under `settings.osd`.
   * `osd_time=<true|false>`, `osd_date=<true|false>`, `osd_battery=<true|false>`, `osd_wifi=<true|false>`, `osd_temperature=<true|false>`, `osd_camera_name_enabled=<true|false>`: Choose which overlay elements are shown. All elements are enabled by default when the overlay is switched on.
   * `osd_camera_name=<text>`: Camera-name line in the overlay. Leave empty to use the selected lens (for example `Back 0`). Maximum 40 characters.
-  * `overheat_pause_c=<0..100>`: Pause streaming when the battery reaches this temperature in °C. Defaults to `45` when never set; `0` disables the guard. Streaming uses the same gate as `/control/stop` and resumes after the battery cools by 3°C.
+  * `overheat_pause_c=<0..100>`: Pause streaming and automatic recording when the battery reaches this temperature in °C. Defaults to `45` when never set; `0` disables the guard. Streaming and recording use the same gate as `/control/stop` and resume after the battery cools by 3°C. When recording was active, the app posts a notification explaining the pause.
 * **Example command:** `https://[ip_address]:[port]/?torch=on&zoom=2.0`
 
 ### 🎬 Motion events and recording

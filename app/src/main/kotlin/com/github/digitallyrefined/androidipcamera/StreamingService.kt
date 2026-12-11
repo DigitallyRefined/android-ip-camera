@@ -100,7 +100,8 @@ class StreamingService : LifecycleService() {
         get() = listOfNotNull(h264StreamingEncoder, mjpegStreamingEncoder)
 
     /** A recording mode other than "off": the camera must keep delivering frames with no viewer. */
-    private fun cameraAlwaysOn(): Boolean = motionMonitor?.cameraAlwaysOn == true
+    private fun cameraAlwaysOn(): Boolean =
+        !overheatPaused && motionMonitor?.cameraAlwaysOn == true
 
     /** Frame-difference motion detection is active in the selected recording mode. */
     private fun motionDetectionEnabled(): Boolean = motionMonitor?.motionDetection == true
@@ -160,6 +161,20 @@ class StreamingService : LifecycleService() {
     /** API 33+ maximum level of the flash unit, or null when unsupported/unknown. */
     @Volatile private var torchStrengthMaxLevel: Int? = null
     @Volatile private var localRecorder: LocalRecorder? = null
+    /**
+     * Stable encoder-to-recorder hop. It forwards to whichever recorder is current, so replacing
+     * the H.264 encoder (night stills, camera restart, software fallback) cannot silently cut an
+     * active continuous recording off from its frames.
+     */
+    private val recordFrameSink: (ByteArray, Boolean, Long) -> Unit = { bytes, isKey, pts ->
+        localRecorder?.feedFrame(bytes, isKey, pts)
+    }
+    /**
+     * Guards the [localRecorder] reference swap. [safeStopRecording] runs during camera restarts
+     * without taking [recordingLock] (a start can be waiting for that restart), so assignment and
+     * detach need their own short lock to avoid orphaning a freshly started recorder.
+     */
+    private val recorderStateLock = Any()
     /** One microphone capture shared by the RTSP audio track and local recordings. */
     private val microphoneAudio by lazy {
         MicrophoneAudio(this) { message ->
@@ -215,6 +230,10 @@ class StreamingService : LifecycleService() {
     private var soundMonitor: SoundMonitor? = null
     /** Segmented continuous-recording loop (null unless the continuous mode is active). */
     @Volatile private var continuousRecordingJob: kotlinx.coroutines.Job? = null
+    /** Last failure surfaced by the continuous recorder, also reported by /record/status. */
+    @Volatile private var lastRecordingError: String? = null
+    /** Limits recording-failure notifications so a retry loop cannot spam the phone. */
+    @Volatile private var lastRecordingErrorNotificationAt = 0L
     /** Re-evaluates the Scheduled recording window. */
     private var scheduledRecordingJob: kotlinx.coroutines.Job? = null
     /** Last evaluated state of the scheduled recording window. */
@@ -349,6 +368,13 @@ class StreamingService : LifecycleService() {
         private const val MOTION_NOTIFICATION_ID = 2
         private const val MOTION_CHANNEL_ID = "motion_events_channel"
         private const val SOUND_NOTIFICATION_ID = 5
+        /** Explains why continuous recording stopped instead of leaving the phone silently idle. */
+        private const val RECORDING_NOTIFICATION_ID = 6
+        private const val RECORDING_CHANNEL_ID = "recording_events_channel"
+        /** At most one "recording stopped" alert in this window; the retry loop may fire often. */
+        private const val RECORDING_ERROR_NOTIFY_INTERVAL_MS = 5 * 60_000L
+        /** A clip receiving no encoded video for this long is stalled, even if the camera looks up. */
+        private const val RECORDING_STALL_MS = 30_000L
         /** How often Record on event re-checks the newest frame for selected video classes. */
         private const val EVENT_DETECTION_INTERVAL_MS = 2_000L
         /** A matched class keeps an event clip alive for at least this long. */
@@ -597,6 +623,7 @@ class StreamingService : LifecycleService() {
         super.onDestroy()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             try { unregisterReceiver(notificationChannelReceiver) } catch (_: Exception) {}
+        stopContinuousRecording()
         safeStopRecording()
         // The service is going away, so the torch has nothing left to keep the camera open for;
         // clearing this first stops the guard in stopCamera() from leaking the session.
@@ -1408,7 +1435,10 @@ class StreamingService : LifecycleService() {
             )
             // Initialize encoders with the streaming server helper
             h264StreamingEncoder = H264StreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "H264: $it"); onLog?.invoke(it) }
-                .also { it.overlayRenderer = osdRenderer }
+                .also {
+                    it.overlayRenderer = osdRenderer
+                    it.setRecordFrameSink(recordFrameSink)
+                }
             mjpegStreamingEncoder = MjpegStreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "MJPEG: $it"); onLog?.invoke(it) }
                 .also { it.overlayRenderer = osdRenderer }
             motionMonitor = MotionMonitor(
@@ -2162,6 +2192,10 @@ class StreamingService : LifecycleService() {
             Log.w(TAG, "startCamera bypassed: permissions not granted")
             return@withLock
         }
+        if (overheatPaused) {
+            Log.i(TAG, "startCamera bypassed: overheat protection is pausing the camera")
+            return@withLock
+        }
         if (!whileInUseForegroundAllowed && !ensureForegroundTypes()) {
             // The service is running in connectedDevice fallback mode after a background restart
             // (e.g. MY_PACKAGE_REPLACED while the screen was locked/off). Wake the activity via
@@ -2695,6 +2729,7 @@ class StreamingService : LifecycleService() {
         if (overheatJob != null) return
         overheatJob = lifecycleScope.launch(Dispatchers.IO) {
             var autoPaused = false
+            var pausedStreaming = false
             while (isActive) {
                 delay(OVERHEAT_POLL_MS)
                 try {
@@ -2702,22 +2737,29 @@ class StreamingService : LifecycleService() {
                     if (threshold == OverheatProtection.DISABLED) {
                         if (autoPaused) {
                             autoPaused = false
-                            streamingServerHelper?.setStreamingEnabled(true)
-                            onLog?.invoke("Overheat protection disabled; streaming resumed")
+                            overheatPaused = false
+                            if (pausedStreaming) streamingServerHelper?.setStreamingEnabled(true)
+                            pausedStreaming = false
+                            resumeAutomaticRecording()
+                            onLog?.invoke("Overheat protection disabled; streaming and recording resumed")
                         }
                         continue
                     }
                     val temperature = DeviceStatus.temperatureC(this@StreamingService) ?: continue
                     if (!autoPaused && temperature >= threshold) {
-                        if (streamingServerHelper?.isStreamingEnabled() == true) {
+                        val streaming = streamingServerHelper?.isStreamingEnabled() != false
+                        val autoMode = motionMonitor?.cameraAlwaysOn == true
+                        if (streaming || autoMode || localRecorder?.isRecording == true) {
                             autoPaused = true
+                            pausedStreaming = streaming
                             overheatPaused = true
-                            streamingServerHelper?.setStreamingEnabled(false)
+                            if (streaming) streamingServerHelper?.setStreamingEnabled(false)
                             stopAlwaysTorch()
                             endAutoFlashCycle()
+                            pauseAutomaticRecording(temperature, threshold)
                             onLog?.invoke(
                                 "Overheat protection: battery " +
-                                    "${String.format(Locale.US, "%.1f", temperature)}°C >= ${threshold}°C; streaming paused"
+                                    "${String.format(Locale.US, "%.1f", temperature)}°C >= ${threshold}°C; streaming and recording paused"
                             )
                         }
                     } else if (autoPaused &&
@@ -2725,10 +2767,12 @@ class StreamingService : LifecycleService() {
                     ) {
                         autoPaused = false
                         overheatPaused = false
-                        streamingServerHelper?.setStreamingEnabled(true)
+                        if (pausedStreaming) streamingServerHelper?.setStreamingEnabled(true)
+                        pausedStreaming = false
+                        resumeAutomaticRecording()
                         onLog?.invoke(
                             "Overheat protection: battery cooled to " +
-                                "${String.format(Locale.US, "%.1f", temperature)}°C; streaming resumed"
+                                "${String.format(Locale.US, "%.1f", temperature)}°C; streaming and recording resumed"
                         )
                     }
                 } catch (e: Exception) {
@@ -2736,6 +2780,58 @@ class StreamingService : LifecycleService() {
                 }
             }
         }
+    }
+
+    /**
+     * Overheat time-out: stop the automatic recorder and release the camera so the phone can cool.
+     * The continuous loop is cancelled on purpose; [resumeAutomaticRecording] starts it again after
+     * the battery has dropped by [OverheatProtection.RESUME_HYSTERESIS_C] degrees.
+     */
+    private fun pauseAutomaticRecording(temperature: Double, threshold: Int) {
+        val wasRecording = localRecorder?.isRecording == true
+        val autoRecording = wasRecording || continuousRecordingJob?.isActive == true
+        stopContinuousRecording()
+        motionStopJob?.cancel()
+        motionStopJob = null
+        if (localRecorder?.isRecording == true) {
+            try {
+                stopRecordingInternal()
+            } catch (e: Exception) {
+                Log.w(TAG, "Overheat stop recording: ${e.message}")
+            }
+        }
+        if (autoRecording) {
+            reportRecordingProblem(
+                String.format(
+                    Locale.US,
+                    "Overheat protection paused recording at %.1f°C (limit %d°C); it resumes after the battery cools by %d°C",
+                    temperature,
+                    threshold,
+                    OverheatProtection.RESUME_HYSTERESIS_C,
+                ),
+                forceNotify = true,
+            )
+        }
+        launchMain {
+            try {
+                cameraMutex.withLock {
+                    if (overheatPaused) {
+                        // A torch-held session ignores stopCamera(); the guard is being shut down
+                        // for heat, so the hold must not keep the camera running.
+                        cameraHeldForTorch = false
+                        stopCamera()
+                    }
+                }
+            } finally {
+                releaseStreamingWakeLock()
+            }
+        }
+    }
+
+    /** Applies the current recording mode again once overheat protection releases its pause. */
+    private fun resumeAutomaticRecording() {
+        motionMonitor?.onSettingsChanged()
+        applyRecordingMode(MotionMonitor.modeFor(this))
     }
 
     private fun evaluateAutoNightMode() {
@@ -3177,7 +3273,8 @@ class StreamingService : LifecycleService() {
                     mjpegStreamingEncoder?.processJpegFrame(jpeg, maxW, maxH, still.rotationDegrees)
                 }
                 val h264 = h264StreamingEncoder
-                if (h264?.hasClients() == true) {
+                val h264Wanted = h264?.hasClients() == true || localRecorder?.isRecording == true
+                if (h264 != null && h264Wanted) {
                     h264.processStillJpeg(jpeg, maxW, maxH, still.rotationDegrees)
                     val now = SystemClock.elapsedRealtime()
                     val out = h264.h264HardwareEncoder?.lastOutputAtMs ?: 0L
@@ -5215,6 +5312,9 @@ class StreamingService : LifecycleService() {
 
     fun startRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.MANUAL): RecordingResponse {
         synchronized(recordingLock) {
+            if (overheatPaused) return Triple(false, "503 Service Unavailable",
+                """{"error":"overheated","message":"Recording is paused while the battery is too hot"}"""
+            )
             if (localRecorder?.isRecording == true) return Triple(false, "409 Conflict",
                 """{"error":"already_recording","message":"Recording is already in progress","uri":"${localRecorder?.recordingLocation() ?: ""}"}"""
             )
@@ -5261,16 +5361,16 @@ class StreamingService : LifecycleService() {
                     onFinalized = { path -> FtpUploadScheduler.enqueue(this, path) },
                 )
                 recorder.start()
-                enc.onRecordFrame = { bytes, isKey, pts -> recorder.feedFrame(bytes, isKey, pts) }
                 enc.requestKeyFrame()
                 synchronized(motionTagLock) {
                     if (trigger == LocalRecorder.Trigger.MOTION && pendingEventTags.isNotEmpty()) {
                         recorder.addDetectionTags(pendingEventTags)
                         pendingEventTags = emptyList()
                     }
-                    localRecorder = recorder
+                    synchronized(recorderStateLock) { localRecorder = recorder }
                 }
                 recordingNeeded = false
+                clearRecordingProblem()
                 Triple(true, "201 Created", recorder.statusJson())
             } catch (e: Exception) {
                 Log.e(TAG, "startRecording failed", e)
@@ -5285,13 +5385,22 @@ class StreamingService : LifecycleService() {
 
     /** Stops the current clip. In continuous mode this also ends the segmented-recording loop. */
     fun stopRecording(): RecordingResponse {
-        if (localRecorder?.trigger == LocalRecorder.Trigger.CONTINUOUS) stopContinuousRecording()
+        if (localRecorder?.trigger == LocalRecorder.Trigger.CONTINUOUS ||
+            motionMonitor?.continuousRecording == true ||
+            MotionMonitor.modeFor(this) == MotionMonitor.MODE_CONTINUOUS
+        ) {
+            stopContinuousRecording()
+        }
         return stopRecordingInternal()
     }
 
     private fun stopRecordingInternal(): RecordingResponse {
         synchronized(recordingLock) {
-            val recorder = localRecorder ?: return Triple(false, "409 Conflict",
+            // Detach atomically so a concurrent camera-restart safety stop cannot stop the same
+            // recorder twice or leave a half-stopped reference behind.
+            val recorder = synchronized(recorderStateLock) {
+                localRecorder?.also { localRecorder = null }
+            } ?: return Triple(false, "409 Conflict",
                 """{"error":"not_recording","message":"No recording is in progress"}"""
             )
             return try {
@@ -5299,10 +5408,8 @@ class StreamingService : LifecycleService() {
                     motionStopJob?.cancel()
                     motionStopJob = null
                 }
-                h264StreamingEncoder?.h264HardwareEncoder?.onRecordFrame = null
                 val finalStatus = recorder.statusJson()
                 recorder.stop()
-                localRecorder = null
                 if (recorder.trigger == LocalRecorder.Trigger.MOTION) {
                     eventVideoActive = false
                     eventAudioUntilMs = 0L
@@ -5317,7 +5424,6 @@ class StreamingService : LifecycleService() {
                 Triple(true, "200 OK", finalStatus)
             } catch (e: Exception) {
                 Log.e(TAG, "stopRecording failed", e)
-                localRecorder = null
                 eventVideoActive = false
                 eventAudioUntilMs = 0L
                 eventVideoUntilMs = 0L
@@ -5338,6 +5444,7 @@ class StreamingService : LifecycleService() {
                     MotionMonitor.notifyEnabled(this)
                 )
                 .put("recordingScheduleActive", ScheduledRecordingPolicy.isActive(this))
+                .put("lastError", lastRecordingError ?: JSONObject.NULL)
                 .toString()
         } catch (_: Exception) {
             status
@@ -5458,6 +5565,7 @@ class StreamingService : LifecycleService() {
 
     /** Runs the camera continuously, closing and reopening a new file every segment. */
     private fun startContinuousRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.CONTINUOUS) {
+        if (overheatPaused) return
         if (continuousRecordingJob?.isActive == true) return
         val stillWanted = {
             if (trigger == LocalRecorder.Trigger.SCHEDULED) motionMonitor?.scheduledRecording == true
@@ -5466,47 +5574,205 @@ class StreamingService : LifecycleService() {
         continuousRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
             val self = coroutineContext[kotlinx.coroutines.Job]
             while (isActive && continuousRecordingJob === self && stillWanted()) {
-                if (localRecorder?.isRecording == true) {
-                    // A manual clip owns the encoder; wait for it instead of failing every second.
-                    kotlinx.coroutines.delay(1_000)
-                    continue
+                try {
+                    if (overheatPaused) {
+                        delay(5_000)
+                        continue
+                    }
+                    // A settings change or HAL restart may be rebuilding the camera. Wait for it
+                    // instead of forcing a second restart right after the interrupted clip ends.
+                    awaitCameraSettled()
+                    var recorder = localRecorder
+                    if (recorder?.isRecording == true) {
+                        if (recorder.trigger == trigger) {
+                            // Adopt a segment that survived a previous loop restart instead of
+                            // waiting for its timer or opening a duplicate recorder.
+                        } else if (recorder.trigger == LocalRecorder.Trigger.CONTINUOUS ||
+                            recorder.trigger == LocalRecorder.Trigger.SCHEDULED
+                        ) {
+                            // A segment from the previous mode is stale now.
+                            stopRecordingInternal()
+                            recorder = null
+                        } else {
+                            // A manual/motion clip owns the encoder; wait for it instead of failing
+                            // every second.
+                            delay(1_000)
+                            continue
+                        }
+                    }
+                    if (recorder?.isRecording != true) {
+                        val (ok, status, body) = startRecording(trigger)
+                        if (!ok) {
+                            reportRecordingProblem(
+                                "Continuous recording could not start: $status " +
+                                    body.replace(Regex("\\s+"), " ").take(240)
+                            )
+                            // The failure may be a full drive; free space before retrying.
+                            trimRecordingsIfNeeded()
+                            delay(5_000)
+                            continue
+                        }
+                        clearRecordingProblem()
+                        recorder = localRecorder
+                    }
+                    // The mode may have changed while the camera was starting. Only this job's own
+                    // recorder is stopped: a newer continuous job may already own a fresh one.
+                    if (!isActive || continuousRecordingJob !== self || !stillWanted()) {
+                        if (localRecorder === recorder) stopRecordingInternal()
+                        break
+                    }
+                    if (recorder == null || !recorder.isRecording) {
+                        // The camera restart that brought the encoder up also stopped the clip.
+                        // Loop again and open the next segment instead of giving up.
+                        continue
+                    }
+                    val startedAt = recorder.recordingStartTimeMs
+                    val segmentMinutes = motionMonitor?.segmentMinutes
+                        ?: MotionMonitor.DEFAULT_SEGMENT_MINUTES
+                    val remaining = segmentMinutes * 60_000L - (System.currentTimeMillis() - startedAt)
+                    var waited = 0L
+                    // Wake up when the clip disappears early (camera restart, HAL error, encoder
+                    // recreation) instead of sleeping through the rest of the segment and leaving
+                    // continuous recording stopped until the timer expires.
+                    while (waited < remaining &&
+                        isActive &&
+                        continuousRecordingJob === self &&
+                        stillWanted() &&
+                        localRecorder === recorder &&
+                        recorder.isRecording
+                    ) {
+                        delay(1_000)
+                        waited += 1_000
+                        val current = localRecorder
+                        if (current === recorder && current.isRecording) {
+                            val writeError = current.lastWriteError
+                            if (writeError != null) {
+                                reportRecordingProblem(
+                                    "Continuous recording could not save video: $writeError"
+                                )
+                                if (localRecorder === recorder) stopRecordingInternal()
+                                trimRecordingsIfNeeded()
+                                break
+                            }
+                            if (!current.trackStarted &&
+                                System.currentTimeMillis() - current.recordingStartTimeMs > RECORDING_STALL_MS
+                            ) {
+                                reportRecordingProblem(
+                                    "Continuous recording has no playable video track after " +
+                                        "${RECORDING_STALL_MS / 1_000} s; restarting the camera"
+                                )
+                                launchMain { debouncedStartCamera(force = true) }
+                                if (localRecorder === recorder) stopRecordingInternal()
+                                break
+                            }
+                            val lastFrame = current.lastFrameAtMs
+                            if (lastFrame > 0L &&
+                                SystemClock.elapsedRealtime() - lastFrame > RECORDING_STALL_MS
+                            ) {
+                                reportRecordingProblem(
+                                    "Continuous recording stalled: no video frames for " +
+                                        "${RECORDING_STALL_MS / 1_000} s; restarting the camera"
+                                )
+                                launchMain { debouncedStartCamera(force = true) }
+                                if (localRecorder === recorder) stopRecordingInternal()
+                                break
+                            }
+                        }
+                    }
+                    if (!isActive || continuousRecordingJob !== self) {
+                        if (localRecorder === recorder) stopRecordingInternal()
+                        break
+                    }
+                    if (!stillWanted()) {
+                        if (localRecorder === recorder) stopRecordingInternal()
+                        break
+                    }
+                    if (localRecorder === recorder && recorder.isRecording) {
+                        stopRecordingInternal()
+                    } else {
+                        // The pipeline stopped this clip (for example a camera restart). Let the
+                        // camera settle briefly, then open the next segment.
+                        if (localRecorder == null) delay(1_000)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    reportRecordingProblem(
+                        "Continuous recording stopped unexpectedly: " +
+                            (e.message ?: e::class.java.simpleName)
+                    )
+                    delay(5_000)
                 }
-                val (ok, status, body) = startRecording(trigger)
-                if (!ok) {
-                    Log.w(TAG, "Continuous recording failed to start: $status $body")
-                    // The failure may be a full drive; free space before retrying.
-                    trimRecordingsIfNeeded()
-                    kotlinx.coroutines.delay(5_000)
-                    continue
-                }
-                // The mode may have changed while the camera was starting. Only this job's own
-                // recorder is stopped: a newer continuous job may already own a fresh one.
-                val recorder = localRecorder
-                if (!isActive || continuousRecordingJob !== self || !stillWanted()) {
-                    if (localRecorder === recorder) stopRecordingInternal()
-                    break
-                }
-                val startedAt = recorder?.recordingStartTimeMs ?: System.currentTimeMillis()
-                val segmentMinutes = motionMonitor?.segmentMinutes
-                    ?: MotionMonitor.DEFAULT_SEGMENT_MINUTES
-                val remaining = segmentMinutes * 60_000L - (System.currentTimeMillis() - startedAt)
-                if (remaining > 0) kotlinx.coroutines.delay(remaining)
-                if (!isActive || continuousRecordingJob !== self) {
-                    if (localRecorder === recorder) stopRecordingInternal()
-                    break
-                }
-                if (!stillWanted()) {
-                    if (localRecorder === recorder) stopRecordingInternal()
-                    break
-                }
-                stopRecordingInternal()
             }
         }
     }
 
+    /** Stops the segmented recorder. A camera restart no longer does this (see [safeStopRecording]). */
     private fun stopContinuousRecording() {
         continuousRecordingJob?.cancel()
         continuousRecordingJob = null
+    }
+
+    /** Surfaces a recording failure in logcat, the app log, a notification and /record/status. */
+    private fun reportRecordingProblem(message: String, forceNotify: Boolean = false) {
+        Log.w(TAG, message)
+        lastRecordingError = message
+        onLog?.invoke(message)
+        val now = SystemClock.elapsedRealtime()
+        if (!forceNotify && now - lastRecordingErrorNotificationAt < RECORDING_ERROR_NOTIFY_INTERVAL_MS) return
+        lastRecordingErrorNotificationAt = now
+        notifyRecordingProblem(message)
+    }
+
+    /** Clears the recording error once a clip starts successfully again. */
+    private fun clearRecordingProblem() {
+        if (lastRecordingError == null) return
+        lastRecordingError = null
+        try {
+            getSystemService(NotificationManager::class.java).cancel(RECORDING_NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Posts a visible explanation when continuous recording stops, so it is not a silent failure. */
+    private fun notifyRecordingProblem(message: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel(
+                        RECORDING_CHANNEL_ID,
+                        getString(R.string.notification_recording_channel),
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Recording notification channel: ${e.message}")
+            }
+        }
+        val contentPI = PendingIntent.getActivity(this, 6,
+            Intent(this, com.github.digitallyrefined.androidipcamera.activities.MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(this, RECORDING_CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_recording_title))
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher))
+            .setContentIntent(contentPI)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(RECORDING_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Recording notification: ${e.message}")
+        }
     }
 
     /** Re-evaluate the Scheduled recording window every 15 s. */
@@ -5904,16 +6170,22 @@ class StreamingService : LifecycleService() {
         }
     }
 
-    /** Safely stops any active recording (used in stopCamera/onDestroy safety nets). */
+    /**
+     * Safely stops the active clip (used in stopCamera/onDestroy safety nets). Camera restarts call
+     * this too, so it deliberately leaves [continuousRecordingJob] alone: the segmented recorder
+     * closes the interrupted file and opens the next one after the camera is back. Only an explicit
+     * mode change or service shutdown cancels that loop.
+     */
     private fun safeStopRecording() {
-        stopContinuousRecording()
+        // The sink stays installed: only the recorder reference is detached. A camera restart may
+        // therefore stop the current clip without disconnecting the next one from the encoder.
+        val recorder = synchronized(recorderStateLock) {
+            localRecorder?.also { localRecorder = null }
+        }
         try {
-            h264StreamingEncoder?.h264HardwareEncoder?.onRecordFrame = null
-            localRecorder?.stop()
+            recorder?.stop()
         } catch (e: Exception) {
             Log.e(TAG, "safeStopRecording: ${e.message}")
-        } finally {
-            localRecorder = null
         }
     }
 

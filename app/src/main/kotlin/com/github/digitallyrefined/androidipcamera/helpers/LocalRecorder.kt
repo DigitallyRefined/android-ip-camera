@@ -65,6 +65,15 @@ class LocalRecorder(
         private set
     @Volatile var recordingStartTimeMs: Long = 0L
         private set
+    /** Last time an encoded video access unit arrived, used to detect a stalled encoder/camera. */
+    @Volatile var lastFrameAtMs: Long = 0L
+        private set
+    /** First video/container write failure for this clip, surfaced instead of only logged. */
+    @Volatile var lastWriteError: String? = null
+        private set
+    /** True once the first keyframe supplied SPS/PPS and the MP4 track started. */
+    @Volatile var trackStarted: Boolean = false
+        private set
 
     // --- Muxer state (guarded by muxerLock) ---
     private val muxerLock = Any()
@@ -116,6 +125,8 @@ class LocalRecorder(
             lastAudioPtsUs = -1L
             audioTrackIndex = -1
             detectionTags = emptyList()
+            lastWriteError = null
+            trackStarted = false
             val now = Date()
             val folder = generateFolder(now)
             val filename = generateFilename(now)
@@ -177,6 +188,7 @@ class LocalRecorder(
 
                 isRecording = true
                 recordingStartTimeMs = System.currentTimeMillis()
+                lastFrameAtMs = SystemClock.elapsedRealtime()
                 audioListener?.let { listener ->
                     try {
                         audio?.attach(listener)
@@ -204,6 +216,7 @@ class LocalRecorder(
      */
     fun feedFrame(annexB: ByteArray, isKeyframe: Boolean, ptsUs: Long) {
         if (released) return                        // fast volatile check, no lock
+        lastFrameAtMs = SystemClock.elapsedRealtime()
         synchronized(muxerLock) {
             if (released) return                    // double-check after acquiring lock
             if (!muxerStarted) {
@@ -343,6 +356,7 @@ class LocalRecorder(
         addAudioTrack(m)
         m.start()
         muxerStarted = true
+        trackStarted = true
         Log.i(TAG, "Muxer track added: ${width}x${height}, SPS=${spsBytes.size}B, PPS=${ppsBytes.size}B")
         return true
     }
@@ -410,6 +424,7 @@ class LocalRecorder(
         try {
             m.writeSampleData(trackIndex, buf, info)
         } catch (e: Exception) {
+            lastWriteError = "video write failed: ${e.message ?: e::class.java.simpleName}"
             Log.e(TAG, "writeSampleData: ${e.message}")
         }
     }

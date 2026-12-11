@@ -26,6 +26,8 @@
     <string name="notification_motion_text">Android IP 摄像头检测到画面移动</string>
     <string name="notification_motion_title">检测到移动</string>
     <string name="notification_permission_required">需要通知权限才能正常启动摄像头服务</string>
+    <string name="notification_recording_channel">录像问题</string>
+    <string name="notification_recording_title">录像已停止</string>
     <string name="notification_relaunch_allow_full_screen">允许全屏通知</string>
     <string name="notification_relaunch_channel">更新后恢复</string>
     <string name="notification_relaunch_channel_description">更新后显示，以便摄像头恢复运行</string>

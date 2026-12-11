@@ -32,6 +32,12 @@ class H264StreamingEncoder(
 
     @Volatile var h264HardwareEncoder: H264HardwareEncoder? = null
         private set
+    /**
+     * Local-recording sink. It is kept here rather than on the current [H264HardwareEncoder] so a
+     * new encoder (night stills, camera restart, software fallback) keeps feeding an active
+     * recording instead of silently dropping every frame.
+     */
+    @Volatile private var recordFrameSink: ((ByteArray, Boolean, Long) -> Unit)? = null
     /** Shared OSD renderer; the surface path uses the GL pipe, the byte-buffer path blends here. */
     @Volatile var overlayRenderer: CameraOverlayRenderer? = null
     @Volatile private var ecoFps: Int = if (EcoIdleState.active) EcoIdleState.effectiveFps else 0
@@ -177,9 +183,19 @@ class H264StreamingEncoder(
         attachOverlay(enc)
         enc.privacyZones = PrivacyMaskState.active
         h264HardwareEncoder = enc
+        enc.onRecordFrame = recordFrameSink
         enc.requestKeyFrame()
         streamingServerHelper?.resetH264Wait()
         return enc
+    }
+
+    /**
+     * Install/remove the local-recording sink. Applied to the current encoder and to every
+     * encoder created later, so recordings survive an encoder rebuild mid-clip.
+     */
+    fun setRecordFrameSink(sink: ((ByteArray, Boolean, Long) -> Unit)?) {
+        recordFrameSink = sink
+        h264HardwareEncoder?.onRecordFrame = sink
     }
 
     /** Wire the shared OSD renderer into an encoder created here or by the camera backend. */
@@ -200,7 +216,9 @@ class H264StreamingEncoder(
      * of this path is negligible next to the exposure itself.
      */
     fun processStillJpeg(jpeg: ByteArray, maxWidth: Int, maxHeight: Int, sensorRotationDegrees: Int = 0) {
-        if (!hasClients()) return
+        // Recording can consume these frames with no network viewer connected, so the caller
+        // decides whether a still is needed; this must not return early just because hasClients()
+        // is false.
         var bitmap: Bitmap? = null
         try {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
@@ -508,6 +526,7 @@ class H264StreamingEncoder(
                 }
             }
             h264HardwareEncoder = encoder
+            encoder?.onRecordFrame = recordFrameSink
         }
     }
 
