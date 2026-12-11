@@ -342,6 +342,7 @@
   "stream.osd": "文字叠加 (OSD)",
   "stream.osdBattery": "电量",
   "stream.osdBurn": "将状态文字烧录到视频中",
+  "stream.osdBackgroundAlpha": "背景不透明度",
   "stream.osdCameraName": "摄像头名称",
   "stream.osdDate": "日期",
   "stream.osdTemperature": "温度",

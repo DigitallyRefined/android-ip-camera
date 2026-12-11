@@ -54,4 +54,18 @@ class OverheatProtectionTest {
         assertEquals("Front door", CameraOsd.sanitizeName("  Front door  "))
         assertEquals(40, CameraOsd.sanitizeName("x".repeat(80)).length)
     }
+
+    @Test
+    fun `parses and clamps the overlay background opacity`() {
+        assertEquals(0, CameraOsd.parseBackgroundAlpha("0"))
+        assertEquals(55, CameraOsd.parseBackgroundAlpha(" 55 "))
+        assertEquals(100, CameraOsd.parseBackgroundAlpha("100"))
+        assertEquals(0, CameraOsd.parseBackgroundAlpha("-10"))
+        assertEquals(100, CameraOsd.parseBackgroundAlpha("250"))
+        assertNull(CameraOsd.parseBackgroundAlpha(null))
+        assertNull(CameraOsd.parseBackgroundAlpha(""))
+        assertNull(CameraOsd.parseBackgroundAlpha("dark"))
+        assertEquals(55, CameraOsd.DEFAULT_BACKGROUND_ALPHA)
+        assertEquals(100, CameraOsd.sanitizeBackgroundAlpha(101))
+    }
 }

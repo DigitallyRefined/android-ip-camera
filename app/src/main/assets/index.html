@@ -1163,6 +1163,13 @@
                   </label>
                 </div>
 
+                <label for="osdBackgroundAlpha" style="margin-top:12px;">
+                  <span data-i18n="stream.osdBackgroundAlpha"></span>
+                  <span class='val-badge' id='osdBackgroundAlphaVal'>55%</span>
+                </label>
+                <input id="osdBackgroundAlpha" type='range' min='0' max='100' step='1' value='55'
+                  data-control='osd_background_alpha' data-badge='osdBackgroundAlphaVal' data-fmt='percent'>
+
                 <label for="osdCameraNameInput" style="margin-top:12px;" data-i18n="stream.cameraName"></label>
                 <input type="text" id="osdCameraNameInput" maxlength="40"
                   data-i18n-placeholder="stream.cameraNamePlaceholder"
@@ -4166,6 +4173,8 @@
           const n = parseInt(v, 10) || 0;
           return n <= 0 ? t('stream.noiseOff') : t('control.denoise', { value: n });
         }
+        case 'percent':
+          return v + '%';
         case 'exposureMs':
           return formatNightExposure(v);
         case 'iso':
@@ -4395,6 +4404,12 @@
       const name = getElById('osdCameraNameInput');
       if (name && document.activeElement !== name && typeof osd.name === 'string') {
         name.value = osd.name;
+      }
+      const alpha = getElById('osdBackgroundAlpha');
+      if (alpha && document.activeElement !== alpha && typeof osd.backgroundAlpha === 'number') {
+        alpha.value = String(osd.backgroundAlpha);
+        const badge = getElById('osdBackgroundAlphaVal');
+        if (badge) badge.innerText = formatControlValue(alpha);
       }
       updateOsdOptions(!!osd.enabled);
       osdEnabled = !!osd.enabled;

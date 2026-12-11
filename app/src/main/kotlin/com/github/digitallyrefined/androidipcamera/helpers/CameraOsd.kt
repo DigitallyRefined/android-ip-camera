@@ -29,8 +29,12 @@ object CameraOsd {
     const val PREF_TEMPERATURE = "osd_temperature"
     const val PREF_CAMERA_NAME_ENABLED = "osd_camera_name_enabled"
     const val PREF_CAMERA_NAME = "osd_camera_name"
+    const val PREF_BACKGROUND_ALPHA = "osd_background_alpha"
 
     const val MAX_CAMERA_NAME_LENGTH = 40
+    /** Background opacity in percent. 0 removes the black backing layer entirely. */
+    const val DEFAULT_BACKGROUND_ALPHA = 55
+    const val MAX_BACKGROUND_ALPHA = 100
 
     data class Settings(
         val enabled: Boolean,
@@ -41,6 +45,7 @@ object CameraOsd {
         val temperature: Boolean,
         val cameraNameEnabled: Boolean,
         val cameraName: String,
+        val backgroundAlpha: Int,
     ) {
         val hasAnyElement: Boolean
             get() = time || date || battery || wifi || temperature || cameraNameEnabled
@@ -55,6 +60,7 @@ object CameraOsd {
         temperature = prefs.getBoolean(PREF_TEMPERATURE, true),
         cameraNameEnabled = prefs.getBoolean(PREF_CAMERA_NAME_ENABLED, true),
         cameraName = sanitizeName(prefs.getString(PREF_CAMERA_NAME, "").orEmpty()),
+        backgroundAlpha = sanitizeBackgroundAlpha(prefs.getInt(PREF_BACKGROUND_ALPHA, DEFAULT_BACKGROUND_ALPHA)),
     )
 
     fun read(context: Context): Settings =
@@ -62,6 +68,12 @@ object CameraOsd {
 
     fun sanitizeName(value: String): String =
         value.trim().take(MAX_CAMERA_NAME_LENGTH)
+
+    fun sanitizeBackgroundAlpha(value: Int): Int =
+        value.coerceIn(0, MAX_BACKGROUND_ALPHA)
+
+    fun parseBackgroundAlpha(value: String?): Int? =
+        value?.trim()?.toIntOrNull()?.let(::sanitizeBackgroundAlpha)
 
     fun parseBoolean(value: String?): Boolean? = when (value?.trim()?.lowercase()) {
         "on", "true", "1" -> true
@@ -130,7 +142,7 @@ class CameraOverlayRenderer(
             val key = CacheKey(width, height)
             val cached = frames[key]
             if (cached != null && cached.generation == generation) return cached
-            val frame = render(key)
+            val frame = render(key, settings)
             // Resolution changes used to leave every previous size cached forever. Drop the old
             // entries when a new one is added (their bitmaps become collectable; they are not
             // recycled because another thread may still be drawing one).
@@ -199,7 +211,7 @@ class CameraOverlayRenderer(
         return result
     }
 
-    private fun render(key: CacheKey): Frame {
+    private fun render(key: CacheKey, settings: CameraOsd.Settings): Frame {
         var fontPx = (min(key.width, key.height) * 0.024f).roundToInt().coerceIn(9, 40)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -230,11 +242,15 @@ class CameraOverlayRenderer(
         val bitmap = createBitmap(blockW, blockH, Bitmap.Config.ARGB_8888)
 
         val canvas = Canvas(bitmap)
-        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(140, 0, 0, 0)
+        // The backing layer is optional: at 0% the text is burned in without any black box.
+        if (settings.backgroundAlpha > 0) {
+            val alpha = (settings.backgroundAlpha * 255 + 50) / 100
+            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alpha, 0, 0, 0)
+            }
+            val radius = max(4f, fontPx * 0.4f)
+            canvas.drawRoundRect(0f, 0f, blockW.toFloat(), blockH.toFloat(), radius, radius, background)
         }
-        val radius = max(4f, fontPx * 0.4f)
-        canvas.drawRoundRect(0f, 0f, blockW.toFloat(), blockH.toFloat(), radius, radius, background)
         for ((index, line) in lines.withIndex()) {
             canvas.drawText(line, pad.toFloat(), (pad + fontPx + index * lineHeight).toFloat(), textPaint)
         }

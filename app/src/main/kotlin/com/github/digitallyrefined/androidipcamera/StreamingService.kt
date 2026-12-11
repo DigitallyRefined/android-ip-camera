@@ -4885,6 +4885,10 @@ class StreamingService : LifecycleService() {
             "osd_camera_name" -> {
                 prefs.edit { putString(CameraOsd.PREF_CAMERA_NAME, CameraOsd.sanitizeName(value)) }
             }
+            "osd_background_alpha" -> {
+                val next = CameraOsd.parseBackgroundAlpha(value) ?: return
+                prefs.edit { putInt(CameraOsd.PREF_BACKGROUND_ALPHA, next) }
+            }
             "masking_enabled" -> {
                 val next = CameraOsd.parseBoolean(value) ?: return
                 prefs.edit { putBoolean(PrivacySettings.PREF_ENABLED, next) }

@@ -342,6 +342,7 @@
   "stream.osd": "Text Overlay (OSD)",
   "stream.osdBattery": "Battery",
   "stream.osdBurn": "Burn status text into the video",
+  "stream.osdBackgroundAlpha": "Background opacity",
   "stream.osdCameraName": "Camera name",
   "stream.osdDate": "Date",
   "stream.osdTemperature": "Temperature",
