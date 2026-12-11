@@ -96,7 +96,8 @@ class FileManager(
         uri: String,
         headers: List<String>,
         writer: PrintWriter,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        readOnly: Boolean = false
     ): Boolean {
         if (path != "/files" && path != "/files.json" && !path.startsWith("/files/")) return false
 
@@ -108,7 +109,7 @@ class FileManager(
                 )
                 return true
             }
-            serveIndex(writer, outputStream)
+            serveIndex(writer, outputStream, readOnly)
             return true
         }
 
@@ -133,7 +134,7 @@ class FileManager(
             return true
         }
 
-        serveFile(httpMethod, path, headers, writer, outputStream)
+        serveFile(httpMethod, path, headers, writer, outputStream, readOnly)
         return true
     }
 
@@ -154,14 +155,24 @@ class FileManager(
         null
     }
 
-    private fun serveIndex(writer: PrintWriter, outputStream: OutputStream) {
+    private fun serveIndex(writer: PrintWriter, outputStream: OutputStream, readOnly: Boolean) {
         val html = try {
             context.assets.open("files.html").bufferedReader().use { it.readText() }
         } catch (e: Exception) {
             "<!DOCTYPE html><html><body><h1>Recordings</h1><p>Error loading interface.</p></body></html>"
         }
+        // The file page hides its delete buttons for a view-only session. Deletions are also
+        // refused by the route policy and by serveFile() below.
+        val page = if (readOnly) {
+            html.replace(
+                "</head>",
+                "<script>window.__READ_ONLY__=true;</script></head>"
+            )
+        } else {
+            html
+        }
         writeFixedResponse(
-            writer, outputStream, "200 OK", "text/html; charset=utf-8", html,
+            writer, outputStream, "200 OK", "text/html; charset=utf-8", page,
             "Cache-Control: no-store\r\n"
         )
     }
@@ -199,7 +210,8 @@ class FileManager(
         path: String,
         headers: List<String>,
         writer: PrintWriter,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        readOnly: Boolean
     ) {
         val relativePath = try {
             // Uri.decode (not URLDecoder): plain percent-decoding, leaves "+" intact
@@ -270,6 +282,13 @@ class FileManager(
             }
 
             "DELETE" -> {
+                if (readOnly) {
+                    writeFixedResponse(
+                        writer, outputStream, "403 Forbidden", "application/json",
+                        """{"error":"forbidden"}"""
+                    )
+                    return
+                }
                 val result = RecordingsHelper.delete(context, normalized)
                 val status = when (result) {
                     RecordingsHelper.DeleteResult.DELETED -> "200 OK"

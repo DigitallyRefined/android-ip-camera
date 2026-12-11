@@ -230,18 +230,44 @@ class SettingsActivity : AppCompatActivity() {
 
             val secureStorage = SecureStorage(requireContext())
 
+            fun isAuthEnabled(): Boolean =
+                findPreference<androidx.preference.TwoStatePreference>("enable_auth")?.isChecked != false
+
+            fun isViewOnlyEnabled(): Boolean =
+                findPreference<androidx.preference.TwoStatePreference>("view_only_enabled")?.isChecked == true
+
+            // The view-only credentials only make sense while authentication is on. Keep the
+            // toggle in the auth category, but reveal its username/password only when enabled.
+            // The auth override matters while its switch is changing: the preference framework
+            // has not persisted the new value yet when the listener runs.
+            fun updateViewOnlyVisibility(
+                authOverride: Boolean? = null,
+                viewOnlyOverride: Boolean? = null,
+            ) {
+                val authEnabled = authOverride ?: isAuthEnabled()
+                val viewOnlyEnabled = viewOnlyOverride ?: isViewOnlyEnabled()
+                findPreference<androidx.preference.TwoStatePreference>("view_only_enabled")?.isVisible =
+                    authEnabled
+                findPreference<EditTextPreference>("view_only_username")?.isVisible =
+                    authEnabled && viewOnlyEnabled
+                findPreference<EditTextPreference>("view_only_password")?.isVisible =
+                    authEnabled && viewOnlyEnabled
+            }
+
             // Configure authentication enable/disable checkbox
             findPreference<androidx.preference.TwoStatePreference>("enable_auth")?.apply {
                 // Initialize visibility based on current value
                 val enabled = isChecked
                 findPreference<EditTextPreference>("username")?.isVisible = enabled
                 findPreference<EditTextPreference>("password")?.isVisible = enabled
+                updateViewOnlyVisibility()
 
                 setOnPreferenceChangeListener { _, newValue ->
                     val enabled = newValue as Boolean
                     // Show/hide username and password preferences
                     findPreference<EditTextPreference>("username")?.isVisible = enabled
                     findPreference<EditTextPreference>("password")?.isVisible = enabled
+                    updateViewOnlyVisibility(authOverride = enabled)
                     // Restart server when authentication setting changes
                     restartStreamingServer()
                     true
@@ -277,6 +303,16 @@ class SettingsActivity : AppCompatActivity() {
                         Toast.makeText(requireContext().applicationContext,
                             getString(R.string.settings_username_invalid),
                             Toast.LENGTH_LONG).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    val viewOnlyUsername =
+                        secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, "") ?: ""
+                    if (username.isNotEmpty() && username == viewOnlyUsername) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_view_only_username_same),
+                            Toast.LENGTH_LONG
+                        ).show()
                         return@setOnPreferenceChangeListener false
                     }
                     // Store securely (empty string means use default)
@@ -328,6 +364,110 @@ class SettingsActivity : AppCompatActivity() {
                     // Restart server when password changes
                     restartStreamingServer()
                     // Returning false prevents EditTextPreference from saving the plaintext
+                    false
+                }
+            }
+
+            // Optional second account: can watch the stream and change browser-local playback
+            // settings, but every server-changing API call is rejected.
+            findPreference<androidx.preference.TwoStatePreference>("view_only_enabled")?.apply {
+                updateViewOnlyVisibility()
+                setOnPreferenceChangeListener { _, newValue ->
+                    val enabled = newValue as Boolean
+                    updateViewOnlyVisibility(viewOnlyOverride = enabled)
+                    if (enabled) {
+                        val viewOnlyUsername =
+                            secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, "") ?: ""
+                        val viewOnlyPassword =
+                            secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_PASSWORD, "") ?: ""
+                        if (viewOnlyUsername.isBlank() || viewOnlyPassword.isBlank()) {
+                            Toast.makeText(
+                                requireContext().applicationContext,
+                                getString(R.string.settings_view_only_credentials_required),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                    restartStreamingServer()
+                    true
+                }
+            }
+
+            findPreference<EditTextPreference>("view_only_username")?.apply {
+                val currentUsername =
+                    secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, "") ?: ""
+                text = currentUsername
+                summary = if (currentUsername.isBlank()) {
+                    getString(R.string.pref_not_set)
+                } else {
+                    currentUsername
+                }
+
+                setOnPreferenceChangeListener { _, newValue ->
+                    val username = newValue.toString()
+                    if (username.isBlank() && isViewOnlyEnabled()) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_view_only_credentials_required),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    if (username.isNotEmpty() && !InputValidator.isValidUsername(username)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_username_invalid),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    val mainUsername =
+                        secureStorage.getSecureString(SecureStorage.KEY_USERNAME, "") ?: ""
+                    if (username.isNotEmpty() && username == mainUsername) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_view_only_username_same),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    secureStorage.putSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, username)
+                    summary = if (username.isBlank()) getString(R.string.pref_not_set) else username
+                    restartStreamingServer()
+                    true
+                }
+            }
+
+            findPreference<EditTextPreference>("view_only_password")?.apply {
+                summary = if (
+                    (secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_PASSWORD, "") ?: "").isEmpty()
+                ) {
+                    getString(R.string.pref_not_set)
+                } else {
+                    "***"
+                }
+
+                setOnBindEditTextListener { editText ->
+                    editText.text = null
+                    editText.hint = getString(R.string.settings_enter_new_password)
+                }
+
+                setOnPreferenceChangeListener { _, newValue ->
+                    val password = newValue.toString()
+                    if (password.isEmpty()) {
+                        return@setOnPreferenceChangeListener false
+                    }
+                    if (!InputValidator.isValidPassword(password)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_password_invalid),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    secureStorage.putSecureString(SecureStorage.KEY_VIEW_ONLY_PASSWORD, password)
+                    summary = "***"
+                    restartStreamingServer()
                     false
                 }
             }

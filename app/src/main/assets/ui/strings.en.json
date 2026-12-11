@@ -405,5 +405,6 @@
   "unit.mbps": "{{value}} Mbps",
   "unit.ms": "{{value}} ms",
   "unit.seconds": "{{value}} seconds",
-  "unit.secondsShort": "{{value}}s"
+  "unit.secondsShort": "{{value}}s",
+  "viewOnly.notice": "View-only access: only settings for this browser are available."
 }

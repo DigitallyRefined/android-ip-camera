@@ -106,6 +106,10 @@
     <string name="pref_tunnel_status">Tunnel Status</string>
     <string name="pref_tunnel_status_summary">Not registered</string>
     <string name="pref_username">Username</string>
+    <string name="pref_view_only_enabled">View-only user</string>
+    <string name="pref_view_only_enabled_summary">Allow a second login that can watch the stream but cannot change server settings</string>
+    <string name="pref_view_only_password">View-only password</string>
+    <string name="pref_view_only_username">View-only username</string>
     <string name="settings">Settings</string>
     <string name="settings_all_interfaces">All interfaces</string>
     <string name="settings_cancel">Cancel</string>
@@ -160,6 +164,8 @@
     <string name="settings_server_restarting">Server restarting…</string>
     <string name="settings_thank_you_donation">Thank you for your donation!</string>
     <string name="settings_username_invalid">Username must be 1–50 characters, letters/numbers/hyphens/underscores only</string>
+    <string name="settings_view_only_credentials_required">Set a view-only username and password to activate this account</string>
+    <string name="settings_view_only_username_same">View-only username must differ from the main username</string>
     <string name="share_tunnel_url">Share tunnel URL</string>
     <string name="sponsor">Sponsor</string>
     <!-- protocol://ip:port followed by any additional RTSP/ONVIF lines -->

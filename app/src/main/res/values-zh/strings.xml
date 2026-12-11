@@ -102,6 +102,10 @@
     <string name="pref_tunnel_status">隧道状态</string>
     <string name="pref_tunnel_status_summary">未注册</string>
     <string name="pref_username">用户名</string>
+    <string name="pref_view_only_enabled">只读用户</string>
+    <string name="pref_view_only_enabled_summary">添加一个只能观看视频流、不能更改服务器设置的第二登录账号</string>
+    <string name="pref_view_only_password">只读密码</string>
+    <string name="pref_view_only_username">只读用户名</string>
     <string name="settings">设置</string>
     <string name="settings_all_interfaces">全部接口</string>
     <string name="settings_cancel">取消</string>
@@ -156,6 +160,8 @@
     <string name="settings_server_restarting">服务正在重启…</string>
     <string name="settings_thank_you_donation">感谢您的捐赠支持！</string>
     <string name="settings_username_invalid">用户名需为 1–50 个字符，仅支持字母、数字、连字符和下划线</string>
+    <string name="settings_view_only_credentials_required">请设置只读用户名和密码以启用此账号</string>
+    <string name="settings_view_only_username_same">只读用户名不能与主用户名相同</string>
     <string name="share_tunnel_url">分享隧道网址</string>
     <string name="sponsor">赞助</string>
     <string name="streaming_active">推流中</string>
