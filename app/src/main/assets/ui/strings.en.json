@@ -209,7 +209,7 @@
   "recordings.mlEnable": "Notify on motion",
   "recordings.mlModelDownloading": "Downloading model… {{value}}%",
   "recordings.mlModelFailed": "Model download failed",
-  "recordings.mlModelNotDownloaded": "Model not downloaded",
+  "recordings.mlModelNotDownloaded": "Vision model not downloaded",
   "recordings.mlModelReady": "Model ready",
   "recordings.mlModelStarting": "Starting…",
   "recordings.mlPeople": "People",

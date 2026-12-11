@@ -209,7 +209,7 @@
   "recordings.mlEnable": "移动时通知",
   "recordings.mlModelDownloading": "正在下载模型… {{value}}%",
   "recordings.mlModelFailed": "模型下载失败",
-  "recordings.mlModelNotDownloaded": "模型未下载",
+  "recordings.mlModelNotDownloaded": "视觉模型未下载",
   "recordings.mlModelReady": "模型已就绪",
   "recordings.mlModelStarting": "正在启动…",
   "recordings.mlPeople": "人",
