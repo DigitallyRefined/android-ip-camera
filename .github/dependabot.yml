@@ -54,6 +54,14 @@ updates:
       bouncycastle:
         patterns:
           - org.bouncycastle:*
+    # LiteRT 2.0.0 through 2.4.x pull com.google.android.play:ai-delivery
+    # (Play Core and Play services), so they are not acceptable for the F-Droid
+    # build. 2.5.0 is expected to publish the Play-free artifacts; allow it (and
+    # later versions) so Dependabot opens a deliberate upgrade PR.
+    ignore:
+      - dependency-name: 'com.google.ai.edge.litert:litert'
+        versions:
+          - '[2.0.0,2.5.0)'
 
   - package-ecosystem: rust-toolchain
     directory: /

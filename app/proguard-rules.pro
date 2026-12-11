@@ -44,18 +44,6 @@
     native <methods>;
 }
 
-# MediaPipe Tasks relies on protobuf-lite reflection for generated message fields and on
-# JNI entry points. R8 removing or renaming those fields makes ObjectDetector.createFromOptions
-# fail in release builds with errors such as "Field platform_ ... not found".
--keep class com.google.mediapipe.** { *; }
--keep class com.google.mediapipe.proto.** { *; }
--keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { *; }
-# MediaPipe's Graph static initializer uses Flogger caller inference. R8 inlining makes Flogger
-# fail with "no caller found on the stack", so keep its implementation intact.
--keep class com.google.common.flogger.** { *; }
--dontwarn com.google.mediapipe.**
--dontwarn com.google.common.flogger.**
-
 # JNI resolves this class and its methods by their exact names.
 -keep class com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelNative { *; }
 

@@ -89,6 +89,8 @@ class StreamingService : LifecycleService() {
     private var rtspServer: RtspServer? = null
     /** Optional ONVIF service (Settings > ONVIF) advertising the RTSP stream and motion events. */
     @Volatile private var onvifServer: OnvifServer? = null
+    /** Guards the async ONVIF start so two settings changes cannot bind the same port twice. */
+    @Volatile private var onvifStarting = false
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     /** Motion detection over the capture frames already delivered to the streaming pipeline. */
     private var motionMonitor: MotionMonitor? = null
@@ -213,7 +215,7 @@ class StreamingService : LifecycleService() {
         ModelStore(this, ModelStore.OBJECT_DETECTION) { MlDetectionState.objectModel = it }
     }
     private val objectDetector by lazy {
-        ObjectDetectionEngine(this) { objectModelStore.resolve() }
+        ObjectDetectionEngine { objectModelStore.resolve() }
     }
     private val mlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "MlObjectGate").apply { isDaemon = true }
@@ -1459,7 +1461,7 @@ class StreamingService : LifecycleService() {
                 classifierFactory = { onLabel ->
                     if (SoundDetectionSettings.classification(this) ||
                         RecordingEventConfig.read(this).needsSoundClassification()) {
-                        SoundClassificationEngine(this, { soundModelStore.resolve() }, onLabel)
+                        SoundClassificationEngine({ soundModelStore.resolve() }, onLabel)
                     } else {
                         null
                     }
@@ -1543,7 +1545,7 @@ class StreamingService : LifecycleService() {
             stopOnvif()
             return
         }
-        if (onvifServer != null) return
+        if (onvifServer != null || onvifStarting) return
         val rtspPort = prefPort(RtspServer.PREF_PORT, RtspServer.DEFAULT_PORT)
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
         val onvif = OnvifServer(
@@ -1588,6 +1590,7 @@ class StreamingService : LifecycleService() {
             multicastLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
                 .createMulticastLock("onvif-discovery").apply { setReferenceCounted(false); acquire() }
         } catch (e: Exception) { Log.w(TAG, "multicast lock: ${e.message}") }
+        onvifStarting = true
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 onvif.start()
@@ -1603,6 +1606,8 @@ class StreamingService : LifecycleService() {
                 onLog?.invoke("ONVIF failed to start: ${e.message}")
                 try { multicastLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
                 multicastLock = null
+            } finally {
+                onvifStarting = false
             }
         }
     }

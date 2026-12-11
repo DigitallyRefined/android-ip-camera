@@ -1,27 +1,30 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
-import android.content.Context
 import android.util.Log
-import com.google.mediapipe.tasks.audio.audioclassifier.AudioClassifier
-import com.google.mediapipe.tasks.audio.core.RunningMode
-import com.google.mediapipe.tasks.components.containers.AudioData
-import com.google.mediapipe.tasks.core.BaseOptions
+import org.tensorflow.lite.DataType
+import org.tensorflow.lite.Interpreter
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * MediaPipe YAMNet sound classifier over 0.96 s / 16 kHz mono windows. Annotate-only: any
- * failure (missing model, API, inference) simply produces no label and never blocks the RMS path.
+ * LiteRT YAMNet sound classifier over 0.975 s / 16 kHz mono windows. Annotate-only: any failure
+ * (missing model, API, inference) simply produces no label and never blocks the RMS path.
  */
 class SoundClassificationEngine(
-    private val context: Context,
     private val modelFileProvider: () -> File?,
     private val listener: (label: String?, scorePercent: Float) -> Unit,
 ) : SoundClassifier {
+    private class Session(
+        val interpreter: Interpreter,
+        val input: ByteBuffer,
+        val output: ByteBuffer,
+    )
+
     private val lock = Any()
-    private var classifier: AudioClassifier? = null
+    private var session: Session? = null
     private val initStarted = AtomicBoolean(false)
     private var initFailed = false
     @Volatile private var closed = false
@@ -73,71 +76,92 @@ class SoundClassificationEngine(
         synchronized(lock) { pending = ByteArray(0) }
         worker.execute {
             synchronized(lock) {
-                classifier?.close()
-                classifier = null
+                session?.interpreter?.close()
+                session = null
             }
         }
     }
 
     private fun classifyWindow(window: ByteArray, sampleRateHz: Int) {
         try {
-            val classifier = classifierOrNull() ?: run {
+            val session = sessionOrNull() ?: run {
                 listener(null, 0f)
                 return
             }
             val floats = toMonoFloat16k(window, sampleRateHz)
-            val data = AudioData.create(FORMAT, floats.size)
-            data.load(floats)
-            val result = classifier.classify(data)
-            val top = result.classificationResults()
-                .firstOrNull()
-                ?.classifications()
-                ?.firstOrNull()
-                ?.categories()
-                ?.maxByOrNull { it.score() }
-            val label = top?.let { YamnetLabels.labelFor(it.index()) ?: it.categoryName() }
-            listener(label, (top?.score() ?: 0f) * 100f)
+            session.input.rewind()
+            session.input.asFloatBuffer().put(floats)
+            session.input.rewind()
+            session.output.rewind()
+            session.interpreter.run(session.input, session.output)
+            session.output.rewind()
+
+            val scores = FloatArray(OUTPUT_CLASSES)
+            session.output.asFloatBuffer().get(scores)
+            var bestIndex = -1
+            var bestScore = 0f
+            for (i in scores.indices) {
+                if (scores[i] > bestScore) {
+                    bestScore = scores[i]
+                    bestIndex = i
+                }
+            }
+            val label = if (bestIndex >= 0) YamnetLabels.labelFor(bestIndex) else null
+            listener(label, bestScore * 100f)
         } catch (e: Exception) {
             warnOnce("Sound classification window failed: ${e.message}")
             listener(null, 0f)
         }
     }
 
-    private fun classifierOrNull(): AudioClassifier? {
+    private fun sessionOrNull(): Session? {
         if (initFailed) return null
-        synchronized(lock) { classifier?.let { return it } }
+        synchronized(lock) { session?.let { return it } }
         if (!initStarted.compareAndSet(false, true)) return null
         val model = modelFileProvider() ?: run {
             warnOnce("Sound model not downloaded; sound events pass through unlabeled")
             initStarted.set(false)
             return null
         }
+        var interpreter: Interpreter? = null
         return try {
-            val options = AudioClassifier.AudioClassifierOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(readModelBuffer(model)).build())
-                .setRunningMode(RunningMode.AUDIO_CLIPS)
-                .build()
-            val created = AudioClassifier.createFromOptions(context, options)
-            synchronized(lock) { classifier = created }
-            Log.i(TAG, "YAMNet classifier ready (${model.name})")
+            val createdInterpreter = Interpreter(
+                model,
+                Interpreter.Options()
+                    .setNumThreads(1)
+                    .setUseXNNPACK(true),
+            )
+            interpreter = createdInterpreter
+            createdInterpreter.allocateTensors()
+
+            val inputTensor = createdInterpreter.getInputTensor(0)
+            require(inputTensor.dataType() == DataType.FLOAT32) {
+                "unexpected sound input type ${inputTensor.dataType()}"
+            }
+            require(inputTensor.shape().contentEquals(INPUT_SHAPE)) {
+                "unexpected sound input shape ${inputTensor.shape().contentToString()}"
+            }
+            val outputTensor = createdInterpreter.getOutputTensor(0)
+            require(outputTensor.dataType() == DataType.FLOAT32) {
+                "unexpected sound output type ${outputTensor.dataType()}"
+            }
+            require(outputTensor.shape().contentEquals(OUTPUT_SHAPE)) {
+                "unexpected sound output shape ${outputTensor.shape().contentToString()}"
+            }
+
+            val input = ByteBuffer.allocateDirect(inputTensor.numBytes())
+                .order(ByteOrder.nativeOrder())
+            val output = ByteBuffer.allocateDirect(outputTensor.numBytes())
+                .order(ByteOrder.nativeOrder())
+            val created = Session(createdInterpreter, input, output)
+            synchronized(lock) { session = created }
+            Log.i(TAG, "LiteRT YAMNet classifier ready (${model.name})")
             created
         } catch (e: Throwable) {
+            interpreter?.close()
             initFailed = true
             warnOnce("Sound classifier unavailable (${e.javaClass.simpleName}: ${e.message})")
             null
-        }
-    }
-
-    private fun readModelBuffer(file: File): ByteBuffer {
-        file.inputStream().use { input ->
-            val buffer = ByteBuffer.allocateDirect(file.length().toInt())
-            val channel = java.nio.channels.Channels.newChannel(input)
-            while (buffer.hasRemaining()) {
-                if (channel.read(buffer) == -1) break
-            }
-            if (buffer.hasRemaining()) throw IllegalStateException("model truncated")
-            buffer.rewind()
-            return buffer
         }
     }
 
@@ -150,14 +174,12 @@ class SoundClassificationEngine(
 
     companion object {
         private const val TAG = "SoundClassification"
-        const val WINDOW_SAMPLES = 15_360
+        const val WINDOW_SAMPLES = 15_600
         const val TARGET_SAMPLE_RATE_HZ = 16_000
+        private const val OUTPUT_CLASSES = 521
 
-        private val FORMAT: AudioData.AudioDataFormat =
-            AudioData.AudioDataFormat.builder()
-                .setSampleRate(TARGET_SAMPLE_RATE_HZ.toFloat())
-                .setNumOfChannels(1)
-                .build()
+        private val INPUT_SHAPE = intArrayOf(WINDOW_SAMPLES)
+        private val OUTPUT_SHAPE = intArrayOf(1, OUTPUT_CLASSES)
 
         /** Linear resample of mono PCM16 to 16 kHz floats. */
         fun toMonoFloat16k(pcm16: ByteArray, sampleRateHz: Int, outSamples: Int = WINDOW_SAMPLES): FloatArray {
