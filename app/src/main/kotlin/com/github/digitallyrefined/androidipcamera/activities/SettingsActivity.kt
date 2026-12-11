@@ -238,8 +238,13 @@ class SettingsActivity : AppCompatActivity() {
 
             // The view-only credentials only make sense while authentication is on. Keep the
             // toggle in the auth category, but reveal its username/password only when enabled.
-            fun updateViewOnlyVisibility(viewOnlyOverride: Boolean? = null) {
-                val authEnabled = isAuthEnabled()
+            // The auth override matters while its switch is changing: the preference framework
+            // has not persisted the new value yet when the listener runs.
+            fun updateViewOnlyVisibility(
+                authOverride: Boolean? = null,
+                viewOnlyOverride: Boolean? = null,
+            ) {
+                val authEnabled = authOverride ?: isAuthEnabled()
                 val viewOnlyEnabled = viewOnlyOverride ?: isViewOnlyEnabled()
                 findPreference<androidx.preference.TwoStatePreference>("view_only_enabled")?.isVisible =
                     authEnabled
@@ -262,7 +267,7 @@ class SettingsActivity : AppCompatActivity() {
                     // Show/hide username and password preferences
                     findPreference<EditTextPreference>("username")?.isVisible = enabled
                     findPreference<EditTextPreference>("password")?.isVisible = enabled
-                    updateViewOnlyVisibility()
+                    updateViewOnlyVisibility(authOverride = enabled)
                     // Restart server when authentication setting changes
                     restartStreamingServer()
                     true
@@ -369,7 +374,7 @@ class SettingsActivity : AppCompatActivity() {
                 updateViewOnlyVisibility()
                 setOnPreferenceChangeListener { _, newValue ->
                     val enabled = newValue as Boolean
-                    updateViewOnlyVisibility(enabled)
+                    updateViewOnlyVisibility(viewOnlyOverride = enabled)
                     if (enabled) {
                         val viewOnlyUsername =
                             secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, "") ?: ""
