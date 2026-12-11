@@ -568,12 +568,14 @@ class CameraXCapture(
             // Nearest focus in diopters; 0f (fixed-focus lens) leaves us at infinity, which is fine.
             val minDist = Camera2CameraInfo.from(cam.cameraInfo)
                 .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-            c2.captureRequestOptions = CaptureRequestOptions.Builder()
+            // CameraX 1.7 made the setter return a ListenableFuture, so Kotlin
+            // no longer exposes it as a property.
+            c2.setCaptureRequestOptions(CaptureRequestOptions.Builder()
                 .setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
                 .setCaptureRequestOption(
                     CaptureRequest.LENS_FOCUS_DISTANCE, norm * minDist)
-                .build()
+                .build())
             Log.i(TAG, "manual focus $norm -> ${norm * minDist} D (AF off)")
         } catch (e: Exception) { Log.e(TAG, "manualFocus: ${e.message}") }
     }
@@ -610,7 +612,7 @@ class CameraXCapture(
                 builder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
             }
-            c2.captureRequestOptions = builder.build()
+            c2.setCaptureRequestOptions(builder.build())
             Log.i(TAG, "focus locked at ${frozen ?: "current position"}")
         } catch (e: Exception) { Log.e(TAG, "focusLock: ${e.message}") }
     }

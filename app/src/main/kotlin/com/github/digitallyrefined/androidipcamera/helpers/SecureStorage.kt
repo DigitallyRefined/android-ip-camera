@@ -1,3 +1,8 @@
+// androidx.security:security-crypto 1.1.0 deprecates EncryptedSharedPreferences
+// and MasterKey. Replacing them with a Tink/DataStore setup is a separate
+// migration; suppress the warnings until then so -PstrictChecks stays green.
+@file:Suppress("DEPRECATION")
+
 package com.github.digitallyrefined.androidipcamera.helpers
 
 import android.annotation.SuppressLint

@@ -17,6 +17,12 @@ The task writes the libraries to `app/build/rustJniLibs/<abi>`, which the app's
 `jniLibs` source set merges into the APK. The Docker builder installs both the
 NDK and the Rust `aarch64-linux-android` and `armv7-linux-androideabi` targets.
 
+Crates are pinned by `Cargo.lock` and the Gradle task builds with
+`cargo build --locked`. Cargo downloads missing crates into `CARGO_HOME`; the
+Docker builder mounts that at `/cache/cargo` and pre-fetches the locked crates
+for both Android targets, so downloads are reused between runs and only the
+changed crates are fetched after a `Cargo.lock` update.
+
 Tunnel files are kept in the app's private files directory, mirroring the
 OpenTunnel CLI's `tunnel-data` layout:
 
