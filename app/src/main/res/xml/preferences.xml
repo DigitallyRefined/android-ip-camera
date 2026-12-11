@@ -112,38 +112,6 @@
     <PreferenceCategory
         android:title="@string/pref_recording_category"
         app:iconSpaceReserved="false">
-        <ListPreference
-            android:key="recording_mode"
-            android:title="@string/pref_recording_mode"
-            android:summary="@string/pref_recording_mode_summary"
-            android:entries="@array/recording_mode_entries"
-            android:entryValues="@array/recording_mode_values"
-            app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat
-            android:key="notify_on_motion"
-            android:title="@string/pref_notify_on_motion"
-            android:summary="@string/pref_notify_on_motion_summary"
-            app:iconSpaceReserved="false" />
-        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
-            android:key="recording_segment_minutes"
-            android:title="@string/pref_recording_segment_minutes"
-            android:summary="@string/pref_recording_segment_minutes_summary"
-            app:iconSpaceReserved="false" />
-        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
-            android:key="recording_storage_limit_percent"
-            android:title="@string/pref_recording_storage_limit"
-            android:summary="@string/pref_recording_storage_limit_summary"
-            app:iconSpaceReserved="false" />
-        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
-            android:key="recording_schedule_start"
-            android:title="@string/pref_recording_schedule_start"
-            android:summary="@string/pref_recording_schedule_start_summary"
-            app:iconSpaceReserved="false" />
-        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
-            android:key="recording_schedule_end"
-            android:title="@string/pref_recording_schedule_end"
-            android:summary="@string/pref_recording_schedule_end_summary"
-            app:iconSpaceReserved="false" />
         <Preference
             android:key="recording_storage_uri"
             android:title="@string/pref_recording_storage"
@@ -155,16 +123,6 @@
             android:title="@string/pref_reset_recording_storage"
             android:summary="@string/pref_reset_recording_storage_summary"
             android:persistent="false"
-            app:iconSpaceReserved="false" />
-    </PreferenceCategory>
-
-    <PreferenceCategory
-        android:title="@string/pref_device_safety_category"
-        app:iconSpaceReserved="false">
-        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
-            android:key="overheat_pause_c"
-            android:title="@string/pref_overheat_pause"
-            android:summary="@string/pref_overheat_pause_summary"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
 

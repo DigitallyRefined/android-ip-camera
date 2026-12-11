@@ -360,36 +360,6 @@ class StreamingService : LifecycleService() {
         }
     }
 
-    /**
-     * Applies recording settings written outside the web control panel (the native Settings screen).
-     * The web control path also updates these keys, so this keeps both entry points using one live
-     * apply path instead of requiring a service restart.
-     */
-    private val recordingPreferenceListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            when (key) {
-                MotionMonitor.PREF_MODE,
-                MotionMonitor.PREF_ENABLED -> launchMain {
-                    motionMonitor?.onSettingsChanged()
-                    applyRecordingMode(MotionMonitor.modeFor(this@StreamingService))
-                    ensureNotificationModels()
-                }
-                MotionMonitor.PREF_NOTIFY -> launchMain {
-                    motionMonitor?.onSettingsChanged()
-                    ensureNotificationModels()
-                    startOnvifIfEnabled()
-                }
-                ScheduledRecordingPolicy.PREF_START,
-                ScheduledRecordingPolicy.PREF_END,
-                ScheduledRecordingPolicy.PREF_DAYS -> {
-                    if (MotionMonitor.modeFor(this@StreamingService) == MotionMonitor.MODE_SCHEDULED) {
-                        launchMain { updateScheduledRecording() }
-                    }
-                }
-                MotionMonitor.PREF_STORAGE_LIMIT_PERCENT -> trimRecordingsIfNeeded()
-            }
-        }
-
     companion object {
         private const val TAG = "StreamingService"
         private const val NOTIFICATION_ID = 1
@@ -557,7 +527,6 @@ class StreamingService : LifecycleService() {
         }
         AppRunState.markRunning(this)
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        prefs.registerOnSharedPreferenceChangeListener(recordingPreferenceListener)
         // Earlier versions kept "camera2_unusable" forever after one CameraX start without frames, which
         // pinned capable phones to Camera1. Drop it so the next frame-needing start tests CameraX again.
         if (prefs.contains(CameraXFallback.LEGACY_PREF)) prefs.edit { remove(CameraXFallback.LEGACY_PREF) }
@@ -654,10 +623,6 @@ class StreamingService : LifecycleService() {
         super.onDestroy()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             try { unregisterReceiver(notificationChannelReceiver) } catch (_: Exception) {}
-        try {
-            PreferenceManager.getDefaultSharedPreferences(this)
-                .unregisterOnSharedPreferenceChangeListener(recordingPreferenceListener)
-        } catch (_: Exception) {}
         stopContinuousRecording()
         safeStopRecording()
         // The service is going away, so the torch has nothing left to keep the camera open for;
@@ -5057,6 +5022,8 @@ class StreamingService : LifecycleService() {
                     putBoolean(MotionMonitor.PREF_NOTIFY, enabled)
                     if (enabled) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
+                motionMonitor?.onSettingsChanged()
+                applyRecordingMode(mode)
             }
             MotionMonitor.PREF_MODE -> {
                 val mode = MotionMonitor.normalizeMode(value) ?: return
@@ -5079,6 +5046,8 @@ class StreamingService : LifecycleService() {
                     // notification option is enabled.
                     if (notify) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
+                motionMonitor?.onSettingsChanged()
+                applyRecordingMode(mode)
                 ensureNotificationModels()
             }
             MotionMonitor.PREF_NOTIFY -> {

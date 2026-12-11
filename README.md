@@ -61,7 +61,7 @@ Some models include an option to only charge to 80%, make sure this is enabled w
 
 Note: running at a higher image quality may cause some phones to over heat, which can also damage the battery.
 
-Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** or **Settings → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it. The same guard pauses automatic recording and releases the camera; recording resumes after the battery cools by 3 °C.
+Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it. The same guard pauses automatic recording and releases the camera; recording resumes after the battery cools by 3 °C.
 
 ## 🔋 Background Usage
 
@@ -679,7 +679,7 @@ Notifications to an NVR contain event metadata only (topic and motion state, no 
 * **Stop Recording After Motion** (under Sensitivity, default 10 seconds): how long a motion recording keeps running after motion clears; `0` stops immediately.
 * **Continuous Clip Length** (default 5 minutes): how often continuous recording closes the current file. **Delete Oldest Clips at** (default 90%) removes the oldest recordings once that drive usage is reached.
 
-Recordings are saved to `Movies/AndroidIPCamera` by default. Choose another folder, such as one on an SD card, under **Settings > Recording > Recording Storage Location**. The same app screen also selects the camera mode (including **Continuous recording**), notifications, continuous clip length, storage cleanup and the scheduled-recording window, so none of them requires the web panel.
+Recordings are saved to `Movies/AndroidIPCamera` by default. Choose another folder, such as one on an SD card, under **Settings > Recording > Recording Storage Location**.
 
 ONVIF and RTSP use the username and password from the Authentication settings. ONVIF discovery uses UDP multicast, so the phone and the client must be on the same network (or reachable through a VPN that forwards multicast).
 
