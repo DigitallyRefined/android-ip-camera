@@ -5,6 +5,13 @@
         <item>English</item>
         <item>简体中文</item>
     </string-array>
+    <string-array name="recording_mode_entries">
+        <item>@string/pref_recording_mode_off</item>
+        <item>@string/pref_recording_mode_always_on</item>
+        <item>@string/pref_recording_mode_motion</item>
+        <item>@string/pref_recording_mode_continuous</item>
+        <item>@string/pref_recording_mode_scheduled</item>
+    </string-array>
     <string name="black_screen_hint">黑屏模式，侧滑返回退出</string>
     <string name="could_not_share_url">无法分享 %1$s</string>
     <string name="exit_app">退出应用</string>
@@ -26,6 +33,8 @@
     <string name="notification_motion_text">Android IP 摄像头检测到画面移动</string>
     <string name="notification_motion_title">检测到移动</string>
     <string name="notification_permission_required">需要通知权限才能正常启动摄像头服务</string>
+    <string name="notification_recording_channel">录像问题</string>
+    <string name="notification_recording_title">录像已停止</string>
     <string name="notification_relaunch_allow_full_screen">允许全屏通知</string>
     <string name="notification_relaunch_channel">更新后恢复</string>
     <string name="notification_relaunch_channel_description">更新后显示，以便摄像头恢复运行</string>
@@ -50,6 +59,7 @@
     <string name="pref_custom_certificate_summary">选择您自己的证书文件</string>
     <string name="pref_disconnect_associate">断开并解除关联</string>
     <string name="pref_disconnect_associate_summary">断开连接并删除公网网址</string>
+    <string name="pref_device_safety_category">设备安全</string>
     <string name="pref_enable_auth">启用身份验证</string>
     <string name="pref_enable_auth_summary">访问视频流时需要输入用户名和密码</string>
     <string name="pref_enable_onvif">启用 ONVIF</string>
@@ -67,6 +77,8 @@
     <string name="pref_listen_interface">监听网卡</string>
     <string name="pref_listen_interface_summary">所有服务监听的网络接口（默认：全部接口）</string>
     <string name="pref_not_set">未设置</string>
+    <string name="pref_notify_on_motion">移动时通知</string>
+    <string name="pref_notify_on_motion_summary">在当前摄像头模式下发送 ONVIF 移动事件和手机通知</string>
     <string name="pref_onvif_name">ONVIF 摄像头名称</string>
     <string name="pref_onvif_name_summary">向 ONVIF 客户端显示的名称（默认：设备型号）</string>
     <string name="pref_onvif_port">ONVIF 端口</string>
@@ -76,9 +88,26 @@
     <string name="pref_opentunnel_enable_summary">允许通过 OpenTunnel 服务器进行远程访问</string>
     <string name="pref_opentunnel_server">OpenTunnel 服务器</string>
     <string name="pref_opentunnel_server_summary">隧道服务器地址（默认：https://opentunnel.xyz）</string>
+    <string name="pref_overheat_pause">电池温度达到此值时暂停推流</string>
+    <string name="pref_overheat_pause_summary">电池达到该温度（°C）时停止推流、录像和摄像头；温度下降 3 °C 后自动恢复录像。设为 0 可禁用。</string>
     <string name="pref_password">密码</string>
     <string name="pref_recording_category">录像</string>
+    <string name="pref_recording_mode">摄像头模式</string>
+    <string name="pref_recording_mode_always_on">摄像头常开</string>
+    <string name="pref_recording_mode_continuous">连续录像</string>
+    <string name="pref_recording_mode_motion">事件触发录像</string>
+    <string name="pref_recording_mode_off">按需启动</string>
+    <string name="pref_recording_mode_scheduled">定时录像</string>
+    <string name="pref_recording_mode_summary">选择摄像头运行方式以及何时自动录像</string>
+    <string name="pref_recording_schedule_end">定时结束</string>
+    <string name="pref_recording_schedule_end_summary">定时录像窗口结束的本地时间（默认：06:00）</string>
+    <string name="pref_recording_schedule_start">定时开始</string>
+    <string name="pref_recording_schedule_start_summary">定时录像窗口开始的本地时间（默认：22:00）</string>
+    <string name="pref_recording_segment_minutes">连续录像分段长度</string>
+    <string name="pref_recording_segment_minutes_summary">每段连续录像的分钟数（1–120，默认：5）</string>
     <string name="pref_recording_storage">录像保存位置</string>
+    <string name="pref_recording_storage_limit">删除最旧录像的阈值</string>
+    <string name="pref_recording_storage_limit_summary">存储使用率达到此百分比时清理最旧录像（50–99，默认：90）</string>
     <string name="pref_recording_storage_summary">录像默认保存在内部存储的 Movies/AndroidIPCamera。点击可选择其他目录（例如 SD 卡）。</string>
     <string name="pref_register">注册</string>
     <string name="pref_register_summary">创建公网隧道并连接</string>
@@ -115,6 +144,12 @@
     <string name="settings_certificate_valid">证书配置有效</string>
     <string name="settings_enter_certificate_password">输入证书密码</string>
     <string name="settings_enter_new_password">输入新密码</string>
+    <string name="settings_invalid_number">请输入 %1$d 到 %2$d 之间的数字</string>
+    <string name="settings_invalid_time">请输入 HH:mm 格式的时间（例如 22:00）</string>
+    <string name="settings_minutes_value">%1$d 分钟</string>
+    <string name="settings_percent_value">%1$d%%</string>
+    <string name="settings_temperature_disabled">已禁用</string>
+    <string name="settings_temperature_value">%1$d °C</string>
     <string name="settings_full_screen_permission_allow">打开设置</string>
     <string name="settings_full_screen_permission_message">Android IP 摄像头需要在后台更新后重新打开以恢复摄像头。请允许全屏通知，以便自动完成此操作。</string>
     <string name="settings_full_screen_permission_title">允许全屏通知？</string>

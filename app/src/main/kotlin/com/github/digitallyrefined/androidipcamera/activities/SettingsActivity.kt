@@ -20,9 +20,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
+import androidx.preference.TwoStatePreference
 import com.github.digitallyrefined.androidipcamera.R
 import com.github.digitallyrefined.androidipcamera.RelaunchReceiver
 import com.github.digitallyrefined.androidipcamera.StreamingService
@@ -31,8 +33,10 @@ import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 import com.github.digitallyrefined.androidipcamera.helpers.MotionMonitor
 import com.github.digitallyrefined.androidipcamera.helpers.OnvifConfig
+import com.github.digitallyrefined.androidipcamera.helpers.OverheatProtection
 import com.github.digitallyrefined.androidipcamera.helpers.RecordingsHelper
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
+import com.github.digitallyrefined.androidipcamera.helpers.ScheduledRecordingPolicy
 import com.github.digitallyrefined.androidipcamera.helpers.SecureStorage
 import com.github.digitallyrefined.androidipcamera.helpers.TlsHelper
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelConfig
@@ -43,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 class SettingsActivity : AppCompatActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -555,6 +560,7 @@ class SettingsActivity : AppCompatActivity() {
             }
 
             // Configure the video recording storage location (defaults to Movies/AndroidIPCamera)
+            setupRecordingPreferences()
             findPreference<Preference>("recording_storage_uri")?.apply {
                 summary = recordingStorageSummary()
                 setOnPreferenceClickListener {
@@ -993,6 +999,147 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+
+        /**
+         * Camera mode and automatic-recording settings. The service observes these preference keys,
+         * so changes here take effect immediately without opening the web control panel or
+         * restarting the service.
+         */
+        private fun setupRecordingPreferences() {
+            val context = requireContext()
+
+            findPreference<ListPreference>("recording_mode")?.apply {
+                summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                val current = value ?: MotionMonitor.modeFor(context)
+                if (value == null) setValue(current)
+                updateRecordingModeVisibility(current)
+                setOnPreferenceChangeListener { _, newValue ->
+                    val mode = newValue as? String ?: return@setOnPreferenceChangeListener false
+                    if (MotionMonitor.saveMode(requireContext(), mode) == null) {
+                        return@setOnPreferenceChangeListener false
+                    }
+                    findPreference<TwoStatePreference>("notify_on_motion")?.isChecked =
+                        MotionMonitor.storedNotifyEnabled(requireContext())
+                    updateRecordingModeVisibility(mode)
+                    true
+                }
+            }
+
+            findPreference<TwoStatePreference>("notify_on_motion")?.apply {
+                isChecked = MotionMonitor.storedNotifyEnabled(context)
+                setOnPreferenceChangeListener { _, newValue ->
+                    // Notifications are delivered over ONVIF, matching the web panel: enabling the
+                    // switch without ONVIF would leave motion alerts silently undelivered.
+                    if (newValue == true) {
+                        findPreference<TwoStatePreference>(OnvifConfig.PREF_ENABLED)?.isChecked = true
+                    }
+                    true
+                }
+            }
+
+            setupNumberPreference(
+                "recording_segment_minutes",
+                MotionMonitor.MIN_SEGMENT_MINUTES,
+                MotionMonitor.MAX_SEGMENT_MINUTES,
+                MotionMonitor.DEFAULT_SEGMENT_MINUTES,
+                { getString(R.string.settings_minutes_value, it) },
+            )
+            setupNumberPreference(
+                "recording_storage_limit_percent",
+                MotionMonitor.MIN_STORAGE_LIMIT_PERCENT,
+                MotionMonitor.MAX_STORAGE_LIMIT_PERCENT,
+                MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT,
+                { getString(R.string.settings_percent_value, it) },
+            )
+            setupNumberPreference(
+                OverheatProtection.PREF,
+                OverheatProtection.MIN_C,
+                OverheatProtection.MAX_C,
+                OverheatProtection.DEFAULT_C,
+                {
+                    if (it == OverheatProtection.DISABLED) getString(R.string.settings_temperature_disabled)
+                    else getString(R.string.settings_temperature_value, it)
+                },
+            )
+            setupTimePreference(ScheduledRecordingPolicy.PREF_START, ScheduledRecordingPolicy.DEFAULT_START)
+            setupTimePreference(ScheduledRecordingPolicy.PREF_END, ScheduledRecordingPolicy.DEFAULT_END)
+        }
+
+        /** Numeric preference with range validation and a formatted current-value summary. */
+        private fun setupNumberPreference(
+            key: String,
+            min: Int,
+            max: Int,
+            default: Int,
+            summary: (Int) -> String,
+        ) {
+            findPreference<EditTextPreference>(key)?.apply {
+                summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
+                    summary(pref.text?.trim()?.toIntOrNull()?.coerceIn(min, max) ?: default)
+                }
+                setOnBindEditTextListener { editText ->
+                    editText.inputType = InputType.TYPE_CLASS_NUMBER
+                    if (editText.text.isNullOrBlank()) {
+                        editText.setText(String.format(Locale.US, "%d", default))
+                    }
+                }
+                setOnPreferenceChangeListener { _, newValue ->
+                    val parsed = newValue?.toString()?.trim()?.toIntOrNull()
+                    if (parsed == null || parsed !in min..max) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_invalid_number, min, max),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        false
+                    } else {
+                        true
+                    }
+                }
+            }
+        }
+
+        /** HH:mm preference for the scheduled-recording window. */
+        private fun setupTimePreference(key: String, default: String) {
+            findPreference<EditTextPreference>(key)?.apply {
+                summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
+                    normalizeClock(pref.text) ?: default
+                }
+                setOnBindEditTextListener { editText ->
+                    editText.inputType =
+                        InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
+                    if (editText.text.isNullOrBlank()) editText.setText(default)
+                }
+                setOnPreferenceChangeListener { _, newValue ->
+                    if (normalizeClock(newValue?.toString()) == null) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_invalid_time),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        false
+                    } else {
+                        true
+                    }
+                }
+            }
+        }
+
+        private fun normalizeClock(raw: String?): String? {
+            val match = Regex("^(\\d{1,2}):(\\d{2})$").find(raw?.trim().orEmpty()) ?: return null
+            val hour = match.groupValues[1].toIntOrNull() ?: return null
+            val minute = match.groupValues[2].toIntOrNull() ?: return null
+            if (hour !in 0..23 || minute !in 0..59) return null
+            return String.format(Locale.US, "%02d:%02d", hour, minute)
+        }
+
+        private fun updateRecordingModeVisibility(mode: String) {
+            val segmented = mode == MotionMonitor.MODE_CONTINUOUS || mode == MotionMonitor.MODE_SCHEDULED
+            findPreference<Preference>("recording_segment_minutes")?.isVisible = segmented
+            val scheduled = mode == MotionMonitor.MODE_SCHEDULED
+            findPreference<Preference>(ScheduledRecordingPolicy.PREF_START)?.isVisible = scheduled
+            findPreference<Preference>(ScheduledRecordingPolicy.PREF_END)?.isVisible = scheduled
         }
 
         /** Summary for the storage preference: the chosen folder name or the default path. */

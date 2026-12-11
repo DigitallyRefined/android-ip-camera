@@ -9,6 +9,20 @@
         <item>en</item>
         <item>zh-Hans</item>
     </string-array>
+    <string-array name="recording_mode_entries">
+        <item>@string/pref_recording_mode_off</item>
+        <item>@string/pref_recording_mode_always_on</item>
+        <item>@string/pref_recording_mode_motion</item>
+        <item>@string/pref_recording_mode_continuous</item>
+        <item>@string/pref_recording_mode_scheduled</item>
+    </string-array>
+    <string-array name="recording_mode_values" translatable="false">
+        <item>off</item>
+        <item>always_on</item>
+        <item>motion</item>
+        <item>continuous</item>
+        <item>scheduled</item>
+    </string-array>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>
@@ -30,6 +44,8 @@
     <string name="notification_motion_text">Android IP Camera saw movement</string>
     <string name="notification_motion_title">Motion detected</string>
     <string name="notification_permission_required">Notification permissions are required for the camera server to function</string>
+    <string name="notification_recording_channel">Recording problems</string>
+    <string name="notification_recording_title">Recording stopped</string>
     <string name="notification_relaunch_allow_full_screen">Allow full-screen notifications</string>
     <string name="notification_relaunch_channel">Resume after update</string>
     <string name="notification_relaunch_channel_description">Shown after an update so the camera can come back</string>
@@ -54,6 +70,7 @@
     <string name="pref_custom_certificate_summary">Select your own certificate</string>
     <string name="pref_disconnect_associate">Disconnect &amp; disassociate</string>
     <string name="pref_disconnect_associate_summary">Disconnect and delete public URL</string>
+    <string name="pref_device_safety_category">Device Safety</string>
     <string name="pref_enable_auth">Enable Authentication</string>
     <string name="pref_enable_auth_summary">Require username/password to access the stream</string>
     <string name="pref_enable_onvif">Enable ONVIF</string>
@@ -71,6 +88,8 @@
     <string name="pref_listen_interface">Listen Interface</string>
     <string name="pref_listen_interface_summary">Interface all servers listen on (default: all interfaces)</string>
     <string name="pref_not_set">Not set</string>
+    <string name="pref_notify_on_motion">Notify on motion</string>
+    <string name="pref_notify_on_motion_summary">Send ONVIF motion and phone notifications in the selected camera mode</string>
     <string name="pref_onvif_name">ONVIF Camera Name</string>
     <string name="pref_onvif_name_summary">Name shown to ONVIF clients (default: device model)</string>
     <string name="pref_onvif_port">ONVIF Port</string>
@@ -80,9 +99,26 @@
     <string name="pref_opentunnel_enable_summary">Allow remote access through an OpenTunnel server</string>
     <string name="pref_opentunnel_server">OpenTunnel Server</string>
     <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
+    <string name="pref_overheat_pause">Pause streaming at battery temperature</string>
+    <string name="pref_overheat_pause_summary">Stop streaming, recording and the camera at this battery temperature (°C). Recording resumes after the battery cools by 3 °C. Set 0 to disable.</string>
     <string name="pref_password">Password</string>
     <string name="pref_recording_category">Recording</string>
+    <string name="pref_recording_mode">Camera mode</string>
+    <string name="pref_recording_mode_always_on">Camera always on</string>
+    <string name="pref_recording_mode_continuous">Continuous recording</string>
+    <string name="pref_recording_mode_motion">Record on event</string>
+    <string name="pref_recording_mode_off">On demand</string>
+    <string name="pref_recording_mode_scheduled">Scheduled recording</string>
+    <string name="pref_recording_mode_summary">Choose when the camera runs and when automatic clips are recorded</string>
+    <string name="pref_recording_schedule_end">Schedule end</string>
+    <string name="pref_recording_schedule_end_summary">Local time the scheduled window closes (default: 06:00)</string>
+    <string name="pref_recording_schedule_start">Schedule start</string>
+    <string name="pref_recording_schedule_start_summary">Local time the scheduled window opens (default: 22:00)</string>
+    <string name="pref_recording_segment_minutes">Continuous clip length</string>
+    <string name="pref_recording_segment_minutes_summary">Length of each continuous clip in minutes (1–120, default: 5)</string>
     <string name="pref_recording_storage">Recording Storage Location</string>
+    <string name="pref_recording_storage_limit">Delete oldest clips at</string>
+    <string name="pref_recording_storage_limit_summary">Storage usage percentage that triggers cleanup (50–99, default: 90)</string>
     <string name="pref_recording_storage_summary">Recordings are saved to Movies/AndroidIPCamera on the internal storage. Tap to pick a different folder, for example on an SD card.</string>
     <string name="pref_register">Register</string>
     <string name="pref_register_summary">Create a public tunnel and connect</string>
@@ -119,6 +155,12 @@
     <string name="settings_certificate_valid">Certificate configuration is valid</string>
     <string name="settings_enter_certificate_password">Enter certificate password</string>
     <string name="settings_enter_new_password">Enter new password</string>
+    <string name="settings_invalid_number">Enter a number in this range: %1$d–%2$d</string>
+    <string name="settings_invalid_time">Enter a time as HH:mm (for example 22:00)</string>
+    <string name="settings_minutes_value">%1$d min</string>
+    <string name="settings_percent_value">%1$d%%</string>
+    <string name="settings_temperature_disabled">Disabled</string>
+    <string name="settings_temperature_value">%1$d °C</string>
     <string name="settings_full_screen_permission_allow">Open settings</string>
     <string name="settings_full_screen_permission_message">Android IP Camera needs to reopen after a background update to restore the camera. Allow full-screen notifications so it can do this automatically.</string>
     <string name="settings_full_screen_permission_title">Allow full-screen notifications?</string>

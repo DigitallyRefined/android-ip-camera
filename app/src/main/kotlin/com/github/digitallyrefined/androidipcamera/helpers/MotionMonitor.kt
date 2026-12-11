@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import java.util.Locale
 
@@ -124,6 +125,36 @@ class MotionMonitor(
          */
         fun legacyNotifyDefault(rawMode: String?, mode: String): Boolean =
             isLegacyNotifyMode(rawMode) || mode == MODE_MOTION || mode == MODE_CONTINUOUS
+
+        /**
+         * Stores a recording-mode change shared by the web UI and the Android settings window.
+         * Motion clips forces notifications on, On demand forces them off, and the other modes
+         * keep whatever the independent Notify on motion switch says. Returns the canonical mode,
+         * or null when [raw] is not a known mode.
+         */
+        fun saveMode(context: Context, raw: String?): String? {
+            val mode = normalizeMode(raw) ?: return null
+            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+            val storedNotify = if (prefs.contains(PREF_NOTIFY)) {
+                prefs.getBoolean(PREF_NOTIFY, false)
+            } else {
+                legacyNotifyDefault(prefs.getString(PREF_MODE, null), mode)
+            }
+            val notify = when {
+                mode == MODE_OFF -> false
+                mode == MODE_MOTION -> true
+                isLegacyNotifyMode(raw) -> true
+                else -> storedNotify
+            }
+            prefs.edit {
+                putString(PREF_MODE, mode)
+                putBoolean(PREF_ENABLED, mode != MODE_OFF)
+                putBoolean(PREF_NOTIFY, notify)
+                // Notifications are delivered over ONVIF, matching the web control panel.
+                if (notify) putBoolean(OnvifConfig.PREF_ENABLED, true)
+            }
+            return mode
+        }
 
         /**
          * The stored mode, with a one-time migration from the old Record on Motion checkbox:
