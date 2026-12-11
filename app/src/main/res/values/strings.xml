@@ -9,20 +9,6 @@
         <item>en</item>
         <item>zh-Hans</item>
     </string-array>
-    <string-array name="recording_mode_entries">
-        <item>@string/pref_recording_mode_off</item>
-        <item>@string/pref_recording_mode_always_on</item>
-        <item>@string/pref_recording_mode_motion</item>
-        <item>@string/pref_recording_mode_continuous</item>
-        <item>@string/pref_recording_mode_scheduled</item>
-    </string-array>
-    <string-array name="recording_mode_values" translatable="false">
-        <item>off</item>
-        <item>always_on</item>
-        <item>motion</item>
-        <item>continuous</item>
-        <item>scheduled</item>
-    </string-array>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>
@@ -68,9 +54,9 @@
     <string name="pref_certificate_password_summary">Optional password for the TLS certificate</string>
     <string name="pref_custom_certificate">Custom TLS Certificate</string>
     <string name="pref_custom_certificate_summary">Select your own certificate</string>
+    <string name="pref_device_safety_category">Device Safety</string>
     <string name="pref_disconnect_associate">Disconnect &amp; disassociate</string>
     <string name="pref_disconnect_associate_summary">Disconnect and delete public URL</string>
-    <string name="pref_device_safety_category">Device Safety</string>
     <string name="pref_enable_auth">Enable Authentication</string>
     <string name="pref_enable_auth_summary">Require username/password to access the stream</string>
     <string name="pref_enable_onvif">Enable ONVIF</string>
@@ -140,6 +126,20 @@
     <string name="pref_tunnel_status">Tunnel Status</string>
     <string name="pref_tunnel_status_summary">Not registered</string>
     <string name="pref_username">Username</string>
+    <string-array name="recording_mode_entries">
+        <item>@string/pref_recording_mode_off</item>
+        <item>@string/pref_recording_mode_always_on</item>
+        <item>@string/pref_recording_mode_motion</item>
+        <item>@string/pref_recording_mode_continuous</item>
+        <item>@string/pref_recording_mode_scheduled</item>
+    </string-array>
+    <string-array name="recording_mode_values" translatable="false">
+        <item>off</item>
+        <item>always_on</item>
+        <item>motion</item>
+        <item>continuous</item>
+        <item>scheduled</item>
+    </string-array>
     <string name="settings">Settings</string>
     <string name="settings_all_interfaces">All interfaces</string>
     <string name="settings_cancel">Cancel</string>
@@ -155,15 +155,12 @@
     <string name="settings_certificate_valid">Certificate configuration is valid</string>
     <string name="settings_enter_certificate_password">Enter certificate password</string>
     <string name="settings_enter_new_password">Enter new password</string>
-    <string name="settings_invalid_number">Enter a number in this range: %1$d–%2$d</string>
-    <string name="settings_invalid_time">Enter a time as HH:mm (for example 22:00)</string>
-    <string name="settings_minutes_value">%1$d min</string>
-    <string name="settings_percent_value">%1$d%%</string>
-    <string name="settings_temperature_disabled">Disabled</string>
-    <string name="settings_temperature_value">%1$d °C</string>
     <string name="settings_full_screen_permission_allow">Open settings</string>
     <string name="settings_full_screen_permission_message">Android IP Camera needs to reopen after a background update to restore the camera. Allow full-screen notifications so it can do this automatically.</string>
     <string name="settings_full_screen_permission_title">Allow full-screen notifications?</string>
+    <string name="settings_invalid_number">Enter a number in this range: %1$d–%2$d</string>
+    <string name="settings_invalid_time">Enter a time as HH:mm (for example 22:00)</string>
+    <string name="settings_minutes_value">%1$d min</string>
     <string name="settings_onvif_port_differs_rtsp">ONVIF port must differ from the RTSP port</string>
     <string name="settings_onvif_port_differs_streaming">ONVIF port must differ from the streaming port</string>
     <string name="settings_opentunnel_connect">Connect</string>
@@ -181,6 +178,7 @@
     <string name="settings_opentunnel_unavailable">Unavailable</string>
     <string name="settings_opentunnel_url_invalid">Enter an http(s) server URL such as https://opentunnel.xyz</string>
     <string name="settings_password_invalid">Password must be 8–128 characters with uppercase, lowercase, and number</string>
+    <string name="settings_percent_value">%1$d%%</string>
     <string name="settings_port_blocked_by_browser">Port %1$d is blocked by web browsers (ERR_UNSAFE_PORT). Try another port such as 4444, 8080, or 8443.</string>
     <string name="settings_port_invalid">Port must be between 1 and 65535</string>
     <string name="settings_port_used_by_onvif">Port is already used by the ONVIF server</string>
@@ -198,6 +196,8 @@
     <string name="settings_select_recording_folder">Select recording folder</string>
     <string name="settings_select_tls_certificate">Select TLS Certificate</string>
     <string name="settings_server_restarting">Server restarting…</string>
+    <string name="settings_temperature_disabled">Disabled</string>
+    <string name="settings_temperature_value">%1$d °C</string>
     <string name="settings_thank_you_donation">Thank you for your donation!</string>
     <string name="settings_username_invalid">Username must be 1–50 characters, letters/numbers/hyphens/underscores only</string>
     <string name="share_tunnel_url">Share tunnel URL</string>
