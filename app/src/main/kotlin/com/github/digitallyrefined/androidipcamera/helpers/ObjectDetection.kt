@@ -4,19 +4,24 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageFormat
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import androidx.preference.PreferenceManager
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
+import org.tensorflow.lite.DataType
+import org.tensorflow.lite.Interpreter
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** One camera frame retained for object detection (NV21 or a still JPEG). */
 class AnalysisFrame(
@@ -141,12 +146,11 @@ object DetectionClassPolicy {
 }
 
 /**
- * MediaPipe EfficientDet-Lite0 object detector. Runs on a caller-owned worker; a missing model,
+ * LiteRT EfficientDet-Lite0 object detector. Runs on a caller-owned worker; a missing model,
  * a broken init or an inference error is reported as [Classification.Unavailable] so the caller
  * can fail open and never lose an alert.
  */
 class ObjectDetectionEngine(
-    private val context: Context,
     private val modelFileProvider: () -> File?,
 ) {
     sealed interface Classification {
@@ -154,75 +158,180 @@ class ObjectDetectionEngine(
         data object Unavailable : Classification
     }
 
+    private class Session(
+        val interpreter: Interpreter,
+        val input: ByteBuffer,
+        val outputs: Map<Int, ByteBuffer>,
+        val countIndex: Int,
+        val scoresIndex: Int,
+        val classesIndex: Int,
+    )
+
     private val lock = Any()
     private val initStarted = AtomicBoolean(false)
-    private var detector: ObjectDetector? = null
+    private var session: Session? = null
     private var initFailed = false
     @Volatile private var closed = false
     private var lastWarnMs = 0L
 
     fun classify(frame: AnalysisFrame): Classification {
         if (closed) return Classification.Unavailable
-        val detector = detectorOrNull() ?: return Classification.Unavailable
-        val bitmap = try {
+        val session = sessionOrNull() ?: return Classification.Unavailable
+        val source = try {
             decodeScaled(frame)
         } catch (e: Exception) {
             warnOnce("Frame decode failed: ${e.message}")
             return Classification.Unavailable
         } ?: return Classification.Unavailable
+        val bitmap = try {
+            letterbox(source, INPUT_SIZE)
+        } catch (e: Exception) {
+            source.recycle()
+            warnOnce("Frame resize failed: ${e.message}")
+            return Classification.Unavailable
+        }
         return try {
-            val image = BitmapImageBuilder(bitmap).build()
-            val detections = detector.detect(image).detections().flatMap { found ->
-                found.categories()
-                    .filter { !it.categoryName().isNullOrBlank() }
-                    .map { c ->
-                        DetectionClassPolicy.Detection(
-                            label = c.categoryName().lowercase(),
-                            score = c.score(),
-                        )
-                    }
-            }
-            Classification.Success(detections)
+            fillInput(session.input, bitmap)
+            session.input.rewind()
+            session.outputs.values.forEach { it.rewind() }
+            session.interpreter.runForMultipleInputsOutputs(
+                arrayOf<Any>(session.input),
+                session.outputs,
+            )
+            decodeDetections(session)
         } catch (e: Exception) {
             warnOnce("Inference failed: ${e.message}")
             Classification.Unavailable
         } finally {
             bitmap.recycle()
+            source.recycle()
         }
     }
 
     fun close() {
         closed = true
         synchronized(lock) {
-            detector?.close()
-            detector = null
+            session?.interpreter?.close()
+            session = null
         }
     }
 
-    private fun detectorOrNull(): ObjectDetector? {
+    private fun sessionOrNull(): Session? {
         if (initFailed) return null
-        synchronized(lock) { detector?.let { return it } }
+        synchronized(lock) { session?.let { return it } }
         if (!initStarted.compareAndSet(false, true)) return null
         val model = modelFileProvider() ?: run {
             warnOnce("Detection model not downloaded yet; ML gate passes events through")
             initStarted.set(false)
             return null
         }
+        var interpreter: Interpreter? = null
         return try {
-            val options = ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetBuffer(readModelBuffer(model)).build())
-                .setRunningMode(RunningMode.IMAGE)
-                .setMaxResults(10)
-                .build()
-            val created = ObjectDetector.createFromOptions(context, options)
-            synchronized(lock) { detector = created }
-            Log.i(TAG, "ML object detector ready (${model.name})")
+            val createdInterpreter = Interpreter(
+                model,
+                Interpreter.Options()
+                    .setNumThreads(1)
+                    .setUseXNNPACK(true),
+            )
+            interpreter = createdInterpreter
+            createdInterpreter.allocateTensors()
+
+            val inputTensor = createdInterpreter.getInputTensor(0)
+            require(inputTensor.dataType() == DataType.UINT8) {
+                "unexpected object-detection input type ${inputTensor.dataType()}"
+            }
+            require(inputTensor.shape().contentEquals(INPUT_SHAPE)) {
+                "unexpected object-detection input shape ${inputTensor.shape().contentToString()}"
+            }
+
+            var countIndex = -1
+            var scoresIndex = -1
+            var classesIndex = -1
+            val outputs = LinkedHashMap<Int, ByteBuffer>()
+            for (i in 0 until createdInterpreter.getOutputTensorCount()) {
+                val tensor = createdInterpreter.getOutputTensor(i)
+                require(tensor.dataType() == DataType.FLOAT32) {
+                    "unexpected object-detection output type ${tensor.dataType()} for ${tensor.name()}"
+                }
+                val bytes = tensorBytes(tensor.numBytes(), tensor.shape(), tensor.dataType())
+                outputs[i] = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
+                when {
+                    tensor.name().endsWith(":0") -> countIndex = i
+                    tensor.name().endsWith(":1") -> scoresIndex = i
+                    tensor.name().endsWith(":2") -> classesIndex = i
+                }
+            }
+            // The EfficientDet graph emits [boxes, classes, scores, count] in this order.
+            if (countIndex < 0 || scoresIndex < 0 || classesIndex < 0) {
+                require(outputs.size >= 4) { "unexpected object-detection outputs" }
+                countIndex = 3
+                scoresIndex = 2
+                classesIndex = 1
+            }
+
+            val input = ByteBuffer.allocateDirect(inputTensor.numBytes())
+                .order(ByteOrder.nativeOrder())
+            val created = Session(createdInterpreter, input, outputs, countIndex, scoresIndex, classesIndex)
+            synchronized(lock) { session = created }
+            Log.i(TAG, "LiteRT object detector ready (${model.name})")
             created
         } catch (e: Throwable) {
+            interpreter?.close()
             initFailed = true
             warnOnce("Object detector unavailable (${e.javaClass.simpleName}: ${e.message}); gate disabled", e)
             null
         }
+    }
+
+    private fun decodeDetections(session: Session): Classification {
+        val scores = readFloats(session.outputs[session.scoresIndex]!!)
+        val classes = readFloats(session.outputs[session.classesIndex]!!)
+        val detected = readFloat(session.outputs[session.countIndex]!!, 0)
+            .toInt()
+            .coerceIn(0, min(scores.size, classes.size))
+        val detections = ArrayList<DetectionClassPolicy.Detection>(detected)
+        for (i in 0 until detected) {
+            val label = CocoLabels.labelFor(classes[i].toInt()) ?: continue
+            val score = scores[i]
+            if (score > 0f) {
+                detections += DetectionClassPolicy.Detection(label = label, score = score)
+            }
+        }
+        return Classification.Success(detections)
+    }
+
+    private fun fillInput(buffer: ByteBuffer, bitmap: Bitmap) {
+        val pixels = IntArray(INPUT_SIZE * INPUT_SIZE)
+        bitmap.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
+        buffer.rewind()
+        for (pixel in pixels) {
+            buffer.put(((pixel shr 16) and 0xFF).toByte())
+            buffer.put(((pixel shr 8) and 0xFF).toByte())
+            buffer.put((pixel and 0xFF).toByte())
+        }
+        buffer.rewind()
+    }
+
+    /**
+     * Fit the frame into the model input without stretching it, padding the unused area with
+     * black. This mirrors the aspect-preserving preprocessing used by the TFLite task examples.
+     */
+    private fun letterbox(source: Bitmap, size: Int): Bitmap {
+        val output = createBitmap(size, size)
+        val canvas = Canvas(output)
+        canvas.drawColor(Color.BLACK)
+        val scale = min(size.toFloat() / source.width, size.toFloat() / source.height)
+        val width = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (source.height * scale).roundToInt().coerceAtLeast(1)
+        val left = (size - width) / 2
+        val top = (size - height) / 2
+        canvas.drawBitmap(
+            source,
+            null,
+            Rect(left, top, left + width, top + height),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        return output
     }
 
     internal fun decodeScaled(frame: AnalysisFrame): Bitmap? {
@@ -241,17 +350,23 @@ class ObjectDetectionEngine(
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
-    private fun readModelBuffer(file: File): ByteBuffer {
-        file.inputStream().use { input ->
-            val buffer = ByteBuffer.allocateDirect(file.length().toInt())
-            val channel = java.nio.channels.Channels.newChannel(input)
-            while (buffer.hasRemaining()) {
-                if (channel.read(buffer) == -1) break
-            }
-            if (buffer.hasRemaining()) throw IllegalStateException("model truncated")
-            buffer.rewind()
-            return buffer
-        }
+    private fun readFloat(buffer: ByteBuffer, index: Int): Float {
+        buffer.rewind()
+        return buffer.asFloatBuffer().get(index)
+    }
+
+    private fun readFloats(buffer: ByteBuffer): FloatArray {
+        buffer.rewind()
+        val floats = buffer.asFloatBuffer()
+        val values = FloatArray(floats.remaining())
+        floats.get(values)
+        return values
+    }
+
+    private fun tensorBytes(numBytes: Int, shape: IntArray, type: DataType): Int {
+        if (numBytes > 0) return numBytes
+        val elements = shape.fold(1) { total, dimension -> total * dimension }
+        return elements * type.byteSize()
     }
 
     private fun warnOnce(message: String, error: Throwable? = null) {
@@ -263,5 +378,7 @@ class ObjectDetectionEngine(
 
     companion object {
         private const val TAG = "ObjectDetection"
+        private const val INPUT_SIZE = 320
+        private val INPUT_SHAPE = intArrayOf(1, INPUT_SIZE, INPUT_SIZE, 3)
     }
 }

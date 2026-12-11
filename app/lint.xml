@@ -21,4 +21,14 @@
         <ignore regexp=".*lifecycle-runtime.*lint\.jar" />
     </issue>
 
+    <!--
+      LiteRT 2.0.0 through 2.4.x pull com.google.android.play:ai-delivery, which
+      brings Play Core and Play services into the APK. Stay on 1.4.2 until 2.5.0
+      publishes the Play-free artifacts; see .github/dependabot.yml. Only suppress
+      those blocked versions so a 2.5.0+ release still surfaces here.
+    -->
+    <issue id="NewerVersionAvailable">
+        <ignore regexp="com\.google\.ai\.edge\.litert:litert.*2\.[0-4]\." />
+    </issue>
+
 </lint>

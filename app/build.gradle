@@ -385,8 +385,9 @@ dependencies {
     implementation 'org.bouncycastle:bcpkix-jdk15on:1.70'
 
     // On-device ML object detection (EfficientDet-Lite0) and sound classification (YAMNet).
-    implementation 'com.google.mediapipe:tasks-vision:1.2.3'
-    implementation 'com.google.mediapipe:tasks-audio:1.2.3'
+    // LiteRT 1.4.2 is the last Play-free standalone runtime; LiteRT 2.x pulls Play AI
+    // Delivery until 2.5.0. See .github/dependabot.yml and app/lint.xml before bumping.
+    implementation 'com.google.ai.edge.litert:litert:1.4.2'
 
     // Background FTP upload of finished recordings.
     implementation 'androidx.work:work-runtime-ktx:2.11.2'
