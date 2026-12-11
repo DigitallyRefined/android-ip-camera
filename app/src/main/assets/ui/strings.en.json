@@ -340,6 +340,7 @@
   "stream.noiseOff": "Off",
   "stream.noiseReduction": "Noise Reduction",
   "stream.osd": "Text Overlay (OSD)",
+  "stream.osdBackgroundAlpha": "Background opacity",
   "stream.osdBattery": "Battery",
   "stream.osdBurn": "Burn status text into the video",
   "stream.osdCameraName": "Camera name",

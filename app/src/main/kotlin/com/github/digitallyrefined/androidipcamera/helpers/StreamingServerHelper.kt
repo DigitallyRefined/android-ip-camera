@@ -2088,6 +2088,7 @@ class StreamingServerHelper(
                     put("temperature", settings.osd.temperature)
                     put("cameraName", settings.osd.cameraNameEnabled)
                     put("name", settings.osd.cameraName)
+                    put("backgroundAlpha", settings.osd.backgroundAlpha)
                 })
                 put("overheatPauseC", settings.overheatPauseC)
                 put("maskingEnabled", settings.maskingEnabled)
