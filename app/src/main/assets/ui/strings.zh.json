@@ -405,5 +405,6 @@
   "unit.mbps": "{{value}} Mbps",
   "unit.ms": "{{value}} 毫秒",
   "unit.seconds": "{{value}} 秒",
-  "unit.secondsShort": "{{value}}秒"
+  "unit.secondsShort": "{{value}}秒",
+  "viewOnly.notice": "只读访问：仅可调整当前浏览器的播放设置。"
 }

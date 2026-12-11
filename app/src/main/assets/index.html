@@ -696,6 +696,17 @@
       display: inline-block;
       flex-shrink: 0;
     }
+
+    /* View-only accounts only get browser-local playback controls plus the read-only
+       recordings browser. The server also refuses every admin API call, so this is
+       presentation only. */
+    html.view-only #tabCameraBtn,
+    html.view-only #tabCamera,
+    html.view-only #recordSettingsBtn,
+    html.view-only #recordSettingsPanel,
+    html.view-only #adminStreamSettings {
+      display: none !important;
+    }
   </style>
 </head>
 
@@ -1020,6 +1031,11 @@
               <input type='range' id='avDelay' min='0' max='5' step='0.1' value='2.5'>
             </div>
 
+            <div id="viewOnlyNotice" class="hint"
+              style="display:none; margin:12px 0 0; font-size:12px; color:#e0a040"
+              data-i18n="viewOnly.notice"></div>
+
+            <div id="adminStreamSettings">
             <p class="group-title" data-i18n="stream.mainStream"></p>
 
             <label for="resolutionSelect" data-i18n="stream.resolution"></label>
@@ -1213,6 +1229,7 @@
               <span style="vertical-align:middle;" data-i18n="stream.ecoIdle"></span>
             </label>
             <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.ecoIdleHint"></div>
+            </div>
           </div>
         </div>
 
@@ -1550,6 +1567,10 @@
 
   <script>
     const getElById = (id) => document.getElementById(id);
+    // Set by the server for the view-only account (and repeated in /info.json). Keeping the
+    // decision here means hidden controls cannot accidentally send a server-changing request.
+    let viewOnlyMode = !!window.__VIEW_ONLY__;
+    let viewOnlyApplied = false;
 
     // ---- Localization ----
     // The server selects ui/strings.json from the app's current Android language, so the page
@@ -1698,12 +1719,13 @@
     })();
 
     function showTab(name) {
+      if (viewOnlyMode && name !== 'stream' && name !== 'recordings') name = 'stream';
       const tabs = {
         camera: { pane: 'tabCamera', button: 'tabCameraBtn' },
         stream: { pane: 'tabStream', button: 'tabStreamBtn' },
         recordings: { pane: 'tabRecordings', button: 'tabRecordingsBtn' },
       };
-      const activeTab = tabs[name] ? name : 'camera';
+      const activeTab = tabs[name] ? name : (viewOnlyMode ? 'stream' : 'camera');
 
       Object.entries(tabs).forEach(([key, ids]) => {
         const active = key === activeTab;
@@ -1728,6 +1750,22 @@
       }
       updateAutoNightPolling();
       updateCameraBackendPolling();
+    }
+
+    // Show only the browser playback group for the view-only account. CSS hides the rest as soon
+    // as the injected class is present; this also prevents hidden feature code from starting.
+    function applyViewOnlyMode() {
+      if (!viewOnlyMode) return;
+      document.documentElement.classList.add('view-only');
+      if (viewOnlyApplied) return;
+      viewOnlyApplied = true;
+
+      const notice = getElById('viewOnlyNotice');
+      if (notice) notice.style.display = '';
+
+      // The recordings browser is read-only: the file page hides its delete buttons and the
+      // server refuses DELETE requests from this account.
+      showTab('stream');
     }
 
     function toggleRecordSettings(forceOpen) {
@@ -2556,6 +2594,9 @@
 
     // Centralized control sender used by data-control bindings and ad-hoc actions.
     function sendControl(param, val) {
+      // View-only accounts may only change browser-local playback, so never send a control
+      // request for them even if a hidden feature calls this function.
+      if (viewOnlyMode) return Promise.resolve();
       try {
         // Update local UI state immediately so the client reflects server-side
         // changes without needing to re-fetch /info.json.
@@ -3077,6 +3118,7 @@
     }
 
     function updateAutoNightPolling() {
+      if (viewOnlyMode) return;
       const active = autoNightModeValue !== 'off';
       if (!active) {
         stopAutoNightPolling();
@@ -5347,7 +5389,7 @@
     }
 
     function updateCameraBackendPolling() {
-      if (!cameraBackendControlsVisible()) {
+      if (viewOnlyMode || !cameraBackendControlsVisible()) {
         if (cameraBackendPollTimer) {
           clearInterval(cameraBackendPollTimer);
           cameraBackendPollTimer = null;
@@ -5735,6 +5777,10 @@
       return fetch('/info.json')
         .then(res => res.json())
         .then(data => {
+          if (data.viewOnly === true) {
+            viewOnlyMode = true;
+            applyViewOnlyMode();
+          }
           cameraList = Array.isArray(data.cameras) ? data.cameras : [];
           // Visibility of the Substream section follows the RTSP setting even on periodic polls.
           applySubstreamSettings(data.settings);
@@ -6143,6 +6189,8 @@
         }
       });
     }
+
+    applyViewOnlyMode();
   </script>
 </body>
 

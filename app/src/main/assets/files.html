@@ -166,6 +166,7 @@
     <script>
       const rowsEl = document.getElementById('rows');
       const breadcrumbEl = document.getElementById('breadcrumb');
+      const readOnly = !!window.__READ_ONLY__;
       let currentDir = '';
 
       function formatSize(bytes) {
@@ -318,15 +319,17 @@
                 downloadFile(joinPath(currentDir, entry.name), entry.name);
               delTd.appendChild(downloadBtn);
             }
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.title = 'Delete';
-            btn.setAttribute('aria-label', 'Delete ' + entry.name);
-            btn.dataset.path = joinPath(currentDir, entry.name);
-            btn.dataset.isDirectory = entry.isDirectory ? '1' : '';
-            btn.onclick = () => deleteEntry(btn);
-            btn.innerHTML = FILE_ICONS.trash;
-            delTd.appendChild(btn);
+            if (!readOnly) {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.title = 'Delete';
+              btn.setAttribute('aria-label', 'Delete ' + entry.name);
+              btn.dataset.path = joinPath(currentDir, entry.name);
+              btn.dataset.isDirectory = entry.isDirectory ? '1' : '';
+              btn.onclick = () => deleteEntry(btn);
+              btn.innerHTML = FILE_ICONS.trash;
+              delTd.appendChild(btn);
+            }
 
             tr.append(nameTd, sizeTd, dateTd, delTd);
             rowsEl.appendChild(tr);

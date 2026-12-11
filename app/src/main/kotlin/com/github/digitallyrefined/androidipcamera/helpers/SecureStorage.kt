@@ -29,6 +29,8 @@ class SecureStorage(context: Context) {
         // Keys for sensitive data
         const val KEY_USERNAME = "secure_username"
         const val KEY_PASSWORD = "secure_password"
+        const val KEY_VIEW_ONLY_USERNAME = "secure_view_only_username"
+        const val KEY_VIEW_ONLY_PASSWORD = "secure_view_only_password"
         const val KEY_CERT_PASSWORD = "secure_cert_password"
         const val KEY_JWT_SECRET = "secure_jwt_secret"
         const val KEY_FTP_PASSWORD = "secure_ftp_password"

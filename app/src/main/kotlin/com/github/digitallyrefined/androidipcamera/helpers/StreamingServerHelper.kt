@@ -82,6 +82,44 @@ internal fun streamingStatusJson(
     put("mode", live.mode)
 }.toString()
 
+/**
+ * Routes a view-only account may use. Everything else is refused before it can reach a handler,
+ * so a viewer cannot change server settings, recordings or any other shared state. The root page
+ * is matched without a query string: all `/?key=value` requests are control commands.
+ */
+private val VIEW_ONLY_ALLOWED_PATHS = setOf(
+    "/ui/strings.json",
+    "/info.json",
+    "/video/mjpeg",
+    "/video/h264",
+    "/audio",
+    "/audio/raw",
+    "/record/status",
+)
+
+internal fun viewOnlyAllowsRequest(httpMethod: String, uri: String): Boolean {
+    val path = uri.substringBefore('?')
+
+    // Recordings may be browsed, played and downloaded. HEAD is needed for byte-range media
+    // probes; DELETE is refused here and again inside FileManager.
+    val isFileRoute = path == "/files" || path == "/files.json" || path.startsWith("/files/")
+    if (isFileRoute) {
+        return when {
+            path == "/files.json" -> httpMethod == "GET" // ?dir=... selects the folder
+            path == "/files" -> httpMethod == "GET"
+            httpMethod == "GET" || httpMethod == "HEAD" -> true
+            else -> false
+        }
+    }
+
+    if (httpMethod != "GET") return false
+    if (uri == "/" || uri == "") return true
+    // Snapshot may carry a read-only ?camera=<id> selector.
+    if (path == "/video/snapshot") return true
+    if (uri.contains("?")) return false
+    return path in VIEW_ONLY_ALLOWED_PATHS
+}
+
 class StreamingServerHelper(
     private val context: Context,
     private val streamPort: Int = 4444,
@@ -603,10 +641,15 @@ class StreamingServerHelper(
             val secureStorage = SecureStorage(context)
             val rawUsername = secureStorage.getSecureString(SecureStorage.KEY_USERNAME, "") ?: ""
             val rawPassword = secureStorage.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: ""
+            val rawViewOnlyUsername =
+                secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, "") ?: ""
+            val rawViewOnlyPassword =
+                secureStorage.getSecureString(SecureStorage.KEY_VIEW_ONLY_PASSWORD, "") ?: ""
 
             // Check if authentication is enabled
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
             val enableAuth = prefs.getBoolean("enable_auth", true)
+            val viewOnlyEnabled = prefs.getBoolean("view_only_enabled", false)
 
             // Validate stored credentials if auth is enabled
             val username = if (enableAuth) {
@@ -616,6 +659,16 @@ class StreamingServerHelper(
             }
             val password = if (enableAuth) {
                 InputValidator.validatePassword(rawPassword)
+            } else {
+                null
+            }
+            val viewOnlyUsername = if (enableAuth && viewOnlyEnabled) {
+                InputValidator.validateAndSanitizeUsername(rawViewOnlyUsername)
+            } else {
+                null
+            }
+            val viewOnlyPassword = if (enableAuth && viewOnlyEnabled) {
+                InputValidator.validatePassword(rawViewOnlyPassword)
             } else {
                 null
             }
@@ -655,6 +708,7 @@ class StreamingServerHelper(
                 name.equals("Authorization", ignoreCase = true) && value.startsWith("Basic ", ignoreCase = true)
             }
 
+            var isViewOnly = false
             if (enableAuth) {
                 if (authHeaderPair == null) {
                     // Rate limiting ONLY applies to unauthenticated requests
@@ -706,7 +760,27 @@ class StreamingServerHelper(
                     return
                 }
 
-                if (providedAuth != "$username:$password") {
+                val adminCredentials = "$username:$password"
+                // A view-only login may read the stream but never change shared server state.
+                // Require a complete, valid pair and never treat the admin pair as view-only.
+                val viewOnlyCredentials = if (
+                    viewOnlyUsername != null && viewOnlyUsername.isNotEmpty() &&
+                    viewOnlyPassword != null && viewOnlyPassword.isNotEmpty()
+                ) {
+                    "$viewOnlyUsername:$viewOnlyPassword"
+                } else {
+                    null
+                }
+
+                if (providedAuth == adminCredentials) {
+                    isViewOnly = false
+                } else if (
+                    viewOnlyCredentials != null &&
+                    viewOnlyCredentials != adminCredentials &&
+                    providedAuth == viewOnlyCredentials
+                ) {
+                    isViewOnly = true
+                } else {
                     // Rate limiting ONLY applies to failed authentication attempts
                     if (isRateLimited(clientIp)) {
                         writeFixedResponse(
@@ -729,6 +803,18 @@ class StreamingServerHelper(
                 }
             }
 
+            // Reject view-only callers before the route handlers: even a read-looking query on
+            // `/` is a control command, and recordings/files/control endpoints are admin-only.
+            if (isViewOnly && !viewOnlyAllowsRequest(httpMethod, uri)) {
+                writeFixedResponse(
+                    writer, outputStream, "403 Forbidden", "text/plain",
+                    "Forbidden: view-only users can only watch the stream.\r\n"
+                )
+                try { socket.close() } catch (_: Exception) {}
+                onLog("SECURITY: View-only user denied $httpMethod $path")
+                return
+            }
+
             // Handle Control UI and Commands
             if (uri == "/" || uri == "") {
                 val htmlResponse = try {
@@ -736,8 +822,19 @@ class StreamingServerHelper(
                 } catch (e: Exception) {
                     "<html><body>Error loading interface.</body></html>"
                 }
+                // Tell the page to hide every admin control before its own script runs, avoiding
+                // a flash of settings the viewer cannot use. /info.json repeats the flag.
+                val page = if (isViewOnly) {
+                    htmlResponse.replace(
+                        "</head>",
+                        "<script>window.__VIEW_ONLY__=true;" +
+                            "document.documentElement.classList.add('view-only');</script></head>"
+                    )
+                } else {
+                    htmlResponse
+                }
 
-                writeFixedResponse(writer, outputStream, "200 OK", "text/html; charset=utf-8", htmlResponse)
+                writeFixedResponse(writer, outputStream, "200 OK", "text/html; charset=utf-8", page)
                 try { socket.close() } catch (_: Exception) {}
                 return
             }
@@ -849,7 +946,10 @@ class StreamingServerHelper(
             }
 
             // ---- Recorded files endpoints (Movies/AndroidIPCamera or the custom folder) ----
-            if (fileManager.handleRequest(httpMethod, path, uri, headers, writer, outputStream)) {
+            if (fileManager.handleRequest(
+                    httpMethod, path, uri, headers, writer, outputStream, readOnly = isViewOnly
+                )
+            ) {
                 try { socket.close() } catch (_: Exception) {}
                 return
             }
@@ -1043,7 +1143,7 @@ class StreamingServerHelper(
             }
 
             if (path == "/info.json") {
-                val info = buildDeviceInfo()
+                val info = buildDeviceInfo(viewOnly = isViewOnly)
                 writeFixedResponse(writer, outputStream, "200 OK", "application/json", info.toJsonString())
                 try { socket.close() } catch (_: Exception) {}
                 return
@@ -1780,8 +1880,11 @@ class StreamingServerHelper(
         val temperatureC: Double?,
         val settings: StreamSettings,
         val perCameraSettings: Map<String, Map<String, String>> = emptyMap(),
+        /** True when the request authenticated with the view-only account. */
+        val viewOnly: Boolean = false,
     ) {
         fun toJsonString(): String = JSONObject().apply {
+            put("viewOnly", viewOnly)
             put("cameras", JSONArray().apply {
                 cameras.forEach { camera ->
                     put(JSONObject().apply {
@@ -2004,7 +2107,7 @@ class StreamingServerHelper(
         }.toString()
     }
 
-    private fun buildDeviceInfo(): DeviceInfo {
+    private fun buildDeviceInfo(viewOnly: Boolean = false): DeviceInfo {
         val context = context
         val idle = clients.isEmpty() && h264Clients.isEmpty() && !cameraBusy()
         val cameraList = buildCameraInfoList(idle)
@@ -2123,6 +2226,7 @@ class StreamingServerHelper(
             temperatureC = getTemperatureC(),
             settings = getStreamSettings(cameraList),
             perCameraSettings = perCamera,
+            viewOnly = viewOnly,
         )
     }
 

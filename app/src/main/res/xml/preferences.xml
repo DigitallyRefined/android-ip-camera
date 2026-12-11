@@ -36,6 +36,24 @@
             android:summary="@string/pref_not_set"
             android:defaultValue=""
             app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat
+            android:key="view_only_enabled"
+            android:title="@string/pref_view_only_enabled"
+            android:summary="@string/pref_view_only_enabled_summary"
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
+        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
+            android:key="view_only_username"
+            android:title="@string/pref_view_only_username"
+            android:summary="@string/pref_not_set"
+            android:defaultValue=""
+            app:iconSpaceReserved="false" />
+        <com.github.digitallyrefined.androidipcamera.activities.PasswordEditTextPreference
+            android:key="view_only_password"
+            android:title="@string/pref_view_only_password"
+            android:summary="@string/pref_not_set"
+            android:defaultValue=""
+            app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
     <PreferenceCategory
