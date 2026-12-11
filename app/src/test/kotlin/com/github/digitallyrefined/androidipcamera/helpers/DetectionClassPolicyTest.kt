@@ -125,4 +125,19 @@ class DetectionClassPolicyTest {
         assertTrue(DetectionClassPolicy.filter(emptyList(), 10).isEmpty())
         assertTrue(DetectionClassPolicy.filter(detections(), 100).isEmpty())
     }
+
+    @Test
+    fun `face notifications are presence only and do not require the object model`() {
+        val facesOnly = MlNotificationConfig(faces = true)
+
+        assertTrue(facesOnly.classNotifications)
+        assertFalse(facesOnly.objectClassNotifications)
+        assertEquals(
+            listOf(MlNotificationConfig.FACE_LABEL),
+            facesOnly.notificationLabels(emptyList(), facePresent = true, minScorePercent = 100),
+        )
+        assertTrue(
+            facesOnly.notificationLabels(emptyList(), facePresent = false, minScorePercent = 0).isEmpty(),
+        )
+    }
 }

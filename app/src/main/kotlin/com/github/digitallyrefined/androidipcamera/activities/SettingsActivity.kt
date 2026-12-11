@@ -248,21 +248,6 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            // Configure TLS checkbox to hide/show certificate options
-            val tlsCheckbox = findPreference<androidx.preference.TwoStatePreference>("tls_enabled")
-            fun updateTlsVisibility(enabled: Boolean) {
-                findPreference<Preference>("certificate_path")?.isVisible = enabled
-                findPreference<EditTextPreference>("certificate_password")?.isVisible = enabled
-                findPreference<Preference>("test_certificate")?.isVisible = enabled
-            }
-            updateTlsVisibility(tlsCheckbox?.isChecked ?: true)
-            tlsCheckbox?.setOnPreferenceChangeListener { _, newValue ->
-                val enabled = newValue as Boolean
-                updateTlsVisibility(enabled)
-                restartStreamingServer()
-                true
-            }
-
             // Configure username (optional - defaults available)
             findPreference<EditTextPreference>("username")?.apply {
                 // Load current value from secure storage
@@ -397,7 +382,7 @@ class SettingsActivity : AppCompatActivity() {
                 setRtspOptionsVisible(isChecked)
                 setOnvifOptionsVisible(isChecked)
                 summaryProvider = Preference.SummaryProvider<androidx.preference.TwoStatePreference> {
-                    getString(R.string.pref_rtsp_summary, if (TlsHelper.isEnabled(requireContext())) "rtsps" else "rtsp")
+                    getString(R.string.pref_rtsp_summary, if (TlsHelper.isEnabled()) "rtsps" else "rtsp")
                 }
 
                 setOnPreferenceChangeListener { _, newValue ->

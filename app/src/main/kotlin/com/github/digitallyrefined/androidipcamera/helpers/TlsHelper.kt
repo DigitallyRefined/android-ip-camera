@@ -75,25 +75,18 @@ internal fun negotiateTlsProtocols(requested: List<String>, supported: Set<Strin
  */
 object TlsHelper {
     private const val TAG = "TlsHelper"
-    const val PREF_TLS_ENABLED = "tls_enabled"
     const val PREF_CERTIFICATE_PATH = "certificate_path"
     private const val BUILT_IN_CERTIFICATE = "personal_certificate.p12"
 
-    fun isEnabled(context: Context): Boolean {
-        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        // Default to enabled for backward compatibility with existing installs that never set it.
-        return prefs.getBoolean(PREF_TLS_ENABLED, true)
-    }
+    /** Camera streams, control endpoints, and credentials must never be served in cleartext. */
+    fun isEnabled(): Boolean = true
 
     /**
-     * Builds the TLS configuration shared by all listeners, or null when TLS is disabled.
-     * Throws when the certificate cannot be prepared, so callers can surface the error instead of
-     * silently serving plaintext.
+     * Builds the TLS configuration shared by all listeners. Throws when the certificate cannot be
+     * prepared, so callers can report the error instead of silently serving plaintext.
      */
     @Synchronized
-    fun serverConfig(context: Context, onLog: (String) -> Unit = {}): TlsServerConfig? {
-        if (!isEnabled(context)) return null
-
+    fun serverConfig(context: Context, onLog: (String) -> Unit = {}): TlsServerConfig {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val secureStorage = SecureStorage(context)
         val certificatePath = prefs.getString(PREF_CERTIFICATE_PATH, null)

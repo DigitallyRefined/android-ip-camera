@@ -1,6 +1,7 @@
 package com.github.digitallyrefined.androidipcamera.opentunnel
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.github.digitallyrefined.androidipcamera.helpers.SecureStorage
 import java.net.URI
@@ -8,6 +9,7 @@ import java.net.URI
 /** Preferences and security rules shared by the service, main screen, and Settings. */
 object OpenTunnelConfig {
     const val PREF_ENABLED = "opentunnel_enabled"
+    private const val PREF_OPT_IN_MIGRATION_DONE = "opentunnel_explicit_opt_in_migration_done"
     const val PREF_API_URL = "opentunnel_api_url"
     const val DEFAULT_API_URL = "https://opentunnel.xyz"
     const val PROFILE = "default"
@@ -21,7 +23,18 @@ object OpenTunnelConfig {
      */
     fun isEnabled(context: Context): Boolean =
         PreferenceManager.getDefaultSharedPreferences(context)
-            .getBoolean(PREF_ENABLED, true)
+            .getBoolean(PREF_ENABLED, false)
+
+    /** Disable legacy implicit tunnel defaults once; users can explicitly re-enable it in Settings. */
+    fun migrateToExplicitOptIn(context: Context) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        if (prefs.getBoolean(PREF_OPT_IN_MIGRATION_DONE, false)) return
+        prefs.edit {
+            putBoolean(PREF_ENABLED, false)
+            putBoolean(PREF_OPT_IN_MIGRATION_DONE, true)
+        }
+        OpenTunnelController.disconnect()
+    }
 
     fun apiUrl(context: Context): String {
         val raw = PreferenceManager.getDefaultSharedPreferences(context)

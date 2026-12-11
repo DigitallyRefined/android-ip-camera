@@ -511,7 +511,7 @@ class StreamingServerHelper(
                   }
                   if (!published) return@launch
 
-                  onLog("Server started on port $port (${if (tlsConfig != null) "HTTPS" else "HTTP"})")
+                  onLog("Server started on port $port (HTTPS)")
                   // Clear the starting flag now that server is running
                   synchronized(this@StreamingServerHelper) {
                       if (generation == serverGeneration) isStarting = false
@@ -1661,6 +1661,7 @@ class StreamingServerHelper(
         val mlPeople: Boolean,
         val mlAnimals: Boolean,
         val mlVehicles: Boolean,
+        val mlFaces: Boolean,
         val mlModelStatus: String,
         val mlModelProgress: Float,
         val mlLastLabels: List<String>,
@@ -1871,6 +1872,7 @@ class StreamingServerHelper(
                 put("mlPeople", settings.mlPeople)
                 put("mlAnimals", settings.mlAnimals)
                 put("mlVehicles", settings.mlVehicles)
+                put("mlFaces", settings.mlFaces)
                 put("mlModelStatus", settings.mlModelStatus)
                 put("mlModelProgress", settings.mlModelProgress)
                 put("mlLastLabels", JSONArray(settings.mlLastLabels))
@@ -2245,6 +2247,7 @@ class StreamingServerHelper(
             mlPeople = MlDetectionSettings.people(prefs),
             mlAnimals = MlDetectionSettings.animals(prefs),
             mlVehicles = MlDetectionSettings.vehicles(prefs),
+            mlFaces = MlDetectionSettings.faces(prefs),
             mlModelStatus = MlDetectionState.objectStatus(),
             mlModelProgress = MlDetectionState.objectProgress(),
             mlLastLabels = MlDetectionState.lastLabels,

@@ -55,8 +55,6 @@
     <string name="pref_enable_onvif">启用 ONVIF</string>
     <string name="pref_enable_onvif_summary">通过 ONVIF 发现广播本摄像头并响应 ONVIF 控制请求，适用于 UniFi Protect、Home Assistant 等 NVR</string>
     <string name="pref_enable_rtsp">启用 RTSP</string>
-    <string name="pref_enable_tls">启用 TLS/HTTPS</string>
-    <string name="pref_enable_tls_summary">Web 服务、RTSPS 和 ONVIF 共用同一份证书</string>
     <string name="pref_full_screen_notifications">全屏通知</string>
     <string name="pref_full_screen_notifications_summary">允许在后台更新后重新打开应用并恢复摄像头</string>
     <string name="pref_hide_sponsor">隐藏赞助按钮</string>
@@ -97,6 +95,8 @@
     <string name="pref_streaming_port_summary">网页与推流服务端口（默认：4444）</string>
     <string name="pref_test_certificate">测试证书配置</string>
     <string name="pref_test_certificate_summary">验证您的证书配置是否有效</string>
+    <string name="pref_tls_required">始终启用 TLS/HTTPS</string>
+    <string name="pref_tls_required_summary">摄像头视频、控制接口和密码不会通过未加密的 HTTP 提供。</string>
     <string name="pref_tunnel_status">隧道状态</string>
     <string name="pref_tunnel_status_summary">未注册</string>
     <string name="pref_username">用户名</string>

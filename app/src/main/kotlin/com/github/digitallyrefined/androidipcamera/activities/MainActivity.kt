@@ -42,6 +42,7 @@ import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 import com.github.digitallyrefined.androidipcamera.helpers.OnvifConfig
 import com.github.digitallyrefined.androidipcamera.helpers.RtspServer
+import com.github.digitallyrefined.androidipcamera.helpers.TlsHelper
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelConfig
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelController
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelStatus
@@ -162,6 +163,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OpenTunnelConfig.migrateToExplicitOptIn(this)
 
         // Black window background so the system bar inset padding and the preview
         // surface never flash the light theme colour behind them.
@@ -502,7 +504,7 @@ class MainActivity : AppCompatActivity() {
         val ipAddressText = findViewById<TextView>(R.id.ipAddressText)
         val ipAddress = getLocalIpAddress()
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        val tlsEnabled = prefs.getBoolean("tls_enabled", true)
+        val tlsEnabled = TlsHelper.isEnabled()
         val protocol = if (tlsEnabled) "https" else "http"
         val rtspProtocol = if (tlsEnabled) "rtsps" else "rtsp"
         val port = prefs.getString("server_port", "4444")?.toIntOrNull() ?: 4444

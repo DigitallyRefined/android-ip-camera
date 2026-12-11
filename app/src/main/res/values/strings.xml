@@ -59,8 +59,6 @@
     <string name="pref_enable_onvif">Enable ONVIF</string>
     <string name="pref_enable_onvif_summary">Announce the camera over ONVIF discovery and answer ONVIF control requests, for NVRs such as UniFi Protect and Home Assistant</string>
     <string name="pref_enable_rtsp">Enable RTSP</string>
-    <string name="pref_enable_tls">Enable TLS/HTTPS</string>
-    <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
     <string name="pref_full_screen_notifications">Full-screen notifications</string>
     <string name="pref_full_screen_notifications_summary">Allow to reopen the app and restore the camera after a background update</string>
     <string name="pref_hide_sponsor">Hide Sponsor</string>
@@ -101,6 +99,8 @@
     <string name="pref_streaming_port_summary">Port for the streaming server (default: 4444)</string>
     <string name="pref_test_certificate">Test Certificate Setup</string>
     <string name="pref_test_certificate_summary">Validate your certificate configuration</string>
+    <string name="pref_tls_required">TLS/HTTPS is always enabled</string>
+    <string name="pref_tls_required_summary">Camera video, control endpoints, and passwords are never served over unencrypted HTTP.</string>
     <string name="pref_tunnel_status">Tunnel Status</string>
     <string name="pref_tunnel_status_summary">Not registered</string>
     <string name="pref_username">Username</string>

@@ -47,7 +47,7 @@
             android:key="opentunnel_enabled"
             android:title="@string/pref_opentunnel_enable"
             android:summary="@string/pref_opentunnel_enable_summary"
-            android:defaultValue="true"
+            android:defaultValue="false"
             app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.ReadOnlyEditTextPreference
             android:key="opentunnel_api_url"
@@ -158,11 +158,10 @@
     <PreferenceCategory
         android:title="@string/pref_certificate_category"
         app:iconSpaceReserved="false">
-        <SwitchPreferenceCompat
-            android:key="tls_enabled"
-            android:title="@string/pref_enable_tls"
-            android:summary="@string/pref_enable_tls_summary"
-            android:defaultValue="true"
+        <Preference
+            android:title="@string/pref_tls_required"
+            android:summary="@string/pref_tls_required_summary"
+            android:selectable="false"
             app:iconSpaceReserved="false" />
         <Preference
             android:key="certificate_path"

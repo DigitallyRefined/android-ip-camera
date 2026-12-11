@@ -209,7 +209,9 @@ class MotionMonitor(
     @Volatile private var analysisFramesEnabled = analysisFramesNeeded()
 
     private fun analysisFramesNeeded(): Boolean =
-        (MlDetectionSettings.needsObjectDetection(context) && notifyEnabled(context) && motionDetection) ||
+        ((MlDetectionSettings.needsObjectDetection(context) ||
+            MlDetectionSettings.needsFaceDetection(prefs)) &&
+            notifyEnabled(context) && motionDetection) ||
             RecordingEventConfig.read(context).needsObjectDetection()
 
     init {

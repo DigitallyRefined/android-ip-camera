@@ -200,6 +200,9 @@ class StreamingService : LifecycleService() {
     private val objectDetector by lazy {
         ObjectDetectionEngine(this) { objectModelStore.resolve() }
     }
+    private val facePresenceDetection = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        FacePresenceDetectionEngine()
+    }
     private val mlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "MlObjectGate").apply { isDaemon = true }
     }
@@ -493,6 +496,7 @@ class StreamingService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        OpenTunnelConfig.migrateToExplicitOptIn(this)
         if (!startForegroundService()) {
             Log.e(TAG, "Unable to start the foreground service; stopping")
             AppRunState.markStopped(this)
@@ -619,6 +623,9 @@ class StreamingService : LifecycleService() {
         stopOnvif()
         stopOpenTunnel()
         releaseStreamingWakeLock()
+        if (facePresenceDetection.isInitialized()) {
+            mlExecutor.execute { facePresenceDetection.value.close() }
+        }
         // Closing the listener here must be synchronous: lifecycleScope is already cancelled by
         // the time onDestroy() returns, so launching into it never ran. Leaving the accept loop
         // alive also kept the port bound in a process that Android may keep around after the
@@ -875,7 +882,9 @@ class StreamingService : LifecycleService() {
 
         val eventNeeded = eventConfig.needsObjectDetection()
         val classNeeded = masterEnabled && notifications.classNotifications
-        if (!eventNeeded && !classNeeded) return
+        val objectNeeded = eventNeeded || masterEnabled && notifications.objectClassNotifications
+        val faceNeeded = masterEnabled && notifications.faces
+        if (!objectNeeded && !faceNeeded) return
 
         val frame = motionMonitor?.latestFrame()
         if (frame == null) {
@@ -884,19 +893,14 @@ class StreamingService : LifecycleService() {
             return
         }
         val generation = ++mlGeneration
-        objectModelStore // ensure the model store is initialised
+        if (objectNeeded) objectModelStore // ensure the object model store is initialised
         mlExecutor.execute {
-            val result = objectDetector.classify(frame)
+            val result = classifyFrame(frame, objectNeeded, faceNeeded)
             if (generation != mlGeneration) return@execute
-            val detections = when (result) {
-                is ObjectDetectionEngine.Classification.Success -> result.detections
-                ObjectDetectionEngine.Classification.Unavailable -> null
-            }
-            if (detections == null) return@execute
 
-            if (eventNeeded) {
+            if (eventNeeded && result.objects != null) {
                 val eventLabels = DetectionClassPolicy.filter(
-                    detections,
+                    result.objects,
                     MlDetectionSettings.confidence(prefs),
                     DetectionClassPolicy.classesFor(eventConfig.categories()),
                 )
@@ -904,8 +908,9 @@ class StreamingService : LifecycleService() {
             }
 
             if (!classNeeded) return@execute
-            val labels = notifications.classLabels(
-                detections,
+            val labels = notifications.notificationLabels(
+                result.objects.orEmpty(),
+                result.facePresent == true,
                 MlDetectionSettings.confidence(prefs),
             )
             if (labels.isEmpty()) return@execute
@@ -964,8 +969,36 @@ class StreamingService : LifecycleService() {
 
     /** Publishes the detected classes and sends a notification naming them. */
     private fun publishDetection(labels: List<String>, prefs: android.content.SharedPreferences) {
-        onvifServer?.publishObject(labels, MlDetectionSettings.confidence(prefs))
+        onvifServer?.publishObject(
+            labels.filterNot { it == MlNotificationConfig.FACE_LABEL },
+            MlDetectionSettings.confidence(prefs),
+        )
         if (motionMonitor?.notifyOnMotion == true) notifyMotion(labels)
+    }
+
+    private data class FrameDetections(
+        val objects: List<DetectionClassPolicy.Detection>?,
+        val facePresent: Boolean?,
+    )
+
+    private fun classifyFrame(frame: AnalysisFrame, objects: Boolean, face: Boolean): FrameDetections {
+        val objectDetections = if (objects) {
+            when (val result = objectDetector.classify(frame)) {
+                is ObjectDetectionEngine.Classification.Success -> result.detections
+                ObjectDetectionEngine.Classification.Unavailable -> null
+            }
+        } else {
+            null
+        }
+        val facePresent = if (face) {
+            when (val result = facePresenceDetection.value.classify(frame)) {
+                is FacePresenceDetectionEngine.Classification.Success -> result.present
+                FacePresenceDetectionEngine.Classification.Unavailable -> null
+            }
+        } else {
+            null
+        }
+        return FrameDetections(objectDetections, facePresent)
     }
 
     private fun handleSoundEvent(rms: Double, label: String?, confidence: Float) {
@@ -1332,8 +1365,6 @@ class StreamingService : LifecycleService() {
             val prefs = PreferenceManager.getDefaultSharedPreferences(this)
             val port = prefs.getString("server_port", null)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 4444
             val host = ListenInterface.specificIpv4(this) ?: "127.0.0.1"
-            if (!TlsHelper.isEnabled(this)) return formatHostPort(host, port)
-
             return try {
                 val bridge = LocalTlsBridge(host, port) { message ->
                     Log.i(TAG, "OpenTunnel: $message")
@@ -1348,9 +1379,6 @@ class StreamingService : LifecycleService() {
             }
         }
     }
-
-    private fun formatHostPort(host: String, port: Int): String =
-        if (host.contains(':')) "[$host]:$port" else "$host:$port"
 
     private fun stopOpenTunnel() {
         OpenTunnelController.disconnect()
@@ -1455,7 +1483,7 @@ class StreamingService : LifecycleService() {
                     streamingEnabled = { streamingServerHelper?.isStreamingEnabled() != false }
                 ),
                 DeviceMemoryHelper.rtspSendQueueCapacity(this),
-                // Same certificate as the web server; null when TLS is disabled.
+                // Same certificate as the web server.
                 tls = { TlsHelper.serverConfig(this) }
             )
             h264StreamingEncoder?.rtspServer = rtspServer
@@ -1536,7 +1564,7 @@ class StreamingService : LifecycleService() {
                 val size = actualStreamSize() ?: desiredSize()
                 val fps = (prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
                 val enc = StreamEncoding.encoderConfig(prefs, size.width, size.height, fps)
-                val scheme = if (TlsHelper.isEnabled(this)) "rtsps" else "rtsp"
+                val scheme = "rtsps"
                 OnvifStreamInfo(
                     rtspUrl = "$scheme://${getLocalIpAddress()}:$rtspPort${RtspServer.PATH}",
                     width = size.width, height = size.height, fps = fps,
@@ -1550,7 +1578,7 @@ class StreamingService : LifecycleService() {
             // stream is running (a snapshot opens the camera on demand and restores the stream).
             snapshot = { snapshot(camId()) },
             onLog = { Log.i(TAG, "ONVIF: $it"); onLog?.invoke("ONVIF: $it") },
-            // Same certificate as the web server; null when TLS is disabled.
+            // Same certificate as the web server.
             tls = { TlsHelper.serverConfig(this) },
             bindAddress = ListenInterface.resolve(this)
         )
@@ -5098,6 +5126,11 @@ class StreamingService : LifecycleService() {
                 if (next) ensureObjectModel()
                 motionMonitor?.refreshAnalysisFrames()
             }
+            "ml_faces" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(MlDetectionSettings.PREF_FACES, next) }
+                motionMonitor?.refreshAnalysisFrames()
+            }
             "ml_model_download" -> {
                 objectModelStore.download()
             }
@@ -5825,13 +5858,16 @@ class StreamingService : LifecycleService() {
                     val config = RecordingEventConfig.read(prefs)
                     val notifications = MlDetectionSettings.notifications(prefs)
                     val mode = MotionMonitor.modeFor(this@StreamingService)
-                    val classNeeded = motionMonitor?.notifyOnMotion == true &&
+                    val notifyClasses = motionMonitor?.notifyOnMotion == true &&
                         notifications.classNotifications
                     // Record-on-event only applies to its own mode; do not run that inference in
                     // scheduled recording or the other always-on modes.
                     val eventNeeded = mode == MotionMonitor.MODE_MOTION &&
                         config.video && config.categories().isNotEmpty()
-                    val needed = captureRunning && (classNeeded || eventNeeded)
+                    val objectNeeded = eventNeeded ||
+                        (motionMonitor?.notifyOnMotion == true && notifications.objectClassNotifications)
+                    val faceNeeded = motionMonitor?.notifyOnMotion == true && notifications.faces
+                    val needed = captureRunning && (objectNeeded || faceNeeded)
                     if (needed && !eventInferenceBusy.get()) {
                         val frame = motionMonitor?.latestFrame()
                         if (frame != null) {
@@ -5839,38 +5875,42 @@ class StreamingService : LifecycleService() {
                             mlExecutor.execute {
                                 try {
                                     if (!captureRunning) return@execute
-                                    val result = objectDetector.classify(frame)
-                                    if (result is ObjectDetectionEngine.Classification.Success) {
-                                        val confidence = MlDetectionSettings.confidence(prefs)
-                                        val eventLabels = if (eventNeeded) {
-                                            DetectionClassPolicy.filter(
-                                                result.detections,
-                                                confidence,
-                                                DetectionClassPolicy.classesFor(config.categories()),
-                                            )
-                                        } else {
-                                            emptyList()
-                                        }
-                                        val alertLabels = if (classNeeded) {
-                                            notifications.classLabels(result.detections, confidence)
-                                        } else {
-                                            emptyList()
-                                        }
-                                        if (eventLabels.isNotEmpty()) {
-                                            handleVideoEvent(
-                                                eventLabels
-                                                    .mapNotNull(DetectionClassPolicy::categoryFor)
-                                                    .distinct(),
-                                            )
-                                        }
-                                        if (alertLabels.isNotEmpty()) {
-                                            MlDetectionState.lastLabels = alertLabels
-                                        }
-                                        onvifServer?.publishObject(
-                                            (alertLabels + eventLabels).distinct(),
+                                    val result = classifyFrame(frame, objectNeeded, faceNeeded)
+                                    val confidence = MlDetectionSettings.confidence(prefs)
+                                    val eventLabels = if (eventNeeded && result.objects != null) {
+                                        DetectionClassPolicy.filter(
+                                            result.objects,
+                                            confidence,
+                                            DetectionClassPolicy.classesFor(config.categories()),
+                                        )
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val alertLabels = if (notifyClasses) {
+                                        notifications.notificationLabels(
+                                            result.objects.orEmpty(),
+                                            result.facePresent == true,
                                             confidence,
                                         )
+                                    } else {
+                                        emptyList()
                                     }
+                                    if (eventLabels.isNotEmpty()) {
+                                        handleVideoEvent(
+                                            eventLabels
+                                                .mapNotNull(DetectionClassPolicy::categoryFor)
+                                                .distinct(),
+                                        )
+                                    }
+                                    if (alertLabels.isNotEmpty()) {
+                                        MlDetectionState.lastLabels = alertLabels
+                                    }
+                                    onvifServer?.publishObject(
+                                        (alertLabels + eventLabels)
+                                            .filterNot { it == MlNotificationConfig.FACE_LABEL }
+                                            .distinct(),
+                                        confidence,
+                                    )
                                 } finally {
                                     eventInferenceBusy.set(false)
                                 }

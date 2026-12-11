@@ -178,6 +178,8 @@ tasks.whenTaskAdded { task ->
 // the cargo task fails with "A problem occurred starting process 'command
 // 'cargo''". Resolved at execution time so the configuration cache cannot pin a
 // stale result.
+def isWindowsHost = System.getProperty("os.name").toLowerCase().contains("windows")
+def cargoExecutableName = isWindowsHost ? "cargo.exe" : "cargo"
 def resolveRustBinDir = {
     def candidates = []
     def cargoOverride = System.getenv("CARGO")
@@ -190,7 +192,7 @@ def resolveRustBinDir = {
             candidates << new File(entry)
         }
     }
-    candidates.find { new File(it, "cargo").canExecute() }
+    candidates.find { new File(it, cargoExecutableName).canExecute() }
 }
 
 def rustApiLevel = 24
@@ -276,9 +278,9 @@ rustAbis.each { abi ->
             if (prebuilt == null) {
                 throw new GradleException("No NDK LLVM toolchain found under ${prebuiltParent}")
             }
-            def clang = new File(prebuilt, "bin/${clangName}")
-            def ar = new File(prebuilt, "bin/llvm-ar")
-            def ranlib = new File(prebuilt, "bin/llvm-ranlib")
+            def clang = new File(prebuilt, "bin/${clangName}${isWindowsHost ? '.cmd' : ''}")
+            def ar = new File(prebuilt, "bin/llvm-ar${isWindowsHost ? '.exe' : ''}")
+            def ranlib = new File(prebuilt, "bin/llvm-ranlib${isWindowsHost ? '.exe' : ''}")
 
             [clang, ar, ranlib].each {
                 if (!it.exists()) {
@@ -311,7 +313,7 @@ rustAbis.each { abi ->
             // cargo shells out to rustc, so the toolchain's bin dir has to come first.
             def ambientPath = System.getenv("PATH") ?: ""
             environment "PATH", "${rustBin}${File.pathSeparator}${ambientPath}"
-            executable new File(rustBin, "cargo").absolutePath
+            executable new File(rustBin, cargoExecutableName).absolutePath
         }
 
         inputs.files(fileTree(rustCrateDir) {
@@ -387,6 +389,8 @@ dependencies {
     // On-device ML object detection (EfficientDet-Lite0) and sound classification (YAMNet).
     implementation 'com.google.mediapipe:tasks-vision:1.2.3'
     implementation 'com.google.mediapipe:tasks-audio:1.2.3'
+    // Bundled face detector model; all face-presence inference runs locally on-device.
+    implementation 'com.google.mlkit:face-detection:16.1.7'
 
     // Background FTP upload of finished recordings.
     implementation 'androidx.work:work-runtime-ktx:2.11.2'

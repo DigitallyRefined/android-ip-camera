@@ -29,9 +29,7 @@ import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
-            intent.action != "android.intent.action.QUICKBOOT_POWERON"
-        ) {
+        if (!isSupportedBootAction(intent.action)) {
             return
         }
 
@@ -139,5 +137,8 @@ class BootReceiver : BroadcastReceiver() {
         fun cancelStartNotification(context: Context) {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
         }
+
+        internal fun isSupportedBootAction(action: String?): Boolean =
+            action == Intent.ACTION_BOOT_COMPLETED
     }
 }

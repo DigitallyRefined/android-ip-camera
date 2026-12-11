@@ -26,6 +26,22 @@ class AnalysisFrame(
     val jpeg: ByteArray? = null,
 )
 
+internal fun decodeScaledAnalysisFrame(frame: AnalysisFrame): Bitmap? {
+    val bytes = frame.jpeg ?: run {
+        val nv21 = frame.nv21 ?: return null
+        val yuv = YuvImage(nv21, ImageFormat.NV21, frame.width, frame.height, null)
+        val jpeg = ByteArrayOutputStream()
+        yuv.compressToJpeg(Rect(0, 0, frame.width, frame.height), 85, jpeg)
+        jpeg.toByteArray()
+    }
+    val options = BitmapFactory.Options().apply {
+        var sample = 1
+        while (frame.width / sample > 640 || frame.height / sample > 640) sample *= 2
+        inSampleSize = sample
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}
+
 /**
  * Independent notification switches: raw motion plus one switch per object class. The switches
  * only decide which detections notify; the global Notify on event switch still gates delivery.
@@ -36,18 +52,31 @@ data class MlNotificationConfig(
     val people: Boolean = false,
     val animals: Boolean = false,
     val vehicles: Boolean = false,
+    val faces: Boolean = false,
 ) {
-    /** True when any object class has notifications enabled (so the model must run). */
-    val classNotifications: Boolean get() = people || animals || vehicles
+    /** True when any object-class notification needs the EfficientDet model. */
+    val objectClassNotifications: Boolean get() = people || animals || vehicles
+    val classNotifications: Boolean get() = objectClassNotifications || faces
 
     /** Classes whose detections notify, in stable COCO order. */
     val allowList: List<String>
         get() = DetectionClassPolicy.allowList(people, animals, vehicles)
 
+    fun notificationLabels(
+        detections: List<DetectionClassPolicy.Detection>,
+        facePresent: Boolean,
+        minScorePercent: Int,
+    ): List<String> = classLabels(detections, minScorePercent) +
+        if (faces && facePresent) listOf(FACE_LABEL) else emptyList()
+
     fun classLabels(
         detections: List<DetectionClassPolicy.Detection>,
         minScorePercent: Int,
     ): List<String> = DetectionClassPolicy.filter(detections, minScorePercent, allowList)
+
+    companion object {
+        const val FACE_LABEL = "face"
+    }
 }
 
 /** Persisted ML object-detection settings. */
@@ -62,6 +91,7 @@ object MlDetectionSettings {
     const val PREF_PEOPLE = "ml_people"
     const val PREF_ANIMALS = "ml_animals"
     const val PREF_VEHICLES = "ml_vehicles"
+    const val PREF_FACES = "ml_faces"
 
     const val DEFAULT_CONFIDENCE = 50
 
@@ -75,16 +105,21 @@ object MlDetectionSettings {
     fun people(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_PEOPLE, false)
     fun animals(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ANIMALS, false)
     fun vehicles(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_VEHICLES, false)
+    fun faces(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_FACES, false)
 
     fun notifications(prefs: SharedPreferences): MlNotificationConfig = MlNotificationConfig(
         motion = notifyMotion(prefs),
         people = people(prefs),
         animals = animals(prefs),
         vehicles = vehicles(prefs),
+        faces = faces(prefs),
     )
 
     fun needsObjectDetection(prefs: SharedPreferences): Boolean =
-        notifications(prefs).classNotifications
+        notifications(prefs).objectClassNotifications
+
+    fun needsFaceDetection(prefs: SharedPreferences): Boolean =
+        notifications(prefs).faces
 
     fun needsObjectDetection(context: Context): Boolean = needsObjectDetection(prefs(context))
 
@@ -165,7 +200,7 @@ class ObjectDetectionEngine(
         if (closed) return Classification.Unavailable
         val detector = detectorOrNull() ?: return Classification.Unavailable
         val bitmap = try {
-            decodeScaled(frame)
+            decodeScaledAnalysisFrame(frame)
         } catch (e: Exception) {
             warnOnce("Frame decode failed: ${e.message}")
             return Classification.Unavailable
@@ -223,22 +258,6 @@ class ObjectDetectionEngine(
             warnOnce("Object detector unavailable (${e.javaClass.simpleName}: ${e.message}); gate disabled", e)
             null
         }
-    }
-
-    internal fun decodeScaled(frame: AnalysisFrame): Bitmap? {
-        val bytes = frame.jpeg ?: run {
-            val nv21 = frame.nv21 ?: return null
-            val yuv = YuvImage(nv21, ImageFormat.NV21, frame.width, frame.height, null)
-            val jpeg = ByteArrayOutputStream()
-            yuv.compressToJpeg(Rect(0, 0, frame.width, frame.height), 85, jpeg)
-            jpeg.toByteArray()
-        }
-        val options = BitmapFactory.Options().apply {
-            var sample = 1
-            while (frame.width / sample > 640 || frame.height / sample > 640) sample *= 2
-            inSampleSize = sample
-        }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
     private fun readModelBuffer(file: File): ByteBuffer {
