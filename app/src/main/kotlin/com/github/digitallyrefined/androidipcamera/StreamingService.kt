@@ -310,6 +310,10 @@ class StreamingService : LifecycleService() {
     private var autoNightModeJob: kotlinx.coroutines.Job? = null
     /** Battery-temperature safety guard; runs for the service lifetime. */
     private var overheatJob: kotlinx.coroutines.Job? = null
+    /** Watches the running camera/encoder even when no viewer joins or leaves; runs for the service lifetime. */
+    private var cameraWatchdogJob: kotlinx.coroutines.Job? = null
+    /** Last watchdog restart, so a HAL that keeps stalling cannot turn the check into a restart loop. */
+    @Volatile private var lastCameraWatchdogRestartAt = 0L
     /** Last automatic-night-mode decision: true = schedule says night, null = unknown/disabled. */
     @Volatile private var autoNightScheduleOn: Boolean? = null
 
@@ -419,8 +423,12 @@ class StreamingService : LifecycleService() {
         private const val VIEWER_CHECK_DELAY_MS = 300L
         /** Grace period before an On demand camera is fully released after its last viewer leaves. */
         private const val ON_DEMAND_IDLE_RELEASE_DELAY_MS = 300L
-        /** A running session with no camera frame or encoder output for this long counts as stalled, and a viewer change restarts it. */
+        /** A running session with no camera frame or encoder output for this long counts as stalled. */
         private const val CAMERA_STALL_MS = 5_000L
+        /** How often a running session is checked for a stall, even with no viewer churn. */
+        private const val CAMERA_WATCHDOG_INTERVAL_MS = 2_000L
+        /** Do not let a camera/encoder that keeps stalling turn the watchdog into a restart loop. */
+        private const val CAMERA_WATCHDOG_RESTART_COOLDOWN_MS = 20_000L
         /** Longest a start waits for the previous Camera1 release (about 21 s seen) before opening anyway. */
         private const val CAMERA1_RELEASE_WAIT_MS = 30_000L
         /** A CameraX start without frames this soon after a slow Camera1 release is not counted as a miss. */
@@ -584,6 +592,7 @@ class StreamingService : LifecycleService() {
         startAutoNightModeLoop()
         AutoNightMode.syncLuxMonitor(this)
         startOverheatMonitor()
+        startCameraWatchdog()
         startEcoIdleLoop()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             registerReceiver(notificationChannelReceiver,
@@ -2113,9 +2122,10 @@ class StreamingService : LifecycleService() {
     }
 
     /**
-     * The running session drew a camera frame lately, or only just started. One that stopped (camera
-     * taken by another app, cameraserver restarted) is restarted by the next viewer change, as every
-     * viewer change used to do. So is one whose H.264 encoder stopped while the camera kept running.
+     * The running session drew a camera frame lately, or only just started. A viewer change restarts
+     * one that stopped (camera taken by another app, cameraserver restarted), and so does
+     * [startCameraWatchdog] when the stall happens without any viewer churn. That includes a session
+     * whose H.264 encoder stopped while the camera kept running.
      */
     private fun cameraDelivering(): Boolean {
         val lastFrameAt = when (val b = backend) {
@@ -2130,6 +2140,46 @@ class StreamingService : LifecycleService() {
         if (enc?.drainFailed == true) return false
         val encodedAt = enc?.takeIf { it.useSurface }?.lastOutputAtMs
         return CameraSession.delivering(SystemClock.elapsedRealtime(), runningStartedAtMs, CAMERA_STALL_MS, lastFrameAt, encodedAt)
+    }
+
+    /**
+     * Watches a running session for a camera or encoder that stopped without any viewer churn.
+     * Camera1 can stop driving its preview texture while the NV21 callback keeps feeding MJPEG and
+     * snapshots; the GL pipe then waits forever and H.264 clients see no more frames. A viewer change
+     * used to be the only thing that checked [cameraDelivering], so a stall with stable viewers never
+     * recovered. Restart the session through the normal camera path, with a cooldown so a HAL that
+     * keeps failing cannot turn this into a restart loop.
+     */
+    private fun startCameraWatchdog() {
+        if (cameraWatchdogJob?.isActive == true) return
+        cameraWatchdogJob = lifecycleScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                kotlinx.coroutines.delay(CAMERA_WATCHDOG_INTERVAL_MS)
+                try {
+                    checkCameraHealth()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Camera watchdog check failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Restart a running video session that stopped delivering, once the watchdog cooldown allows it. */
+    private fun checkCameraHealth() {
+        // Night stills own the camera without a video backend, and a torch-held session was opened
+        // for nobody. Both have their own lifecycle; neither is a stalled video stream.
+        if (!captureRunning || backend == null || runningSession == null) return
+        if (cameraHeldForTorch || overheatPaused || snapshotInProgress) return
+        if (cameraDelivering()) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCameraWatchdogRestartAt < CAMERA_WATCHDOG_RESTART_COOLDOWN_MS) return
+        lastCameraWatchdogRestartAt = now
+        Log.w(
+            TAG,
+            "Camera watchdog: no camera frame or H.264 output for ${CAMERA_STALL_MS}ms; restarting the camera",
+        )
+        onLog?.invoke("Live stream stalled; restarting the camera")
+        debouncedStartCamera(force = true)
     }
 
     /**
