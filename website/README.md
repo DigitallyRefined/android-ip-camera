@@ -1,7 +1,7 @@
 # Android IP Camera website
 
 The project website and documentation, built with
-[Docusaurus](https://docusaurus.io/) deployed to: https://ip-cam.app
+[Docusaurus](https://docusaurus.io/) deployed to: https://ip-cam.pages.dev
 
 The documentation is **generated from the repository's `README.md`** by
 [`plugins/readme-docs`](plugins/readme-docs/index.ts). Do not edit files in
@@ -124,7 +124,7 @@ so translations can be added incrementally.
 
 ## Deployment
 
-`url` defaults to `https://ip-cam.app` and `baseUrl` defaults to `/`. Override
+`url` defaults to `https://ip-cam.pages.dev` and `baseUrl` defaults to `/`. Override
 them when building for another domain:
 
 ```bash
@@ -206,7 +206,7 @@ CLOUDFLARE_ACCOUNT_ID
 Optional repository variables:
 
 ```text
-CLOUDFLARE_PAGES_PROJECT   # default: android-ip-camera
-DOCUSAURUS_URL             # default: https://ip-cam.app
+CLOUDFLARE_PAGES_PROJECT   # default: ip-cam
+DOCUSAURUS_URL             # default: https://ip-cam.pages.dev
 DOCUSAURUS_BASE_URL        # default: /
 ```

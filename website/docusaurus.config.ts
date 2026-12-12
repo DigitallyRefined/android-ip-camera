@@ -36,7 +36,7 @@ const config: Config = {
   },
 
   // Override these for a different deployment.
-  url: process.env.DOCUSAURUS_URL ?? 'https://ip-cam.app',
+  url: process.env.DOCUSAURUS_URL ?? 'https://ip-cam.pages.dev',
   baseUrl: process.env.DOCUSAURUS_BASE_URL ?? '/',
 
   organizationName: 'DigitallyRefined',

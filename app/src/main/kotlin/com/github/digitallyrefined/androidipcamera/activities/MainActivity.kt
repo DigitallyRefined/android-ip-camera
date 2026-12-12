@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<ImageButton>(R.id.helpButton).setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, "https://ip-cam.app".toUri()))
+            startActivity(Intent(Intent.ACTION_VIEW, "https://ip-cam.pages.dev".toUri()))
         }
 
         findViewById<ImageButton>(R.id.exitButton).setOnClickListener {

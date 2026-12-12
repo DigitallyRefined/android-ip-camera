@@ -1,20 +1,16 @@
 name: Website build
 
-# Verifies that the Docusaurus site in website/ still builds. Runs only when
-# something under website/ changes.
+# Verifies that the Docusaurus site in website/ still builds before a pull
+# request is merged. Pushes to main are covered by deploy-website.yml, which
+# runs the same build and then publishes it.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - README.md
-      - screenshot.webp
-      - website/**
   pull_request:
     paths:
       - README.md
+      - README.*.md
       - screenshot.webp
       - website/**
+      - fastlane/metadata/android/en-US/images/**
   workflow_dispatch:
 
 permissions:

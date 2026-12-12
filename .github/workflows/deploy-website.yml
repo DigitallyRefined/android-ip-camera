@@ -2,8 +2,8 @@ name: Deploy website
 
 # Requires the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets.
 # Optional repository variables:
-#   CLOUDFLARE_PAGES_PROJECT  (default: android-ip-camera)
-#   DOCUSAURUS_URL            (default: https://ip-cam.app)
+#   CLOUDFLARE_PAGES_PROJECT  (default: ip-cam)
+#   DOCUSAURUS_URL            (default: https://ip-cam.pages.dev)
 #   DOCUSAURUS_BASE_URL       (default: /)
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: ${{ vars.DOCUSAURUS_URL || 'https://ip-cam.app' }}
+      url: ${{ vars.DOCUSAURUS_URL || 'https://ip-cam.pages.dev' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -50,7 +50,7 @@ jobs:
         working-directory: website
         run: npm run build
         env:
-          DOCUSAURUS_URL: ${{ vars.DOCUSAURUS_URL || 'https://ip-cam.app' }}
+          DOCUSAURUS_URL: ${{ vars.DOCUSAURUS_URL || 'https://ip-cam.pages.dev' }}
           DOCUSAURUS_BASE_URL: ${{ vars.DOCUSAURUS_BASE_URL || '/' }}
           DOCUSAURUS_ASSETS_DIR: ../fastlane/metadata/android/en-US/images
 
@@ -58,7 +58,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'android-ip-camera' }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'ip-cam' }}
         run: |
           set -euo pipefail
 
@@ -88,4 +88,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           packageManager: npm
-          command: pages deploy website/build --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'android-ip-camera' }} --branch=main
+          command: pages deploy website/build --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'ip-cam' }} --branch=main
