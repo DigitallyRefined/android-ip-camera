@@ -19,8 +19,9 @@ internal object LogRedaction {
         Regex("""(?i)\b((?:proxy-)?authorization["']?\s*[:=]\s*)\S.*""") to "\$1***",
         // Digest parameter lists: username, nonce, response and cnonce.
         Regex("""(?i)\bdigest\s+\w+\s*=.*""") to "Digest ***",
-        // Inline Basic and Bearer credentials. Case-sensitive, so prose such as "basic mode" stays.
-        Regex("""\b(Basic|Bearer)\s+[A-Za-z0-9+/=._~-]{12,}""") to "\$1 ***",
+        // Inline Basic and Bearer credentials, in any case and of any length: a short or lowercase
+        // token is still a credential. Prose such as "basic mode" loses its next word, which is fine.
+        Regex("""(?i)\b(Basic|Bearer)\s+[A-Za-z0-9+/=._~-]+""") to "\$1 ***",
         // URL user info. Greedy to the last @ before the host, so a password containing @ is
         // removed whole. The two URL rules start at "://" rather than at the scheme: the scheme
         // stays untouched either way, and scanning a scheme from every word start made a long
@@ -31,10 +32,13 @@ internal object LogRedaction {
         // key=value and "key":"value" pairs whose key names a secret, e.g. ftp_password=... The match
         // starts at the secret word, not at the start of the key: a `\b[\w.-]*` lead-in would only be
         // put back unchanged, and it made a 4,000-character line such as "a.a.a..." take half a
-        // second to scan.
+        // second to scan. A quoted value runs past escaped quotes, and one with no closing quote is
+        // hidden to the end of the line. The quoted forms repeat a group only once per escape, with
+        // possessive quantifiers, so they never backtrack.
         Regex(
             """(?i)((?:password|passwd|passphrase|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|""" +
-                """session[_-]?id|signature|credentials?)["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s&,;]+)"""
+                """session[_-]?id|signature|credentials?)["']?\s*[=:]\s*)""" +
+                """("[^"\\]*+(?:\\.[^"\\]*+)*+"?|'[^'\\]*+(?:\\.[^'\\]*+)*+'?|[^\s&,;]+)"""
         ) to "\$1***",
     )
 

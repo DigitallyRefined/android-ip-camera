@@ -35,6 +35,31 @@ class LogRedactionTest {
     }
 
     @Test
+    fun `hides short and lowercase basic and bearer credentials`() {
+        assertEquals("Bearer ***", LogRedaction.redactedText("Bearer abc123"))
+        assertEquals("sent bearer ***", LogRedaction.redactedText("sent bearer abcdefghijkl"))
+        assertEquals("BASIC ***", LogRedaction.redactedText("BASIC dTpw"))
+    }
+
+    @Test
+    fun `hides quoted values with escaped quotes or no closing quote`() {
+        // An escaped quote must not end the value early and leave the rest of the password behind.
+        assertEquals("{\"password\":***}", LogRedaction.redactedText("{\"password\":\"ab\\\"Secret123\"}"))
+        assertEquals("secret=*** next", LogRedaction.redactedText("secret='it\\'s hidden' next"))
+        // A value cut off before its closing quote is hidden to the end of the line.
+        assertEquals("password=***", LogRedaction.redactedText("password=\"abc def ghi"))
+        assertEquals("token=***", LogRedaction.redactedText("token='abc def"))
+    }
+
+    @Test
+    fun `a quoted value made of escapes up to the input limit is still redacted`() {
+        // Each escape repeats a group once: this is the worst case for that group, at the longest
+        // input a line can reach.
+        val text = "password=\"" + "\\\"".repeat((AppLogStore.MAX_REDACTION_INPUT_CHARS - 10) / 2)
+        assertEquals("password=***", LogRedaction.redactedText(text))
+    }
+
+    @Test
     fun `hides digest parameters`() {
         assertEquals(
             "Digest ***",
