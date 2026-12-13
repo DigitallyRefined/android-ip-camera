@@ -14,6 +14,7 @@ import java.io.EOFException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -231,6 +232,47 @@ class RtspServerTest {
     }
 
     @Test
+    fun `the right password with an earlier server's nonce gets a new challenge, not a block`() {
+        // Every RtspServer signs its nonces with its own key, so after a restart a reconnecting
+        // player answers a nonce this server cannot verify, with the right password.
+        val earlierServerNonce = RtspNonces().issue()
+        server.onVideoFrame(keyFrame, true, nowUs())
+        client().use { c ->
+            var challenge: Response? = null
+            repeat(6) {
+                c.nonce = earlierServerNonce
+                val reply = c.authenticated("DESCRIBE", c.url)
+                assertEquals(401, reply.status)
+                assertTrue(reply.headers["www-authenticate"]!!.contains("stale=TRUE"))
+                challenge = reply
+            }
+            // A player that takes the new nonce from the challenge gets in on the same connection.
+            c.nonce = RtspDigestAuth.parseParams(challenge!!.headers["www-authenticate"]!!)["nonce"]
+            assertEquals(200, c.authenticated("DESCRIBE", c.url).status)
+        }
+        // The address was never blocked.
+        client().use { c -> assertEquals(200, c.authenticated("DESCRIBE", c.url).status) }
+        assertEquals(1, host.logs.count { "answered a nonce from an earlier server start" in it })
+    }
+
+    @Test
+    fun `a wrong password with an earlier server's nonce still counts toward the block`() {
+        val earlierServerNonce = RtspNonces().issue()
+        client().use { c ->
+            c.password = "Wrong1234"
+            repeat(4) {
+                c.nonce = earlierServerNonce
+                val reply = c.authenticated("DESCRIBE", c.url)
+                assertEquals(401, reply.status)
+                // A wrong password must never be invited to retry quietly.
+                assertFalse(reply.headers["www-authenticate"]!!.contains("stale"))
+            }
+            c.nonce = earlierServerNonce
+            assertEquals(403, c.authenticated("DESCRIBE", c.url).status)
+        }
+    }
+
+    @Test
     fun `basic credentials sent up front are accepted`() {
         server.onVideoFrame(keyFrame, true, nowUs())
         client().use { c ->
@@ -300,6 +342,7 @@ class RtspServerTest {
         val audioStarted = AtomicInteger()
         val audioStopped = AtomicInteger()
         val audioSink = AtomicReference<((ByteArray, Long) -> Unit)?>()
+        val logs = CopyOnWriteArrayList<String>()
 
         override fun port() = 0
         override fun credentials() = credentials
@@ -319,7 +362,7 @@ class RtspServerTest {
         override fun onClientConnected() { connected.incrementAndGet() }
         override fun onClientDisconnected() { disconnected.incrementAndGet() }
         override fun requestKeyFrame(stream: RtspStream) {}
-        override fun log(message: String) {}
+        override fun log(message: String) { logs.add(message) }
     }
 
     private class Response(val status: Int, val headers: Map<String, String>, val body: ByteArray)
@@ -331,7 +374,8 @@ class RtspServerTest {
         private val input = BufferedInputStream(socket.getInputStream())
         private val output = socket.getOutputStream()
         private var cseq = 0
-        private var nonce: String? = null
+        /** The nonce the next [authenticated] request answers; null fetches a fresh challenge first. */
+        var nonce: String? = null
 
         fun request(method: String, uri: String, vararg headers: Pair<String, String>): Response {
             val text = StringBuilder("$method $uri RTSP/1.0\r\nCSeq: ${++cseq}\r\n")
