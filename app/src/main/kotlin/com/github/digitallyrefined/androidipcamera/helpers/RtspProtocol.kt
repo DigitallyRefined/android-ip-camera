@@ -46,7 +46,8 @@ internal sealed class RtspInbound {
 internal class RtspRequestReader(private val input: InputStream) {
     companion object {
         private const val MAX_LINE_BYTES = 8 * 1024
-        private const val MAX_HEADERS = 64
+        /** Folded continuation lines included, so the headers of one request stay under 64 x 8 KiB. */
+        private const val MAX_HEADER_LINES = 64
         private const val MAX_BODY_BYTES = 64 * 1024
     }
 
@@ -80,16 +81,20 @@ internal class RtspRequestReader(private val input: InputStream) {
         }
         val headers = LinkedHashMap<String, String>()
         var lastName: String? = null
+        var headerLineCount = 0
         while (true) {
             val headerLine = readLine() ?: throw EOFException("Connection closed inside request headers")
             if (headerLine.isEmpty()) break
+            // Every line counts, folded ones too: a client could otherwise keep appending to one
+            // header until the app runs out of memory, and the RTSP lockout only runs once the
+            // whole request has been read.
+            if (++headerLineCount > MAX_HEADER_LINES) throw RtspProtocolException("Too many header lines")
             if (headerLine[0] == ' ' || headerLine[0] == '\t') {
                 // Obsolete line folding: a continuation of the previous header.
                 val name = lastName ?: throw RtspProtocolException("Malformed header")
                 headers[name] = headers[name] + " " + headerLine.trim()
                 continue
             }
-            if (headers.size >= MAX_HEADERS) throw RtspProtocolException("Too many headers")
             val colon = headerLine.indexOf(':')
             if (colon <= 0) throw RtspProtocolException("Malformed header")
             val name = headerLine.substring(0, colon).trim().lowercase(Locale.US)
