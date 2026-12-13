@@ -315,15 +315,18 @@ class LocalRecorder(
         }
     }
 
-    /** JSON representation of the current recording status. */
-    fun statusJson(): String = JSONObject().apply {
+    /** JSON representation of the recorder's current state, without the service-level fields. */
+    fun statusObject(): JSONObject = JSONObject().apply {
         val loc = recordingLocation()
         put("recording", isRecording)
         put("uri", loc)
         put("durationMs", if (isRecording) System.currentTimeMillis() - recordingStartTimeMs else 0)
         put("width", width)
         put("height", height)
-    }.toString()
+    }
+
+    /** JSON representation of the current recording status. */
+    fun statusJson(): String = statusObject().toString()
 
     // ---- Private implementation ----
 

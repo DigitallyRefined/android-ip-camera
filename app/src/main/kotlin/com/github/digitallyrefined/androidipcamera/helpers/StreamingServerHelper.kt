@@ -133,7 +133,7 @@ class StreamingServerHelper(
     private val onSnapshot: (String) -> ByteArray? = { null },
     private val onRecordStart: () -> Triple<Boolean, String, String> = { Triple(false, "503 Service Unavailable", """{"error":"unavailable"}""") },
     private val onRecordStop: () -> Triple<Boolean, String, String> = { Triple(false, "409 Conflict", """{"error":"not_recording"}""") },
-    private val onRecordStatus: () -> String = { """{"recording":false}""" },
+    private val onRecordStatus: () -> JSONObject = { JSONObject().put("recording", false) },
     /** Frame size the running H.264 encoder is producing, or null while the camera is idle. */
     private val actualStreamSize: () -> Pair<Int, Int>? = { null },
     /** Capture backend currently owning the camera ("camerax"/"camera1"), or null while idle. */
@@ -965,7 +965,7 @@ class StreamingServerHelper(
             }
 
             if (path == "/record/status") {
-                val json = onRecordStatus()
+                val json = onRecordStatus().toString()
                 writeFixedResponse(writer, outputStream, "200 OK", "application/json", json)
                 try { socket.close() } catch (_: Exception) {}
                 return
@@ -1905,6 +1905,8 @@ class StreamingServerHelper(
         /** Battery temperature in degrees Celsius, or null when the device does not report it. */
         val temperatureC: Double?,
         val settings: StreamSettings,
+        /** Recording state shared with the `/record/status` endpoint. */
+        val recordStatus: JSONObject,
         val perCameraSettings: Map<String, Map<String, String>> = emptyMap(),
         /** True when the request authenticated with the view-only account. */
         val viewOnly: Boolean = false,
@@ -1966,9 +1968,7 @@ class StreamingServerHelper(
                     })
                 }
             })
-            put("batteryPercent", batteryPercent)
-            put("wifiStrength", wifiStrength)
-            put("temperatureC", temperatureC ?: JSONObject.NULL)
+            put("status", deviceStatusJson(recordStatus, batteryPercent, wifiStrength, temperatureC))
             put("settings", JSONObject().apply {
                 // Keep global stream-level settings here; per-camera lens settings are exposed
                 // under `cameras[].lensSettings` and should be used by the UI.
@@ -2252,6 +2252,7 @@ class StreamingServerHelper(
             wifiStrength = getWifiStrength(),
             temperatureC = getTemperatureC(),
             settings = getStreamSettings(cameraList),
+            recordStatus = onRecordStatus(),
             perCameraSettings = perCamera,
             viewOnly = viewOnly,
         )

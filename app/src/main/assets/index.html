@@ -4857,9 +4857,10 @@
         });
     }
 
+    const DEVICE_INFO_POLL_MS = 3000;
     stringsReady.finally(() => {
       loadDeviceInfo(true).finally(() => initStreamUi());
-      setInterval(() => loadDeviceInfo(false), 60000);
+      setInterval(() => loadDeviceInfo(false), DEVICE_INFO_POLL_MS);
     });
 
     function stopMjpegStream() {
@@ -5846,29 +5847,30 @@
       const batteryEl = getElById('batteryStatus');
       const wifiEl = getElById('wifiStatus');
       const tempEl = getElById('tempStatus');
+      const status = data.status || {};
 
-      if (batteryEl && typeof data.batteryPercent === 'number') {
-        if (data.batteryPercent < 0) {
+      if (batteryEl && typeof status.batteryPercent === 'number') {
+        if (status.batteryPercent < 0) {
           batteryEl.style.display = 'none';
         } else {
           batteryEl.style.display = 'flex';
-          setIconText(batteryEl, data.batteryPercent < 15 ? 'batteryLow' : 'battery', `${data.batteryPercent}%`);
+          setIconText(batteryEl, status.batteryPercent < 15 ? 'batteryLow' : 'battery', `${status.batteryPercent}%`);
         }
       }
 
-      if (wifiEl && typeof data.wifiStrength === 'number') {
-        if (data.wifiStrength < 0) {
+      if (wifiEl && typeof status.wifiStrength === 'number') {
+        if (status.wifiStrength < 0) {
           wifiEl.style.display = 'none';
         } else {
           wifiEl.style.display = 'flex';
-          setIconText(wifiEl, 'wifi', `${data.wifiStrength}%`);
+          setIconText(wifiEl, 'wifi', `${status.wifiStrength}%`);
         }
       }
 
       if (tempEl) {
-        if (typeof data.temperatureC === 'number' && isFinite(data.temperatureC)) {
+        if (typeof status.temperatureC === 'number' && isFinite(status.temperatureC)) {
           tempEl.style.display = 'flex';
-          setIconText(tempEl, 'thermometer', `${Math.round(data.temperatureC)}°C`);
+          setIconText(tempEl, 'thermometer', `${Math.round(status.temperatureC)}°C`);
         } else {
           tempEl.style.display = 'none';
         }
@@ -5939,6 +5941,7 @@
               try { updateZoomMax(); } catch (_) { }
             } catch (_) { }
           }
+          updateRecordingUi(data.status?.record);
           updateStatusOverlay(data);
           getElById('appVersion').innerText = `v${data.appVersion}`;
         })
@@ -6007,11 +6010,10 @@
       updateRecordingSummary();
     }
 
+    // /info.json carries the same record status object as /record/status, so refreshes after a
+    // recording command reuse the single device-info poll.
     function checkRecordingStatus() {
-      fetch('/record/status')
-        .then(r => r.json())
-        .then(data => updateRecordingUi(data))
-        .catch(() => {});
+      return loadDeviceInfo(false);
     }
 
     function refreshRecordings() {
@@ -6118,11 +6120,6 @@
       });
       input.addEventListener('click', (e) => e.stopPropagation());
     })();
-
-    stringsReady.finally(() => {
-      setInterval(checkRecordingStatus, 3000);
-      checkRecordingStatus();
-    });
 
     // ---- Push-to-talk: stream the browser microphone to the phone's speaker ----
     let pttActive = false;

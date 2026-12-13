@@ -1461,7 +1461,7 @@ class StreamingService : LifecycleService() {
                 onSnapshot = { id -> snapshot(id) },
                 onRecordStart = { startRecording() },
                 onRecordStop = { stopRecording() },
-                onRecordStatus = { getRecordingStatus() },
+                onRecordStatus = { getRecordingStatusJson() },
                 actualStreamSize = { actualStreamSize()?.let { it.width to it.height } },
                 activeCaptureApi = {
                     when (val b = backend) {
@@ -5626,22 +5626,19 @@ class StreamingService : LifecycleService() {
         }
     }
 
-    fun getRecordingStatus(): String {
-        val status = localRecorder?.statusJson() ?: """{"recording":false}"""
-        return try {
-            JSONObject(status)
-                .put("mode", motionMonitor?.mode ?: MotionMonitor.modeFor(this))
-                .put(
-                    "notifyOnMotion",
-                    MotionMonitor.notifyEnabled(this)
-                )
-                .put("recordingScheduleActive", ScheduledRecordingPolicy.isActive(this))
-                .put("lastError", lastRecordingError ?: JSONObject.NULL)
-                .toString()
-        } catch (_: Exception) {
-            status
-        }
+    /** Recording status shared by `/record/status` and the `status.record` field in `/info.json`. */
+    fun getRecordingStatusJson(): JSONObject {
+        val status = localRecorder?.statusObject() ?: JSONObject().put("recording", false)
+        return recordingStatusJson(
+            recorderStatus = status,
+            mode = motionMonitor?.mode ?: MotionMonitor.modeFor(this),
+            notifyOnMotion = MotionMonitor.notifyEnabled(this),
+            recordingScheduleActive = ScheduledRecordingPolicy.isActive(this),
+            lastError = lastRecordingError,
+        )
     }
+
+    fun getRecordingStatus(): String = getRecordingStatusJson().toString()
 
     /** Deletes the oldest clips when the recordings drive has reached the configured limit. */
     private fun trimRecordingsIfNeeded() {

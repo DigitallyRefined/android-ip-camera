@@ -62,4 +62,47 @@ class StreamingStatusTest {
         assertEquals("always_on", json.getString("mode"))
         assertEquals(0, json.getJSONObject("viewers").getInt("total"))
     }
+
+    @Test
+    fun `device status nests the record object and health readings`() {
+        val record = JSONObject()
+            .put("recording", true)
+            .put("mode", "motion")
+
+        val status = deviceStatusJson(
+            record = record,
+            batteryPercent = 82,
+            wifiStrength = -1,
+            temperatureC = 41.5,
+        )
+
+        assertEquals(true, status.getJSONObject("record").getBoolean("recording"))
+        assertEquals("motion", status.getJSONObject("record").getString("mode"))
+        assertEquals(82, status.getInt("batteryPercent"))
+        assertEquals(-1, status.getInt("wifiStrength"))
+        assertEquals(41.5, status.getDouble("temperatureC"), 0.0)
+    }
+
+    @Test
+    fun `recording status adds the service fields without changing the recorder object`() {
+        val recorderStatus = JSONObject()
+            .put("recording", false)
+            .put("durationMs", 0L)
+
+        val status = recordingStatusJson(
+            recorderStatus = recorderStatus,
+            mode = "off",
+            notifyOnMotion = true,
+            recordingScheduleActive = false,
+            lastError = null,
+        )
+
+        assertEquals(false, status.getBoolean("recording"))
+        assertEquals(0L, status.getLong("durationMs"))
+        assertEquals("off", status.getString("mode"))
+        assertTrue(status.getBoolean("notifyOnMotion"))
+        assertFalse(status.getBoolean("recordingScheduleActive"))
+        assertTrue(status.isNull("lastError"))
+        assertFalse(recorderStatus.has("mode"))
+    }
 }
