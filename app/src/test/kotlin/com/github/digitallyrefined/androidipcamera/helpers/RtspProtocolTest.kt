@@ -56,6 +56,26 @@ class RtspProtocolTest {
     }
 
     @Test
+    fun `folded header lines count toward the header line limit`() {
+        // Each folded line extends the previous header. Without a limit, one header could grow
+        // until the app runs out of memory.
+        expectProtocolError("OPTIONS * RTSP/1.0\r\nX-Fill: a\r\n" + " b\r\n".repeat(64) + "\r\n")
+    }
+
+    @Test
+    fun `a few folded header lines are still joined`() {
+        val request = read("OPTIONS * RTSP/1.0\r\nCSeq: 3\r\nUser-Agent: first\r\n second\r\n\tthird\r\n\r\n")
+        assertEquals("first second third", request.header("user-agent"))
+    }
+
+    @Test
+    fun `the header line limit allows 64 lines and refuses the 65th`() {
+        val sixtyFourLines = (1..64).joinToString("") { "X-$it: v\r\n" }
+        assertEquals("v", read("OPTIONS * RTSP/1.0\r\n$sixtyFourLines\r\n").header("x-64"))
+        expectProtocolError("OPTIONS * RTSP/1.0\r\n${sixtyFourLines}X-65: v\r\n\r\n")
+    }
+
+    @Test
     fun `parses TCP and UDP transports`() {
         assertEquals(
             RtspTransport(true, 0 to 1, null),
