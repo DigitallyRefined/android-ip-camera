@@ -45,6 +45,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.ssl.SSLException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -121,6 +122,55 @@ internal fun viewOnlyAllowsRequest(httpMethod: String, uri: String): Boolean {
     return path in VIEW_ONLY_ALLOWED_PATHS
 }
 
+/**
+ * Decides whether a repeated failure from [key] is worth another log line. A client that keeps
+ * retrying a connection it cannot establish would otherwise fill the bounded app log with
+ * near-identical errors and push out everything that came before.
+ */
+internal class RepeatedFailureLogThrottle(
+    private val intervalMs: Long,
+    private val wallClockMs: () -> Long = System::currentTimeMillis,
+) {
+    private val lastLogAtMs = HashMap<String, Long>()
+
+    @Synchronized
+    fun shouldLog(key: String): Boolean {
+        val nowMs = wallClockMs()
+        val lastMs = lastLogAtMs[key]
+        // A negative age after the wall clock was set back counts as outside the window, so the
+        // failure is still reported rather than hidden for the length of the step.
+        if (lastMs != null && nowMs - lastMs in 0 until intervalMs) return false
+        // Forget keys whose interval has ended, so the map does not remember every client forever.
+        val iterator = lastLogAtMs.values.iterator()
+        while (iterator.hasNext()) {
+            if (nowMs - iterator.next() >= intervalMs) iterator.remove()
+        }
+        lastLogAtMs[key] = nowMs
+        return true
+    }
+}
+
+/**
+ * True when TLS failed because the client refused this server's certificate. The server cannot fix
+ * that: the client must trust the certificate, or the app needs one the client already trusts. The
+ * OpenSSL alert name is the stable part of the platform's message; the pointers around it are not.
+ */
+internal fun isTlsClientCertificateRejection(error: Throwable): Boolean {
+    var cause: Throwable? = error
+    while (cause != null) {
+        if (cause is SSLException &&
+            cause.message?.contains("SSLV3_ALERT_CERTIFICATE_UNKNOWN", ignoreCase = true) == true
+        ) {
+            return true
+        }
+        cause = cause.cause
+    }
+    return false
+}
+
+/** A client that does not trust the certificate may retry forever; report each client this often. */
+private const val TLS_CERTIFICATE_REJECTION_LOG_INTERVAL_MS = 15 * 60 * 1000L
+
 class StreamingServerHelper(
     private val context: Context,
     private val streamPort: Int = 4444,
@@ -190,6 +240,8 @@ class StreamingServerHelper(
     private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
     /** Cameras whose zoom details were already logged: /info.json is polled every 3-60 s by the web UI and the values never change. */
     private val zoomInfoLoggedCameraIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Throttles TLS certificate rejections: a client that does not trust the certificate retries indefinitely. */
+    private val tlsCertificateRejectionLog = RepeatedFailureLogThrottle(TLS_CERTIFICATE_REJECTION_LOG_INTERVAL_MS)
     @Volatile
     private var appInForeground: Boolean = true
     @Volatile
@@ -1243,7 +1295,21 @@ class StreamingServerHelper(
                 }
             }
         } catch (e: Exception) {
-            onLog("Error handling client connection from $clientIp: ${e.message}")
+            if (isTlsClientCertificateRejection(e)) {
+                // The client refused the certificate: nothing on this side can fix it, and a
+                // retrying viewer would otherwise flood the log with the same alert every few
+                // seconds. Report it often enough to explain why that client cannot connect.
+                if (tlsCertificateRejectionLog.shouldLog(clientIp)) {
+                    onLog(
+                        "TLS client $clientIp rejected the server certificate (CERTIFICATE_UNKNOWN). " +
+                            "The client does not trust this server's certificate; trust it on the client " +
+                            "or use one the client already trusts. Further rejections from this client " +
+                            "are not logged for ${TLS_CERTIFICATE_REJECTION_LOG_INTERVAL_MS / 60_000} minutes."
+                    )
+                }
+            } else {
+                onLog("Error handling client connection from $clientIp: ${e.message}")
+            }
             try {
                 socket.close()
             } catch (closeException: Exception) {
