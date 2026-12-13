@@ -269,6 +269,34 @@ class AppLogStoreTest {
         assertEquals(listOf("complete", "new"), store.texts())
     }
 
+    @Test
+    fun `a repeat count is added once the repeat window ends, even when no other line follows`() {
+        val store = store()
+        val failureText = "SECURITY: Failed authentication attempt from 192.168.1.9"
+        repeat(4) { store.record(AppLogSource.HTTP, failureText) }
+        nowMs = AppLogStore.REPEAT_WINDOW_MS - 1
+        store.addRepeatSummaryIfWindowEnded()
+        assertEquals(listOf(failureText), store.texts())
+        nowMs = AppLogStore.REPEAT_WINDOW_MS
+        store.addRepeatSummaryIfWindowEnded()
+        assertEquals(listOf(failureText, "(previous line repeated 3 more times)"), store.texts())
+        assertEquals(AppLogSource.HTTP, store.page(null).entries.last().source)
+        // Counting starts over: the next identical line is kept, not added to a count already written.
+        store.record(AppLogSource.HTTP, failureText)
+        assertEquals(listOf(failureText, "(previous line repeated 3 more times)", failureText), store.texts())
+    }
+
+    @Test
+    fun `the writer adds a pending repeat count and saves it without a new line`() {
+        val directory = folder.newFolder()
+        val store = AppLogStore(wallClockMs = { nowMs }, repeatSummaryCheckMs = 20)
+        store.startWriter(AppLogFile(directory))
+        repeat(3) { store.record(AppLogSource.RTSP, "SECURITY: Refused RTSP request from blocked IP 192.168.1.9") }
+        nowMs = AppLogStore.REPEAT_WINDOW_MS
+        waitFor { store.texts().lastOrNull() == "(previous line repeated 2 more times)" }
+        waitFor { File(directory, AppLogFile.CURRENT_FILE_NAME).readText().contains("\tRTSP\t(previous line repeated 2 more times)\n") }
+    }
+
     private fun previousEntry(text: String) = AppLogEntry(sequence = 7, wallTimeMs = 1_000, source = AppLogSource.APP, text = text)
 
     private fun waitFor(condition: () -> Boolean) {

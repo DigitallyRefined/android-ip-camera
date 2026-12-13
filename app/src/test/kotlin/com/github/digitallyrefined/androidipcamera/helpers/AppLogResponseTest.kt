@@ -2,10 +2,17 @@ package com.github.digitallyrefined.androidipcamera.helpers
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AppLogResponseTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
     private val utc = TimeZone.getTimeZone("UTC")
     private var nowMs = 0L
     private val store = AppLogStore(wallClockMs = { nowMs }, sessionId = "1765500000000")
@@ -77,5 +84,35 @@ class AppLogResponseTest {
             assertTrue(response.contentType, response.contentType.startsWith("text/plain"))
             assertTrue(response.extraHeaders, !response.extraHeaders.contains("Access-Control-Allow-Origin"))
         }
+    }
+
+    @Test
+    fun `a full read asks the client to retry while earlier lines are still loading`() {
+        val releaseHistory = CountDownLatch(1)
+        val slowFile = object : AppLogFile(folder.newFolder()) {
+            override fun storedEntries(): List<AppLogEntry> {
+                releaseHistory.await(5, TimeUnit.SECONDS)
+                return listOf(AppLogEntry(0, 500, AppLogSource.APP, "from an earlier run"))
+            }
+        }
+        val loadingStore = AppLogStore(wallClockMs = { nowMs }, historyLoadWaitMs = 20)
+        loadingStore.startWriter(slowFile)
+
+        // Answering without the earlier lines would lose them: later incremental reads skip them.
+        val waitingResponse = appLogResponse(loadingStore, "GET", null, utc)
+        assertEquals("503 Service Unavailable", waitingResponse.status)
+        assertTrue(waitingResponse.extraHeaders, waitingResponse.extraHeaders.contains("Retry-After: 2\r\n"))
+        assertTrue(waitingResponse.extraHeaders, waitingResponse.extraHeaders.contains("Cache-Control: no-store\r\n"))
+        // An incremental read never includes earlier lines, so it does not wait for them.
+        assertEquals("200 OK", appLogResponse(loadingStore, "GET", "0", utc).status)
+
+        releaseHistory.countDown()
+        val deadline = System.currentTimeMillis() + 5_000
+        var loadedResponse = appLogResponse(loadingStore, "GET", null, utc)
+        while (loadedResponse.status != "200 OK" && System.currentTimeMillis() < deadline) {
+            loadedResponse = appLogResponse(loadingStore, "GET", null, utc)
+        }
+        assertEquals("200 OK", loadedResponse.status)
+        assertTrue(loadedResponse.body, loadedResponse.body.contains("[App] from an earlier run"))
     }
 }

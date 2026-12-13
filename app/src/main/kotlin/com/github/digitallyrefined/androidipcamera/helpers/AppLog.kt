@@ -32,8 +32,16 @@ internal object AppLogSource {
 /** One kept log line. sequence 0 = recorded by an earlier process and loaded from disk. */
 internal data class AppLogEntry(val sequence: Long, val wallTimeMs: Long, val source: String, val text: String)
 
-/** What /log serves: the lines, plus the cursor the next incremental read passes as `after`. */
-internal data class AppLogPage(val sessionId: String, val lastSequence: Long, val entries: List<AppLogEntry>)
+/**
+ * What /log serves: the lines, plus the cursor the next incremental read passes as `after`.
+ * [isHistoryLoaded] is false only for a full read that gave up waiting for earlier processes' lines.
+ */
+internal data class AppLogPage(
+    val sessionId: String,
+    val lastSequence: Long,
+    val entries: List<AppLogEntry>,
+    val isHistoryLoaded: Boolean = true,
+)
 
 /**
  * The app log in memory: the newest lines of this process, after any lines loaded from earlier
@@ -49,6 +57,9 @@ internal class AppLogStore(
     private val wallClockMs: () -> Long = System::currentTimeMillis,
     /** Changes with every process, so a client can tell that the app restarted. */
     val sessionId: String = wallClockMs().toString(),
+    private val historyLoadWaitMs: Long = HISTORY_LOAD_WAIT_MS,
+    /** How often the idle writer checks for a repeat count whose window has ended. */
+    private val repeatSummaryCheckMs: Long = REPEAT_SUMMARY_CHECK_MS,
 ) {
     private val lock = Any()
     /** Earlier processes' lines first, then this process's lines in sequence order. Guarded by [lock]. */
@@ -85,11 +96,7 @@ internal class AppLogStore(
                     repeatCount++
                     return
                 }
-                if (repeatCount > 0) {
-                    val timesText = if (repeatCount == 1) "time" else "times"
-                    addEntry(lastRecordedSource ?: AppLogSource.APP, "(previous line repeated $repeatCount more $timesText)", nowMs)
-                    repeatCount = 0
-                }
+                addRepeatSummary(nowMs)
                 lastRecordedSource = lineSource
                 lastRecordedText = lineText
                 repeatWindowStartMs = nowMs
@@ -99,15 +106,37 @@ internal class AppLogStore(
         }
     }
 
+    /**
+     * Adds the "(previous line repeated N more times)" line once the repeat window has ended. Without
+     * this, a run of repeats followed by silence keeps its count only in memory until the next
+     * different line, which may never come before the process is frozen or killed.
+     */
+    fun addRepeatSummaryIfWindowEnded() {
+        try {
+            val nowMs = wallClockMs()
+            synchronized(lock) {
+                if (repeatCount == 0 || nowMs - repeatWindowStartMs in 0 until REPEAT_WINDOW_MS) return
+                addRepeatSummary(nowMs)
+                // The count is written, so the next identical line starts a new run instead of adding to it.
+                lastRecordedSource = null
+                lastRecordedText = null
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     /** Lines with sequence > [afterSequence]. Null returns every line in memory, earlier processes' lines first. */
     fun page(afterSequence: Long?): AppLogPage {
         // A full read that arrives while the writer is still loading earlier lines would miss them
-        // and never see them later, because incremental reads skip sequence 0.
+        // and never see them later, because incremental reads skip sequence 0. It waits a moment,
+        // and reports when the lines are still not in, so the caller can ask the client to retry.
+        var isHistoryLoaded = true
         if (afterSequence == null && isHistoryLoading) {
-            try {
-                historyLoadLatch.await(HISTORY_LOAD_WAIT_MS, TimeUnit.MILLISECONDS)
+            isHistoryLoaded = try {
+                historyLoadLatch.await(historyLoadWaitMs, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                false
             }
         }
         synchronized(lock) {
@@ -119,7 +148,7 @@ internal class AppLogStore(
                 while (firstNewIndex > 0 && entries[firstNewIndex - 1].sequence > afterSequence) firstNewIndex--
                 entries.subList(firstNewIndex, entries.size).toList()
             }
-            return AppLogPage(sessionId, lastSequence, pageEntries)
+            return AppLogPage(sessionId, lastSequence, pageEntries, isHistoryLoaded)
         }
     }
 
@@ -147,7 +176,10 @@ internal class AppLogStore(
         Thread({ runWriter(file) }, "AppLogWriter").apply { isDaemon = true; start() }
     }
 
-    /** Body of the writer thread. Holds no wake lock: it sleeps in take() until a line arrives. */
+    /**
+     * Body of the writer thread. Holds no wake lock: it sleeps in poll() until a line arrives or the
+     * repeat check is due, on a clock that stops while the device sleeps.
+     */
     private fun runWriter(file: AppLogFile) {
         try {
             // Cleaned again, so lines saved before a redaction rule existed lose their secrets too.
@@ -164,11 +196,15 @@ internal class AppLogStore(
         }
         val batch = ArrayList<AppLogEntry>(MAX_WRITE_BATCH_ENTRIES)
         while (true) {
-            try {
-                batch.add(pendingDiskEntries.take())
+            val firstEntry = try {
+                pendingDiskEntries.poll(repeatSummaryCheckMs, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 return
             }
+            // A summary added here is queued like any line and saved on the next pass.
+            addRepeatSummaryIfWindowEnded()
+            if (firstEntry == null) continue
+            batch.add(firstEntry)
             pendingDiskEntries.drainTo(batch, MAX_WRITE_BATCH_ENTRIES - 1)
             try {
                 file.append(batch)
@@ -181,6 +217,14 @@ internal class AppLogStore(
             }
             batch.clear()
         }
+    }
+
+    /** Adds the count line for the repeats of the last recorded line, if any. Caller holds [lock]. */
+    private fun addRepeatSummary(nowMs: Long) {
+        if (repeatCount == 0) return
+        val timesText = if (repeatCount == 1) "time" else "times"
+        addEntry(lastRecordedSource ?: AppLogSource.APP, "(previous line repeated $repeatCount more $timesText)", nowMs)
+        repeatCount = 0
     }
 
     /** Stores one line as the newest entry and queues it for the disk. Caller holds [lock]. */
@@ -206,6 +250,7 @@ internal class AppLogStore(
         const val MAX_PENDING_DISK_ENTRIES = 1_000
         const val MAX_WRITE_BATCH_ENTRIES = 500
         const val REPEAT_WINDOW_MS = 60_000L
+        const val REPEAT_SUMMARY_CHECK_MS = 10_000L
         const val HISTORY_LOAD_WAIT_MS = 2_000L
 
         /** [source] reduced to letters and digits and cut to [MAX_SOURCE_CHARS], or [AppLogSource.APP] when nothing is left. */
@@ -238,13 +283,13 @@ internal class AppLogStore(
     }
 }
 
-/** The app log on disk: one current and one rotated file, each at most [maxFileBytes]. */
-internal class AppLogFile(private val directory: File, private val maxFileBytes: Long = MAX_FILE_BYTES) {
+/** The app log on disk: one current and one rotated file, each at most [maxFileBytes]. Open so tests can slow the history load. */
+internal open class AppLogFile(private val directory: File, private val maxFileBytes: Long = MAX_FILE_BYTES) {
     private val currentFile = File(directory, CURRENT_FILE_NAME)
     private val rotatedFile = File(directory, ROTATED_FILE_NAME)
 
     /** Lines saved by earlier processes, from the rotated file and then the current one. Lines that do not parse are skipped. */
-    fun storedEntries(): List<AppLogEntry> =
+    open fun storedEntries(): List<AppLogEntry> =
         listOf(rotatedFile, currentFile).filter { it.isFile }.flatMap { storedEntriesIn(it) }
 
     /**
@@ -359,6 +404,15 @@ internal fun appLogResponse(store: AppLogStore, httpMethod: String, afterParamet
         )
     }
     val page = store.page(afterSequence)
+    if (!page.isHistoryLoaded) {
+        // Answering without the earlier processes' lines would lose them for good: the client's
+        // next reads are incremental and never include them.
+        return AppLogHttpResponse(
+            "503 Service Unavailable", APP_LOG_CONTENT_TYPE,
+            "The lines from earlier app runs are still loading. Retry in a moment.\r\n",
+            APP_LOG_COMMON_HEADERS + "Retry-After: 2\r\n"
+        )
+    }
     return AppLogHttpResponse(
         "200 OK", APP_LOG_CONTENT_TYPE, appLogText(page.entries, timeZone),
         APP_LOG_COMMON_HEADERS + "X-Log-Session: ${page.sessionId}\r\nX-Log-Last-Sequence: ${page.lastSequence}\r\n"

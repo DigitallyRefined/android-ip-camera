@@ -609,6 +609,7 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
     * `401 Unauthorized`: missing or wrong credentials.
     * `403 Forbidden`: a view-only login.
     * `405 Method Not Allowed`: any method other than GET.
+    * `503 Service Unavailable` with `Retry-After: 2`: a read without `after` arrived while the lines from before the last restart were still loading. Read again.
 
 ### 🎛️ Remote Control Commands
 
