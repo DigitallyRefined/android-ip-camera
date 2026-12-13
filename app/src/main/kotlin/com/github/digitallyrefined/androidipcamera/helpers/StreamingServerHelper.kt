@@ -40,6 +40,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.ceil
 import kotlin.math.floor
 import java.util.concurrent.ConcurrentHashMap
@@ -187,6 +188,8 @@ class StreamingServerHelper(
     private val h264Clients = CopyOnWriteArrayList<Client>()  // raw H.264 (/h264) viewers
     private val audioClients = CopyOnWriteArrayList<Socket>()
     private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
+    /** Cameras whose zoom details were already logged: /info.json is polled every 3-60 s by the web UI and the values never change. */
+    private val zoomInfoLoggedCameraIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile
     private var appInForeground: Boolean = true
     @Volatile
@@ -429,8 +432,14 @@ class StreamingServerHelper(
         attempt.lastAttempt = now
 
         if (attempt.count >= MAX_FAILED_ATTEMPTS) {
+            // Logged when the block starts, not on every retry it refuses: while no credentials are
+            // configured every request lands here, so a device polling every few seconds would
+            // otherwise fill the app log with this line and push out what came before.
+            val isAlreadyBlocked = now < attempt.blockedUntil
             attempt.blockedUntil = now + BLOCK_DURATION_MS
-            onLog("SECURITY: IP $clientIp blocked for ${BLOCK_DURATION_MS / (60 * 1000)} minutes due to too many unauthenticated attempts")
+            if (!isAlreadyBlocked) {
+                onLog("SECURITY: IP $clientIp blocked for ${BLOCK_DURATION_MS / (60 * 1000)} minutes due to too many unauthenticated attempts")
+            }
         }
     }
 
@@ -847,6 +856,23 @@ class StreamingServerHelper(
                     UiStrings.json(context), "Cache-Control: no-store\r\n"
                 )
                 try { socket.close() } catch (_: Exception) {}
+                return
+            }
+
+            // Admin diagnostics. /log is deliberately absent from VIEW_ONLY_ALLOWED_PATHS, so the checks
+            // above have already answered 401 (no login) or 403 (view-only login) when authentication is
+            // on. Keep it above the generic `?key=value` control handler. Never call onLog here: polling
+            // the log must not add lines to it.
+            if (path == "/log") {
+                val response = appLogResponse(AppLog.store, httpMethod, parseQueryParams(uri)["after"], TimeZone.getDefault())
+                // A reader that gives up mid-transfer (the panel's 8 s timeout, a cancelled download)
+                // breaks the write. Caught here, so the shared catch below does not log it.
+                try {
+                    writeFixedResponse(writer, outputStream, response.status, response.contentType, response.body, response.extraHeaders)
+                } catch (_: IOException) {
+                } finally {
+                    try { socket.close() } catch (_: Exception) {}
+                }
                 return
             }
 
@@ -2730,7 +2756,7 @@ class StreamingServerHelper(
                         val reportedLower = try { rangeRaw?.lower?.toString() ?: "<none>" } catch (_: Exception) { "<err>" }
                         val reportedUpper = try { rangeRaw?.upper?.toString() ?: "<none>" } catch (_: Exception) { "<err>" }
 
-                        onLog("Camera ${source.id} zoom info: CONTROL_ZOOM_RATIO_RANGE=[$reportedLower,$reportedUpper], LENS_INFO_AVAILABLE_FOCAL_LENGTHS=$focalStr, effectiveFocal=${thisEffectiveFocal ?: "<none>"}, groupMaxEffectiveFocal=${groupMaxEff ?: "<none>"}, focalDerivedMin=${focalDerivedMin ?: "<none>"}, computedMinZoom=$minStr, computedMaxZoom=$maxStr")
+                        if (zoomInfoLoggedCameraIds.add(source.id)) onLog("Camera ${source.id} zoom info: CONTROL_ZOOM_RATIO_RANGE=[$reportedLower,$reportedUpper], LENS_INFO_AVAILABLE_FOCAL_LENGTHS=$focalStr, effectiveFocal=${thisEffectiveFocal ?: "<none>"}, groupMaxEffectiveFocal=${groupMaxEff ?: "<none>"}, focalDerivedMin=${focalDerivedMin ?: "<none>"}, computedMinZoom=$minStr, computedMaxZoom=$maxStr")
                     } catch (_: Exception) {}
 
                     Pair(roundedMin, roundedMax)

@@ -51,4 +51,11 @@ class ViewOnlyAccessTest {
         assertFalse(viewOnlyAllowsRequest("DELETE", "/files/video.mp4"))
         assertFalse(viewOnlyAllowsRequest("POST", "/files/video.mp4"))
     }
+
+    @Test
+    fun `view-only cannot read the app log`() {
+        // Refused before routing, so a view-only login gets 403 from /log.
+        assertFalse(viewOnlyAllowsRequest("GET", "/log"))
+        assertFalse(viewOnlyAllowsRequest("GET", "/log?after=3"))
+    }
 }
