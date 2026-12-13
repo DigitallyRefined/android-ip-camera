@@ -293,6 +293,105 @@ class RtspServerTest {
         client().use { c -> assertEquals(403, c.request("DESCRIBE", c.url).status) }
     }
 
+    @Test
+    fun `connections past the limit are refused and logged once per interval`() {
+        val sockets = ArrayList<Socket>()
+        try {
+            repeat(22) { sockets.add(Socket("127.0.0.1", server.boundPort()!!)) }
+            waitFor { host.logs.any { "connection limit (20) reached" in it } }
+            Thread.sleep(300)
+            assertEquals(1, host.logs.count { "connection limit (20) reached" in it })
+        } finally {
+            sockets.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun `a client that leaves before playing is logged without its url`() {
+        val port = server.boundPort()!!
+        client().use { c ->
+            assertEquals(401, c.request("DESCRIBE", "rtsp://admin:Secret123@127.0.0.1:$port/live").status)
+        }
+        waitFor { host.logs.any { "left without playing" in it } }
+        val line = host.logs.first { "left without playing" in it }
+        assertTrue(line, line.contains("(1 request, last DESCRIBE -> 401 Unauthorized)"))
+        assertFalse(line, line.contains("Secret123"))
+    }
+
+    @Test
+    fun `a client that plays is not logged as leaving early`() {
+        server.onVideoFrame(keyFrame, true, nowUs())
+        client().use { c ->
+            assertEquals(200, c.authenticated("DESCRIBE", c.url).status)
+            val setupResponse = c.authenticated("SETUP", "${c.url}/trackID=0", "Transport" to "RTP/AVP/TCP;unicast;interleaved=0-1")
+            assertEquals(200, setupResponse.status)
+            val session = setupResponse.headers["session"]!!.substringBefore(';')
+            assertEquals(200, c.authenticated("PLAY", "${c.url}/", "Session" to session).status)
+        }
+        waitFor { host.disconnected.get() > 0 }
+        assertFalse(host.logs.toString(), host.logs.any { "left without playing" in it })
+    }
+
+    @Test
+    fun `a connection that sends nothing is logged as no request`() {
+        Socket("127.0.0.1", server.boundPort()!!).close()
+        waitFor { host.logs.any { it.endsWith("(no request)") } }
+    }
+
+    @Test
+    fun `a url sent in place of the method is not logged`() {
+        Socket("127.0.0.1", server.boundPort()!!).use { socket ->
+            socket.soTimeout = 5_000
+            socket.getOutputStream().write("rtsp://admin:Secret123@127.0.0.1/live DESCRIBE RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray())
+            assertEquals("RTSP/1.0 401 Unauthorized", socket.getInputStream().bufferedReader().readLine())
+        }
+        waitFor { host.logs.any { "left without playing" in it } }
+        val line = host.logs.first { "left without playing" in it }
+        assertTrue(line, line.contains("(1 request, last (invalid method) -> 401 Unauthorized)"))
+        assertFalse(line, line.contains("ADMIN") || line.contains("SEC"))
+    }
+
+    @Test
+    fun `a refused client is not logged again as leaving without playing`() {
+        client().use { c ->
+            c.password = "Wrong1234"
+            repeat(4) { assertEquals(401, c.authenticated("DESCRIBE", c.url).status) }
+            assertEquals(403, c.authenticated("DESCRIBE", c.url).status)
+        }
+        // A blocked NVR keeps retrying. Each reply is read to its end: the server closes the socket
+        // only after close() has decided whether to log the client as leaving.
+        repeat(2) {
+            Socket("127.0.0.1", server.boundPort()!!).use { socket ->
+                socket.soTimeout = 5_000
+                socket.getOutputStream().write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n".toByteArray())
+                val replyText = String(socket.getInputStream().readBytes())
+                assertTrue(replyText, replyText.startsWith("RTSP/1.0 403 Forbidden"))
+            }
+        }
+        assertEquals(2, host.logs.count { "Refused RTSP request from blocked IP" in it })
+        assertFalse(host.logs.toString(), host.logs.any { "left without playing" in it })
+    }
+
+    @Test
+    fun `left without playing text counts requests and keeps one decimal`() {
+        assertEquals(
+            "RTSP client 192.168.1.20 left without playing after 5.2 s (3 requests, last DESCRIBE -> 200 OK)",
+            rtspLeftWithoutPlayingText("192.168.1.20", 5_240, 3, "DESCRIBE", "200 OK")
+        )
+        assertEquals(
+            "RTSP client 192.168.1.20 left without playing after 0.0 s (no request)",
+            rtspLeftWithoutPlayingText("192.168.1.20", 10, 0, null, null)
+        )
+    }
+
+    @Test
+    fun `left without playing text says when the last request got no response`() {
+        assertEquals(
+            "RTSP client 192.168.1.20 left without playing after 2.5 s (3 requests, last DESCRIBE -> no response)",
+            rtspLeftWithoutPlayingText("192.168.1.20", 2_500, 3, "DESCRIBE", null)
+        )
+    }
+
     private fun startFeeding() {
         feeding = true
         feeder = Thread {

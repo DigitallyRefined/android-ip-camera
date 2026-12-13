@@ -118,6 +118,7 @@ internal class RtspServer(
         private const val STALLED_WRITE_NS = 15_000_000_000L
         private const val SENDER_REPORT_INTERVAL_NS = 5_000_000_000L
         private const val OVERFLOW_LOG_INTERVAL_NS = 30_000_000_000L
+        private const val CONNECTION_LIMIT_LOG_INTERVAL_NS = 30_000_000_000L
         private const val NOT_WRITING = Long.MIN_VALUE
         // SECURITY: failed-login lockout, mirroring the HTTP server.
         private const val MAX_FAILED_ATTEMPTS = 5
@@ -141,6 +142,8 @@ internal class RtspServer(
     private var generation = 0
     private var serverSocket: ServerSocket? = null
     private val connections = CopyOnWriteArrayList<Connection>()
+    /** Touched only by the accept thread. */
+    private var lastConnectionLimitLogNs: Long? = null
     private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
     private val nonces = RtspNonces()
     private val random = SecureRandom()
@@ -263,6 +266,14 @@ internal class RtspServer(
                     if (socket.isClosed) break else continue
                 }
                 if (connections.size >= MAX_CONNECTIONS) {
+                    // Clients keep retrying while the app is frozen, and half-open connections hold
+                    // their slots until the read timeout, so leave a trace of the refusals.
+                    val nowNs = System.nanoTime()
+                    val lastLogNs = lastConnectionLimitLogNs
+                    if (lastLogNs == null || nowNs - lastLogNs > CONNECTION_LIMIT_LOG_INTERVAL_NS) {
+                        lastConnectionLimitLogNs = nowNs
+                        host.log("RTSP connection limit ($MAX_CONNECTIONS) reached, refusing ${client.inetAddress?.hostAddress ?: "unknown"}")
+                    }
                     try { client.close() } catch (_: IOException) {}
                     continue
                 }
@@ -398,6 +409,18 @@ internal class RtspServer(
             private set
         @Volatile var writeStartedNs = NOT_WRITING
             private set
+        /** When accept() returned this connection. */
+        private val openedAtNs = System.nanoTime()
+        /** Written by this connection's thread, read by whichever thread closes it. */
+        @Volatile private var requestCount = 0
+        @Volatile private var lastRequestMethod: String? = null
+        @Volatile private var lastResponseStatus: String? = null
+        @Volatile private var hasPlayed = false
+        /**
+         * Set once this connection logged why it was refused. A leave line would only repeat it, and
+         * the two lines alternating keep a retrying client's refusals from collapsing into one count.
+         */
+        @Volatile private var isRefusalLogged = false
 
         fun run() {
             try {
@@ -432,6 +455,10 @@ internal class RtspServer(
         fun close() {
             if (!closed.compareAndSet(false, true)) return
             connections.remove(this)
+            if (!hasPlayed && !isRefusalLogged) {
+                host.log(rtspLeftWithoutPlayingText(clientIp, (System.nanoTime() - openedAtNs) / 1_000_000,
+                    requestCount, lastRequestMethod, lastResponseStatus))
+            }
             session?.stop()
             session = null
             try { socket.close() } catch (_: IOException) {}
@@ -455,10 +482,18 @@ internal class RtspServer(
 
         /** Handles one request; false closes the connection. */
         private fun handle(request: RtspRequest): Boolean {
+            requestCount++
+            // A malformed client can send its URI, with rtsp://user:password@, where the method belongs.
+            lastRequestMethod = request.method
+                .takeIf { method -> method.length in 1..16 && method.all { it in 'A'..'Z' || it == '_' } }
+                ?: "(invalid method)"
+            // Cleared, so a close() from another thread mid-request never pairs this method with the last status.
+            lastResponseStatus = null
             val cseq = request.cseq
             if (isRateLimited(clientIp)) {
                 respond(cseq, "403 Forbidden")
                 host.log("SECURITY: Refused RTSP request from blocked IP $clientIp")
+                isRefusalLogged = true
                 return false
             }
             if (request.method == "OPTIONS") {
@@ -497,6 +532,7 @@ internal class RtspServer(
                     recordFailedAttempt(clientIp)
                     respond(cseq, "403 Forbidden")
                     host.log("SECURITY: RTSP connection rejected - authentication credentials not configured")
+                    isRefusalLogged = true
                     return Auth.REFUSED
                 }
                 is RtspCredentials.Required -> creds
@@ -512,6 +548,7 @@ internal class RtspServer(
                         host.log("SECURITY: Failed RTSP authentication attempt from $clientIp")
                         if (isRateLimited(clientIp)) {
                             respond(cseq, "403 Forbidden")
+                            isRefusalLogged = true
                             return Auth.REFUSED
                         }
                     }
@@ -627,6 +664,7 @@ internal class RtspServer(
                 if (connections.count { it.session != null } >= limit) {
                     respond(cseq, "503 Service Unavailable")
                     host.log("RTSP session limit reached, refusing $clientIp")
+                    isRefusalLogged = true
                     return true
                 }
                 stream = RtspStream.of(request.uri)
@@ -661,6 +699,9 @@ internal class RtspServer(
                 return true
             }
             respond(cseq, "200 OK", listOf("Session" to current.id, "Range" to "npt=0.000-", "RTP-Info" to current.rtpInfo()))
+            // Before the sender starts: a failed first write makes it close this connection, which
+            // must not log a client it already sent RTP to as leaving without playing.
+            hasPlayed = true
             // Only after the response: RTP must not reach a TCP client ahead of the PLAY reply.
             current.startPlaying()
             if (current.video != null) host.requestKeyFrame(current.stream) else releaseVideo()
@@ -719,6 +760,7 @@ internal class RtspServer(
             headers: List<Pair<String, String>> = emptyList(),
             body: ByteArray? = null
         ) {
+            lastResponseStatus = status
             val text = StringBuilder("RTSP/1.0 ").append(status).append("\r\n")
             if (cseq != null) text.append("CSeq: ").append(cseq).append("\r\n")
             text.append("Server: ").append(SERVER_NAME).append("\r\n")
@@ -970,4 +1012,26 @@ internal class RtspServer(
             }
         }
     }
+}
+
+/**
+ * Log line for a connection that closed before PLAY: the trace a failed viewer leaves. The request
+ * URI is left out on purpose, because clients may put rtsp://user:password@ in it.
+ */
+internal fun rtspLeftWithoutPlayingText(
+    clientIp: String,
+    durationMs: Long,
+    requestCount: Int,
+    lastRequestMethod: String?,
+    lastResponseStatus: String?
+): String {
+    // Null while the last request was still being handled, e.g. when the server closed the connection.
+    val lastResponseText = lastResponseStatus ?: "no response"
+    val detailsText = when (requestCount) {
+        0 -> "no request"
+        1 -> "1 request, last $lastRequestMethod -> $lastResponseText"
+        else -> "$requestCount requests, last $lastRequestMethod -> $lastResponseText"
+    }
+    return "RTSP client $clientIp left without playing after " +
+        "${String.format(Locale.US, "%.1f", durationMs / 1000.0)} s ($detailsText)"
 }

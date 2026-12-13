@@ -385,6 +385,20 @@
       padding: 10px 12px 12px;
     }
 
+    .app-log {
+      max-height: 320px;
+      overflow: auto;
+      margin: 0 0 10px;
+      padding: 8px;
+      background: #111;
+      color: #ddd;
+      border: 1px solid #333;
+      border-radius: 6px;
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
     details.setting-group[open] {
       border: 1px solid #444;
       border-radius: 10px;
@@ -1236,6 +1250,17 @@
               <span style="vertical-align:middle;" data-i18n="stream.ecoIdle"></span>
             </label>
             <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.ecoIdleHint"></div>
+
+            <details id="appLogSection" class="advanced-stream" style="margin-top:18px;">
+              <summary data-i18n="stream.appLog"></summary>
+              <div class="hint" style="margin:0 0 8px; font-size:12px; color:#ccc" data-i18n="stream.appLogHint"></div>
+              <pre id="appLogText" class="app-log" role="log" aria-live="off"></pre>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <a id="appLogDownloadBtn" class="btn" href="/log" download="android-ip-camera-log.txt"
+                  style="display:inline-block; text-decoration:none;" data-i18n="stream.appLogDownload"></a>
+                <span id="appLogStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
+              </div>
+            </details>
             </div>
           </div>
         </div>
@@ -1757,6 +1782,7 @@
       }
       updateAutoNightPolling();
       updateCameraBackendPolling();
+      updateAppLogPolling();
     }
 
     // Show only the browser playback group for the view-only account. CSS hides the rest as soon
@@ -2288,6 +2314,7 @@
     getElById('resetCropBtn')?.addEventListener('click', resetCrop);
     getElById('nightModeAdvanced')?.addEventListener('toggle', updateAutoNightPolling);
     getElById('advancedStreamSection')?.addEventListener('toggle', updateCameraBackendPolling);
+    getElById('appLogSection')?.addEventListener('toggle', updateAppLogPolling);
 
     // On mobile the player width is fixed by the screen, so size the player to the
     // frame's aspect ratio instead of showing a bigger-than-screen original-size
@@ -5420,6 +5447,80 @@
         }
         if (!document.hidden) refreshCameraBackend();
       }, 3000);
+    }
+
+    // ---- App log (admin only; the server answers 403 to view-only logins) ----
+    const APP_LOG_POLL_MS = 3000;
+    const APP_LOG_MAX_VIEW_CHARS = 1000000;
+    const APP_LOG_FETCH_TIMEOUT_MS = 8000;
+    let appLogPollTimer = null;
+    let appLogSessionId = null;
+    let appLogLastSequence = 0;
+    let isAppLogRequestPending = false;
+
+    function isAppLogVisible() {
+      const details = getElById('appLogSection');
+      const tab = getElById('tabStream');
+      return !viewOnlyMode && !!details && details.open && !!tab && tab.classList.contains('active');
+    }
+
+    async function refreshAppLog() {
+      if (!isAppLogVisible() || isAppLogRequestPending) return;
+      const logTextElement = getElById('appLogText');
+      const statusElement = getElById('appLogStatus');
+      if (!logTextElement || !statusElement) return;
+      isAppLogRequestPending = true;
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), APP_LOG_FETCH_TIMEOUT_MS);
+      try {
+        const isFullRead = appLogSessionId === null;
+        const url = isFullRead ? '/log' : `/log?after=${appLogLastSequence}`;
+        const response = await fetch(url, { cache: 'no-store', credentials: 'include', signal: controller.signal });
+        if (!response.ok) {
+          statusElement.textContent = t('stream.appLogLoadFailed', { status: response.status });
+          return;
+        }
+        const sessionId = response.headers.get('X-Log-Session');
+        const lastSequence = Number(response.headers.get('X-Log-Last-Sequence'));
+        const text = await response.text();
+        if (!isFullRead && sessionId !== appLogSessionId) {
+          appLogSessionId = null; // the app restarted: reload everything on the next tick
+          return;
+        }
+        const isScrolledToEnd =
+          logTextElement.scrollTop + logTextElement.clientHeight >= logTextElement.scrollHeight - 4;
+        if (isFullRead) logTextElement.textContent = text;
+        else if (text) logTextElement.append(document.createTextNode(text));
+        appLogSessionId = sessionId;
+        if (Number.isFinite(lastSequence)) appLogLastSequence = lastSequence;
+        if (logTextElement.textContent.length > APP_LOG_MAX_VIEW_CHARS) appLogSessionId = null;
+        if (isFullRead || isScrolledToEnd) logTextElement.scrollTop = logTextElement.scrollHeight;
+        statusElement.textContent = t('stream.appLogUpdated', { time: new Date().toLocaleTimeString() });
+      } catch (_) {
+        statusElement.textContent = t('stream.appLogNoAnswer');
+      } finally {
+        clearTimeout(abortTimer);
+        isAppLogRequestPending = false;
+      }
+    }
+
+    function updateAppLogPolling() {
+      if (!isAppLogVisible()) {
+        if (appLogPollTimer) {
+          clearInterval(appLogPollTimer);
+          appLogPollTimer = null;
+        }
+        return;
+      }
+      refreshAppLog();
+      if (appLogPollTimer) return;
+      appLogPollTimer = setInterval(() => {
+        if (!isAppLogVisible()) {
+          updateAppLogPolling();
+          return;
+        }
+        if (!document.hidden) refreshAppLog();
+      }, APP_LOG_POLL_MS);
     }
 
     function setCameraBackend(value) {

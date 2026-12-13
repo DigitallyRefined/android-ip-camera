@@ -2,10 +2,12 @@ package com.github.digitallyrefined.androidipcamera
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -58,6 +60,8 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -181,7 +185,7 @@ class StreamingService : LifecycleService() {
     private val microphoneAudio by lazy {
         MicrophoneAudio(this) { message ->
             Log.i(TAG, "Audio: $message")
-            onLog?.invoke(message)
+            recordLog(AppLogSource.AUDIO, message)
         }
     }
     /** Shared OSD renderer, so MJPEG, the GL H.264 pipe and the CPU H.264 path agree. */
@@ -250,6 +254,11 @@ class StreamingService : LifecycleService() {
      * shortly after the screen turns off and the camera stops delivering frames.
      */
     private var streamingWakeLock: PowerManager.WakeLock? = null
+    /**
+     * Guards [streamingWakeLock]: viewers connect on network threads and leave on the main thread, so
+     * the creation, the held check, the change and its log line must be one step for the log to match.
+     */
+    private val wakeLockStateLock = Any()
 
     @Volatile private var frontFacing = false             // false = back camera (read across threads)
     @Volatile private var selectedCameraId: String? = null
@@ -312,6 +321,8 @@ class StreamingService : LifecycleService() {
     private var overheatJob: kotlinx.coroutines.Job? = null
     /** Watches the running camera/encoder even when no viewer joins or leaves; runs for the service lifetime. */
     private var cameraWatchdogJob: kotlinx.coroutines.Job? = null
+    /** Notices when the process did not run for a while; runs for the service lifetime. */
+    private var processPauseJob: kotlinx.coroutines.Job? = null
     /** Last watchdog restart, so a HAL that keeps stalling cannot turn the check into a restart loop. */
     @Volatile private var lastCameraWatchdogRestartAt = 0L
     /** Last automatic-night-mode decision: true = schedule says night, null = unknown/disabled. */
@@ -503,7 +514,10 @@ class StreamingService : LifecycleService() {
         // Android 11+ may have rejected the camera/microphone types for this background restart;
         // the web UI still comes up, and ensureForegroundTypes() claims the types again when an
         // activity binds. startStreamingServer() is idempotent, so this is safe on every path.
-        if (intent == null) startStreamingServer()
+        if (intent == null) {
+            recordLog(AppLogSource.SERVICE, "Service restarted by Android after its process ended")
+            startStreamingServer()
+        }
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -529,13 +543,29 @@ class StreamingService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Once per process: AppLog outlives a recreated service, so a second onCreate keeps the
+        // history and writer it already has.
+        if (!AppLog.isStarted) {
+            AppLog.start(File(noBackupFilesDir, AppLog.DIRECTORY_NAME))
+            recordLog(
+                AppLogSource.APP,
+                "App started: version ${appVersionName()}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
+                    "${Build.MANUFACTURER} ${Build.MODEL}, pid ${android.os.Process.myPid()}"
+            )
+            lifecycleScope.launch(Dispatchers.IO) { recordProcessStartDetails() }
+        }
         if (!startForegroundService()) {
             Log.e(TAG, "Unable to start the foreground service; stopping")
+            recordLog(AppLogSource.SERVICE, "Service could not start in the foreground; stopping")
             AppRunState.markStopped(this)
             stopSelf()
             return
         }
         AppRunState.markRunning(this)
+        recordLog(
+            AppLogSource.SERVICE,
+            "Service started (camera and microphone foreground access: ${if (whileInUseForegroundAllowed) "allowed" else "refused"})"
+        )
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         // Earlier versions kept "camera2_unusable" forever after one CameraX start without frames, which
         // pinned capable phones to Camera1. Drop it so the next frame-needing start tests CameraX again.
@@ -593,6 +623,7 @@ class StreamingService : LifecycleService() {
         AutoNightMode.syncLuxMonitor(this)
         startOverheatMonitor()
         startCameraWatchdog()
+        startProcessPauseCheck()
         startEcoIdleLoop()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             registerReceiver(notificationChannelReceiver,
@@ -632,6 +663,7 @@ class StreamingService : LifecycleService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        recordLog(AppLogSource.SERVICE, "Service destroyed")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             try { unregisterReceiver(notificationChannelReceiver) } catch (_: Exception) {}
         stopContinuousRecording()
@@ -696,6 +728,10 @@ class StreamingService : LifecycleService() {
                 // It also happens when a type is requested without its runtime permission (the
                 // microphone is optional in this app).
                 Log.w(TAG, "Camera/microphone foreground service not allowed (${foregroundPermissions()})", e)
+                recordLog(
+                    AppLogSource.SERVICE,
+                    "Android refused camera and microphone foreground access for this start (${foregroundPermissions()}): ${e.message}"
+                )
                 whileInUseForegroundAllowed = false
                 return try {
                     // Android 14+ (targetSdk 34+) forbids FOREGROUND_SERVICE_TYPE_NONE and
@@ -760,6 +796,10 @@ class StreamingService : LifecycleService() {
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Still not allowed to use camera/microphone in a foreground service (${foregroundPermissions()})", e)
+            recordLog(
+                AppLogSource.SERVICE,
+                "Camera and microphone foreground access still refused (${foregroundPermissions()}): ${e.message}"
+            )
             false
         }
     }
@@ -1404,11 +1444,17 @@ class StreamingService : LifecycleService() {
         }
     }
 
+    /** Keeps [message] in the app log served at /log, then passes it to the bound activity, if any. */
+    private fun recordLog(source: String, message: String) {
+        AppLog.record(source, message)
+        onLog?.invoke(message)
+    }
+
     private fun initServer() {
         if (streamingServerHelper == null) {
             streamingServerHelper = StreamingServerHelper(
                 this,
-                onLog = { Log.i(TAG, "Server: $it"); onLog?.invoke(it) },
+                onLog = { Log.i(TAG, "Server: $it"); recordLog(AppLogSource.HTTP, it) },
                 onClientConnected = { handleClientConnected() },
                 onClientDisconnected = { handleClientDisconnected() },
                 onControlCommand = { key, value, ts -> handleRemoteControl(key, value, ts) },
@@ -1445,12 +1491,12 @@ class StreamingService : LifecycleService() {
                 }
             )
             // Initialize encoders with the streaming server helper
-            h264StreamingEncoder = H264StreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "H264: $it"); onLog?.invoke(it) }
+            h264StreamingEncoder = H264StreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "H264: $it"); recordLog(AppLogSource.H264, it) }
                 .also {
                     it.overlayRenderer = osdRenderer
                     it.setRecordFrameSink(recordFrameSink)
                 }
-            mjpegStreamingEncoder = MjpegStreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "MJPEG: $it"); onLog?.invoke(it) }
+            mjpegStreamingEncoder = MjpegStreamingEncoder(this, streamingServerHelper!!) { Log.i(TAG, "MJPEG: $it"); recordLog(AppLogSource.MJPEG, it) }
                 .also { it.overlayRenderer = osdRenderer }
             motionMonitor = MotionMonitor(
                 this,
@@ -1485,7 +1531,7 @@ class StreamingService : LifecycleService() {
                 AndroidRtspHost(
                     this,
                     microphoneAudio,
-                    onLog = { Log.i(TAG, "RTSP: $it"); onLog?.invoke(it) },
+                    onLog = { Log.i(TAG, "RTSP: $it"); recordLog(AppLogSource.RTSP, it) },
                     clientConnected = { handleClientConnected() },
                     clientDisconnected = { handleClientDisconnected() },
                     keyFrameRequest = { stream ->
@@ -1556,7 +1602,7 @@ class StreamingService : LifecycleService() {
         }
         if (onvifServer != null || onvifStarting) return
         val rtspPort = prefPort(RtspServer.PREF_PORT, RtspServer.DEFAULT_PORT)
-        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+        val version = appVersionName()
         val onvif = OnvifServer(
             port = prefPort(PREF_ONVIF_PORT, 8000),
             host = { getLocalIpAddress() },
@@ -1590,7 +1636,7 @@ class StreamingService : LifecycleService() {
             // Snapshots use the regular still-capture path, so they work whether or not a
             // stream is running (a snapshot opens the camera on demand and restores the stream).
             snapshot = { snapshot(camId()) },
-            onLog = { Log.i(TAG, "ONVIF: $it"); onLog?.invoke("ONVIF: $it") },
+            onLog = { Log.i(TAG, "ONVIF: $it"); recordLog(AppLogSource.ONVIF, it) },
             // Same certificate as the web server; null when TLS is disabled.
             tls = { TlsHelper.serverConfig(this) },
             bindAddress = ListenInterface.resolve(this)
@@ -1612,7 +1658,7 @@ class StreamingService : LifecycleService() {
                 if (MotionSessionState.active) onvif.setMotion(true)
             } catch (e: Exception) {
                 Log.e(TAG, "ONVIF start failed", e)
-                onLog?.invoke("ONVIF failed to start: ${e.message}")
+                recordLog(AppLogSource.ONVIF, "ONVIF failed to start: ${e.message}")
                 try { multicastLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
                 multicastLock = null
             } finally {
@@ -1644,6 +1690,9 @@ class StreamingService : LifecycleService() {
     private fun prefPort(key: String, def: Int): Int =
         PreferenceManager.getDefaultSharedPreferences(this).getString(key, null)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: def
 
+    private fun appVersionName(): String =
+        try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+
     /** Stable pseudo-MAC/serial from ANDROID_ID (Android hides the real Wi-Fi MAC from apps). */
     // A per-app stable ID is exactly what the ONVIF serial and the virtual MAC need; it never
     // leaves the device and is not used for advertising or analytics.
@@ -1662,18 +1711,31 @@ class StreamingService : LifecycleService() {
     // releaseStreamingWakeLock() drops it when the last viewer leaves or the service stops.
     @SuppressLint("WakelockTimeout")
     private fun acquireStreamingWakeLock() {
-        val lock = streamingWakeLock ?: run {
-            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-            powerManager.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "$packageName:streaming"
-            ).apply { setReferenceCounted(false) }.also { streamingWakeLock = it }
+        synchronized(wakeLockStateLock) {
+            val lock = streamingWakeLock ?: run {
+                val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+                powerManager.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "$packageName:streaming"
+                ).apply { setReferenceCounted(false) }.also { streamingWakeLock = it }
+            }
+            if (!lock.isHeld) {
+                lock.acquire()
+                recordLog(AppLogSource.SERVICE, "Streaming wake lock acquired")
+            }
         }
-        if (!lock.isHeld) lock.acquire()
     }
 
     private fun releaseStreamingWakeLock() {
-        streamingWakeLock?.let { if (it.isHeld) it.release() }
+        synchronized(wakeLockStateLock) {
+            streamingWakeLock?.let {
+                if (it.isHeld) {
+                    it.release()
+                    // From here Android may freeze the app; a later Pause line shows whether it did.
+                    recordLog(AppLogSource.SERVICE, "Streaming wake lock released; Android may now suspend or freeze the app")
+                }
+            }
+        }
     }
 
     /** A viewer (HTTP or RTSP) connected: make sure the camera runs in a configuration that serves it. */
@@ -2164,6 +2226,73 @@ class StreamingService : LifecycleService() {
         }
     }
 
+    /** Ticks every 5 s of awake time and logs each tick that ran late. No wake lock, no alarm: it never wakes the device. */
+    private fun startProcessPauseCheck() {
+        if (processPauseJob?.isActive == true) return
+        // Default, not Main: a busy main thread is not a process pause.
+        processPauseJob = lifecycleScope.launch(Dispatchers.Default) {
+            var previousReading = currentClockReading()
+            while (isActive) {
+                delay(ProcessPauseCheck.TICK_INTERVAL_MS)
+                val currentReading = currentClockReading()
+                ProcessPauseCheck.reportablePause(previousReading, currentReading)?.let { pause ->
+                    val lastRunAtText = SimpleDateFormat("HH:mm:ss", Locale.US)
+                        .format(Date(System.currentTimeMillis() - pause.gapMs))
+                    val line = ProcessPauseCheck.logLine(pause, lastRunAtText)
+                    Log.w(TAG, line)
+                    recordLog(AppLogSource.PAUSE, line)
+                }
+                previousReading = currentReading
+            }
+        }
+    }
+
+    private fun currentClockReading() = ClockReading(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis())
+
+    /**
+     * Records how Android limits this process and why it ended the previous one, so a freeze or kill
+     * shows up after a restart. Binder calls: run off the main thread.
+     */
+    private fun recordProcessStartDetails() {
+        try {
+            val isIgnoringBatteryOptimizations =
+                getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+            val backgroundRestrictedText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true) "yes" else "no"
+            } else {
+                "unknown"
+            }
+            val standbyBucketText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                getSystemService(UsageStatsManager::class.java)?.appStandbyBucket?.toString() ?: "unknown"
+            } else {
+                "unknown"
+            }
+            recordLog(
+                AppLogSource.APP,
+                "Power: ignoring battery optimizations ${if (isIgnoringBatteryOptimizations) "yes" else "no"}, " +
+                    "background restricted $backgroundRestrictedText, standby bucket $standbyBucketText"
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Power state unavailable: ${e.message}")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) recordPreviousProcessExit()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun recordPreviousProcessExit() {
+        val exitInfo = try {
+            getSystemService(ActivityManager::class.java)
+                ?.getHistoricalProcessExitReasons(packageName, 0, 1)?.firstOrNull()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val endedAtText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(exitInfo.timestamp))
+        recordLog(
+            AppLogSource.APP,
+            ProcessExitReason.previousExitText(endedAtText, exitInfo.reason, exitInfo.importance, exitInfo.pid, exitInfo.description)
+        )
+    }
+
     /** Restart a running video session that stopped delivering, once the watchdog cooldown allows it. */
     private fun checkCameraHealth() {
         // Night stills own the camera without a video backend, and a torch-held session was opened
@@ -2178,7 +2307,7 @@ class StreamingService : LifecycleService() {
             TAG,
             "Camera watchdog: no camera frame or H.264 output for ${CAMERA_STALL_MS}ms; restarting the camera",
         )
-        onLog?.invoke("Live stream stalled; restarting the camera")
+        recordLog(AppLogSource.CAMERA, "Live stream stalled; restarting the camera")
         debouncedStartCamera(force = true)
     }
 
@@ -2278,7 +2407,7 @@ class StreamingService : LifecycleService() {
                         TAG,
                         "Night profile stays on live video: CameraX stills are unreliable with the Camera1 backend on ${camId()}",
                     )
-                    onLog?.invoke("Night mode uses live video with grayscale on this device")
+                    recordLog(AppLogSource.CAMERA, "Night mode uses live video with grayscale on this device")
                 }
             } else if (nightProfileLiveVideoCamera == camId()) {
                 // The API or night mode changed; let a still-capable path be attempted again.
@@ -2451,6 +2580,7 @@ class StreamingService : LifecycleService() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "startCamera failed", e)
+            recordLog(AppLogSource.CAMERA, "Camera could not start: ${e.message}")
             stopCamera()
         }
     }
@@ -2530,6 +2660,7 @@ class StreamingService : LifecycleService() {
                 if (now - lastCamera1ErrorRestartAt > 5_000) {
                     lastCamera1ErrorRestartAt = now
                     Log.w(TAG, "Camera1 error $error; restarting the camera")
+                    recordLog(AppLogSource.CAMERA, "Camera1 error $error; restarting the camera")
                     launchMain {
                         kotlinx.coroutines.delay(1_000)
                         debouncedStartCamera(force = true)
@@ -2796,7 +2927,7 @@ class StreamingService : LifecycleService() {
                             if (pausedStreaming) streamingServerHelper?.setStreamingEnabled(true)
                             pausedStreaming = false
                             resumeAutomaticRecording()
-                            onLog?.invoke("Overheat protection disabled; streaming and recording resumed")
+                            recordLog(AppLogSource.SERVICE, "Overheat protection disabled; streaming and recording resumed")
                         }
                         continue
                     }
@@ -2812,7 +2943,8 @@ class StreamingService : LifecycleService() {
                             stopAlwaysTorch()
                             endAutoFlashCycle()
                             pauseAutomaticRecording(temperature, threshold)
-                            onLog?.invoke(
+                            recordLog(
+                                AppLogSource.SERVICE,
                                 "Overheat protection: battery " +
                                     "${String.format(Locale.US, "%.1f", temperature)}°C >= ${threshold}°C; streaming and recording paused"
                             )
@@ -2825,7 +2957,8 @@ class StreamingService : LifecycleService() {
                         if (pausedStreaming) streamingServerHelper?.setStreamingEnabled(true)
                         pausedStreaming = false
                         resumeAutomaticRecording()
-                        onLog?.invoke(
+                        recordLog(
+                            AppLogSource.SERVICE,
                             "Overheat protection: battery cooled to " +
                                 "${String.format(Locale.US, "%.1f", temperature)}°C; streaming and recording resumed"
                         )
@@ -3065,7 +3198,7 @@ class StreamingService : LifecycleService() {
             "Night lens: light, switching camera back $current -> ${switch.target}"
         }
         Log.i(TAG, message)
-        onLog?.invoke(message)
+        recordLog(AppLogSource.CAMERA, message)
         handleRemoteControl("camera", switch.target)
     }
 
@@ -3224,12 +3357,12 @@ class StreamingService : LifecycleService() {
         val capture: NightStillCapture = if (mode == NightMode.CaptureMode.MANUAL && exposureMs != null && iso != null) {
             Camera2NightCapture(this, frontFacing, selectedCameraId, size, exposureMs, iso) { message ->
                 Log.i(TAG, message)
-                onLog?.invoke(message)
+                recordLog(AppLogSource.CAMERA, message)
             }
         } else {
             NightModeCapture(this, this, frontFacing, selectedCameraId, size, exposureMs, iso) { message ->
                 Log.i(TAG, message)
-                onLog?.invoke(message)
+                recordLog(AppLogSource.CAMERA, message)
             }
         }
         nightCapture = capture
@@ -3259,7 +3392,7 @@ class StreamingService : LifecycleService() {
                 // and immediately trigger it again.
                 CameraLightMeter.latchDecision()
                 Log.w(TAG, "Camera AE metering unavailable in the night extension session; latching the decision")
-                onLog?.invoke("Camera AE metering unavailable; night mode stays on until the camera restarts")
+                recordLog(AppLogSource.CAMERA, "Camera AE metering unavailable; night mode stays on until the camera restarts")
             }
             // The still session can drive the LED itself; setTorchMode would be CAMERA_IN_USE.
             // Re-assert a torch that was lit before this still session took the camera.
@@ -3290,7 +3423,7 @@ class StreamingService : LifecycleService() {
                     val camera = nightCaptureCamera ?: camId()
                     nightVideoFallbackCamera = camera
                     Log.w(TAG, reason)
-                    onLog?.invoke("Night stills unavailable; using live video with grayscale")
+                    recordLog(AppLogSource.CAMERA, "Night stills unavailable; using live video with grayscale")
                     startCamera(force = true)
                 }
             }
@@ -5519,7 +5652,7 @@ class StreamingService : LifecycleService() {
                 val deleted = RecordingsHelper.trimOldest(this@StreamingService, percent) {
                     localRecorder?.currentRelativePath()
                 }
-                if (deleted > 0) onLog?.invoke("Storage cleanup deleted $deleted old recording(s)")
+                if (deleted > 0) recordLog(AppLogSource.RECORDING, "Storage cleanup deleted $deleted old recording(s)")
             } catch (e: Exception) {
                 Log.w(TAG, "Storage cleanup failed: ${e.message}")
             }
@@ -5776,7 +5909,7 @@ class StreamingService : LifecycleService() {
     private fun reportRecordingProblem(message: String, forceNotify: Boolean = false) {
         Log.w(TAG, message)
         lastRecordingError = message
-        onLog?.invoke(message)
+        recordLog(AppLogSource.RECORDING, message)
         val now = SystemClock.elapsedRealtime()
         if (!forceNotify && now - lastRecordingErrorNotificationAt < RECORDING_ERROR_NOTIFY_INTERVAL_MS) return
         lastRecordingErrorNotificationAt = now

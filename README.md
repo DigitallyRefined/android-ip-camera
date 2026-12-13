@@ -74,6 +74,7 @@ The app runs as a foreground service with a persistent notification, so it won't
 * **Black screen mode for restrictive phones:** if your phones OEM software still force-stops background apps despite the foreground service and unrestricted battery setting, tap the **Toggle Preview** button on the main screen. The app hides the preview and all controls, fills the display with black, enters fullscreen and keeps the screen awake. Leaving the app in this mode keeps its activity in the foreground, which stops aggressive battery managers on some phones from killing the streaming service. Swipe back to exit black screen mode.
 * **Updates attempt to restart the app automatically:** Installing an update still replaces the running process, so any active recordings are interrupted. If the app was running, its HTTP, RTSP and ONVIF servers restart immediately; on Android 14 and newer the camera foreground service can only be restored once the app is visible again, so it posts a high-priority notification that reopens the app. Allow **Full-screen notifications** under **Settings > Startup** so this happens automatically on a locked or screen-off device. The grant survives updates installed through Obtainium's built-in installer, but installing by opening the APK with the system installer (Files) resets it to denied; in that case, tap the notification to resume the camera (the app will offer the full-screen setting again), or allow it again under **Settings > Startup**. Auto-update in Obtainium/F-Droid or another updater can therefore stay enabled; disable automatic updates if recordings cannot be interrupted & update manually.
 * Enable **Start on Boot** in the app settings for unattended setups. On Android 14 and newer, Android does not allow the camera/microphone foreground service to start from the background, so the app posts a notification after boot; tap it to open the app and start streaming.
+* **Viewers that fail to connect while the phone is idle:** open **Stream > App log** afterwards. A `Process did not run … while the device was awake` line means the system paused the app; check the battery settings above.
 
 ## 🎛️ Web control panel
 
@@ -153,6 +154,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **Text overlay (OSD):** burns time, date, battery, Wi-Fi, temperature and camera name into the video. Leave the camera name blank to use the selected lens.
 * **RTSP substream:** a smaller stream for slow links. Keep its bitrate around half the viewer's connection speed so dips do not stall it. Changes apply the next time an RTSP viewer connects.
 * **Device Safety:** pause streaming and automatic recording at a chosen battery temperature. Defaults to 45 °C when no value has been set; `0` disables the guard. Streaming and recording resume after the battery cools by 3 °C. Continuous streaming from an always-on mode, browser or NVR can overheat some devices.
+* **App log:** recent server, RTSP, ONVIF and camera messages for the admin login, kept across app restarts (about the last 5,000 lines). `Pause` lines show when the phone did not run the app while it was awake, or was in deep sleep. Passwords, tokens and URL credentials are removed before a line is saved. Close the section while waiting for a problem, because reading the log keeps the app active. **Download log** saves it as a text file.
 
 ### Recordings tab
 
@@ -485,6 +487,7 @@ Privacy is not a setting in this app; it is the default behaviour.
 * **Local by default.** By default, video stays on your local network. The phone serves the stream and the recordings directly to the clients you point at it, and recordings are written to the phone, not uploaded anywhere.
 * **Optional remote access.** Nothing leaves your network unless you enable the optional [OpenTunnel](https://opentunnel.xyz#privacy) service for remote access. It is a blind TLS tunnel, so the relay only forwards the encrypted stream and never sees your video.
 * **No tracking.** The app contains no analytics, telemetry, crash reporting, advertising or account system.
+* **Local diagnostic log.** The app keeps a short diagnostic log on the phone (at most 1 MiB, excluded from backups). It is never uploaded, and with **Enable Authentication** on (the default) only the admin login can read it; passwords and tokens are removed before a line is saved.
 * **Optional models.** Object detection and sound classification download EfficientDet-Lite0 and YAMNet from Google's TensorFlow model storage only when you ask, verify them with a pinned SHA-256 digest, and never upload video or audio. Detection runs entirely on the phone.
 * **Authenticated and encrypted.** Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three.
 * **Verifiable, not just claimed.** You can check how credentials, certificates and network access are handled in the source instead of trusting a privacy policy.
@@ -595,6 +598,18 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
     * `viewers`: Connected consumers: `mjpeg`, `h264`, `audio` and `rtsp` counts, plus `total`. RTSP counts sessions that have requested video.
     * `recording`: A local MP4 recording is currently active.
     * `mode`: Camera/recording mode: `off` (On demand), `always_on`, `motion` or `continuous`.
+* **App Log (`/log`, GET)**
+  * **Usage:** Read the app's recent diagnostic messages (server, RTSP, ONVIF, camera, recording and `Pause` lines), including the lines kept from before the last app restart. Admin login only while **Enable Authentication** is on (the default); with it off, anyone on the network can read it, like every other admin route. The web control panel shows the same log under **Stream > App log**.
+  * **Query:** `after=<n>` returns only the lines recorded after line `n` of the current app session. Omit it to read every line kept in memory, earlier app sessions first.
+  * **Format:** `text/plain; charset=utf-8`, one line per entry: `yyyy-MM-dd HH:mm:ss.SSS [Source] message` in the phone's time zone, e.g. `2026-12-12 03:14:07.123 [RTSP] RTSP client 192.168.1.20 playing (video over TCP)`.
+  * **Headers:** `X-Log-Session` changes when the app restarts; read the log again without `after` when it does. `X-Log-Last-Sequence` is the value to pass as `after` on the next read. Every response carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+  * **Responses:**
+    * `200 OK`: the log lines.
+    * `400 Bad Request`: `after` is not a whole number of 0 or more.
+    * `401 Unauthorized`: missing or wrong credentials.
+    * `403 Forbidden`: a view-only login.
+    * `405 Method Not Allowed`: any method other than GET.
+    * `503 Service Unavailable` with `Retry-After: 2`: a read without `after` arrived while the lines from before the last restart were still loading. Read again.
 
 ### 🎛️ Remote Control Commands
 
