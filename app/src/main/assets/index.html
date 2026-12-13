@@ -1780,8 +1780,7 @@
           window.scrollTo({ top: panel.getBoundingClientRect().top + window.scrollY, behavior: 'auto' });
         }
       }
-      updateAutoNightPolling();
-      updateCameraBackendPolling();
+      if (latestDeviceInfo) applyCameraBackendInfo(latestDeviceInfo.settings);
       updateAppLogPolling();
     }
 
@@ -2074,7 +2073,7 @@
       cropRegion = null;
       sendControl('crop', 'reset');
       renderCropOverlay();
-      setTimeout(() => loadDeviceInfo(true), 600);
+      scheduleDeviceInfoRefresh(600);
     }
 
     function cropPointerPosition(event, area) {
@@ -2312,8 +2311,9 @@
 
     getElById('cropBtn')?.addEventListener('click', toggleCropMode);
     getElById('resetCropBtn')?.addEventListener('click', resetCrop);
-    getElById('nightModeAdvanced')?.addEventListener('toggle', updateAutoNightPolling);
-    getElById('advancedStreamSection')?.addEventListener('toggle', updateCameraBackendPolling);
+    getElById('advancedStreamSection')?.addEventListener('toggle', () => {
+      if (latestDeviceInfo) applyCameraBackendInfo(latestDeviceInfo.settings);
+    });
     getElById('appLogSection')?.addEventListener('toggle', updateAppLogPolling);
 
     // On mobile the player width is fixed by the screen, so size the player to the
@@ -2893,7 +2893,7 @@
       sendControl('night_exposure', el.value);
       // The still session is rebuilt with the new sensor exposure, which takes a moment.
       setNightModeLoading(true, t('night.applyingExposure'), 4000);
-      setTimeout(() => loadDeviceInfo(true), 1500);
+      scheduleDeviceInfoRefresh(1500);
     }
 
     function sendNightIso() {
@@ -2901,7 +2901,7 @@
       if (!el) return;
       sendControl('night_iso', el.value);
       setNightModeLoading(true, t('night.applyingIso'), 4000);
-      setTimeout(() => loadDeviceInfo(true), 1500);
+      scheduleDeviceInfoRefresh(1500);
     }
 
     function setNightMode(enabled) {
@@ -2925,7 +2925,7 @@
       updateNightSightAutoHint();
       // The camera restart may take a moment; refresh /info.json so the checkbox reflects the
       // mode the service actually accepted (e.g. an unsupported lens switches it back off).
-      setTimeout(() => loadDeviceInfo(true), 900);
+      scheduleDeviceInfoRefresh(900);
     }
 
     // ---- Automatic night mode triggers ----
@@ -2991,7 +2991,6 @@
       updateAutoTorchAvailability();
       updateNightGrayscaleAutoHint();
       updateNightSightAutoHint();
-      updateAutoNightPolling();
     }
 
     function formatLuxReading(lux) {
@@ -3014,29 +3013,6 @@
           : t('lux.waiting'))
         : '';
       luxHint.textContent = `${current}${t('camera.luxHint')}`;
-    }
-
-    // info.json is polled once a minute, which is too slow for a live light-level readout.
-    // While a LUX trigger is selected, refresh only the LUX hint more often.
-    let luxPollTimer = null;
-    function updateLuxPolling(active) {
-      if (!active) {
-        if (luxPollTimer) { clearInterval(luxPollTimer); luxPollTimer = null; }
-        return;
-      }
-      if (luxPollTimer) return;
-      luxPollTimer = setInterval(async () => {
-        if (!autoNightModeIncludesLux(autoNightModeValue)) {
-          updateLuxPolling(false);
-          return;
-        }
-        if (document.hidden) return;
-        try {
-          const data = await (await fetch('/info.json', { cache: 'no-store' })).json();
-          const night = data.settings && data.settings.nightMode;
-          if (night) updateLuxHint(night, autoNightModeValue);
-        } catch (_) { }
-      }, 5000);
     }
 
     function updateAutoNightModeUi(night) {
@@ -3095,7 +3071,6 @@
         lux.value = String(Number.isFinite(n) ? Math.max(0, Math.min(100000, n)) : 5);
       }
       updateLuxHint(night, mode);
-      updateLuxPolling(autoNightModeIncludesLux(mode) && autoNightLuxAvailable);
       const scheduleStart = getElById('autoNightScheduleStart');
       if (scheduleStart && typeof night.autoScheduleStart === 'string' && document.activeElement !== scheduleStart) {
         scheduleStart.value = night.autoScheduleStart;
@@ -3133,62 +3108,6 @@
         option.dataset.blocked = '0';
         option.textContent = t('camera.autoNightCameraAe');
       }
-    }
-
-    let autoNightPollTimer = null;
-    let autoNightPollInFlight = false;
-
-    function cameraAeRowVisible() {
-      const row = getElById('autoNightCameraAeRow');
-      if (!row || autoNightModeValue !== 'camera_ae') return false;
-      const details = getElById('nightModeAdvanced');
-      if (details && !details.open) return false;
-      return row.offsetParent !== null;
-    }
-
-    function stopAutoNightPolling() {
-      if (autoNightPollTimer) clearInterval(autoNightPollTimer);
-      autoNightPollTimer = null;
-    }
-
-    function updateAutoNightPolling() {
-      if (viewOnlyMode) return;
-      const active = autoNightModeValue !== 'off';
-      if (!active) {
-        stopAutoNightPolling();
-        return;
-      }
-      if (autoNightPollTimer) return;
-      autoNightPollTimer = setInterval(() => {
-        if (autoNightModeValue === 'off') {
-          stopAutoNightPolling();
-          return;
-        }
-        if (document.hidden || autoNightPollInFlight) return;
-        autoNightPollInFlight = true;
-        fetch('/info.json', { cache: 'no-store', credentials: 'include' })
-          .then(res => res.json())
-          .then(data => {
-            const night = data?.settings?.nightMode;
-            if (!night) return;
-            // Keep the visible switches in step when automatic scheduling changes them.
-            const nightDesired = night.nightSightDesired !== undefined
-              ? night.nightSightDesired
-              : night.enabled;
-            updateNightModeUi(
-              nightModeTruthy(night.available),
-              nightModeTruthy(nightDesired),
-              night.nightSightOverride
-            );
-            updateNightFlashUi(night);
-            updateAutoNightTriggerState(night);
-            updateNightGrayscaleUi(night);
-            applyNightExposureUi(data.settings);
-            if (cameraAeRowVisible()) updateCameraAeHint(night);
-          })
-          .catch(() => { })
-          .finally(() => { autoNightPollInFlight = false; });
-      }, 3000);
     }
 
     function updateCameraAeHint(night) {
@@ -3244,8 +3163,7 @@
       // dialog can only be shown by an activity. The selected mode stays active so it can start
       // working as soon as the permission is granted.
       if (needsGpsPermission) alert(t('autoNight.gpsPermission'));
-      setTimeout(() => loadDeviceInfo(true), 800);
-      if (autoNightModeIncludesGps(mode)) setTimeout(() => loadDeviceInfo(true), 12000);
+      scheduleDeviceInfoRefresh(800);
     }
 
     function setAutoNightModeSwitching(enabled) {
@@ -3259,7 +3177,7 @@
       if (checkbox) checkbox.checked = enabled;
       sendControl('auto_night_switching', enabled ? 'true' : 'false');
       updateNightSightAutoHint();
-      setTimeout(() => loadDeviceInfo(true), 800);
+      scheduleDeviceInfoRefresh(800);
     }
 
     // Lens used while the automatic trigger says it is dark. The list mirrors the lens picker;
@@ -3287,7 +3205,7 @@
       nightLens = value && value !== 'off' ? value : null;
       renderNightLensOptions();
       sendControl('night_lens', nightLens || 'off');
-      setTimeout(() => loadDeviceInfo(true), 800);
+      scheduleDeviceInfoRefresh(800);
     }
 
     function setAutoGrayscaleFollow(enabled) {
@@ -3297,7 +3215,7 @@
       autoGrayscaleOverride = null;
       updateNightGrayscaleUi({ grayscaleFollow: enabled });
       sendControl('night_grayscale_follow', enabled ? 'true' : 'false');
-      setTimeout(() => loadDeviceInfo(true), 800);
+      scheduleDeviceInfoRefresh(800);
     }
 
     function sendAutoNightOffset(value) {
@@ -3326,7 +3244,7 @@
       const el = getElById(id);
       if (el) el.value = clock;
       sendControl(which === 'start' ? 'auto_night_schedule_start' : 'auto_night_schedule_end', clock);
-      setTimeout(() => loadDeviceInfo(true), 600);
+      scheduleDeviceInfoRefresh(600);
     }
 
     function sendAutoNightCameraAeThreshold(value) {
@@ -3420,7 +3338,7 @@
       if (select) select.value = mode;
       updateAutoTorchAvailability();
       sendControl('night_torch_mode', mode);
-      setTimeout(() => loadDeviceInfo(true), 700);
+      scheduleDeviceInfoRefresh(700);
     }
 
     function onAutoFlashLocked(event) {
@@ -4104,10 +4022,9 @@
       setRecordingModeUi(next, notifyOnMotion);
       sendControl('recording_mode', recordingMode);
       if (recordingMode === 'off') sendControl('notify_on_motion', 'false');
-      // The server stops or starts clips asynchronously, so refresh the button shortly after.
-      setTimeout(checkRecordingStatus, 600);
-      // Camera AE stays selected in every mode; refresh the night settings after the change.
-      setTimeout(() => loadDeviceInfo(true), 900);
+      // The server stops or starts clips asynchronously. Refresh the shared snapshot once so the
+      // record button and the night settings catch up together.
+      scheduleDeviceInfoRefresh(600);
     }
 
     // Map control parameter names to the `lensSettings` keys used in `info.json`. Only true
@@ -4279,7 +4196,7 @@
         if (slider) slider.value = '-1';
         updateFocusUi();
         sendControl('focus_distance', '-1');
-        setTimeout(() => loadDeviceInfo(true), 600);
+        scheduleDeviceInfoRefresh(600);
         return;
       }
       focusLocked = true;
@@ -4289,7 +4206,7 @@
       updateFocusUi();
       sendControl('focus_lock', 'true');
       // Refresh so the server-confirmed lock state (and cleared distance) is shown.
-      setTimeout(() => loadDeviceInfo(true), 600);
+      scheduleDeviceInfoRefresh(600);
     }
 
     function bindControl(el) {
@@ -4656,7 +4573,7 @@
       populateResolutions();
       updateStreamSummary();
       // The server-side Auto H.264 estimate depends on fps; refresh it after the control is sent.
-      setTimeout(() => loadDeviceInfo(true), 600);
+      scheduleDeviceInfoRefresh(600);
     });
 
     // A manual bitrate changes whether the resolution labels repeat the target, and the summary
@@ -4669,7 +4586,7 @@
     });
     ['streamBitrate', 'streamBitrateMode', 'streamKeyframeInterval'].forEach(id => {
       const el = getElById(id);
-      if (el) el.addEventListener('change', () => setTimeout(() => loadDeviceInfo(true), 600));
+      if (el) el.addEventListener('change', () => scheduleDeviceInfoRefresh(600));
     });
 
     function getUserScale() {
@@ -4688,11 +4605,11 @@
         if (!id) return;
         fetch('/?resetCamera=' + encodeURIComponent(id), { method: 'GET', credentials: 'include' })
           .then(() => {
-            loadDeviceInfo(true);
+            fetchDeviceInfo(true);
             setView("fit")
           }).catch(() => {
             // On failure, refresh device info
-            loadDeviceInfo(true);
+            fetchDeviceInfo(true);
           });
       } catch (_) { /* ignore */ }
     });
@@ -4761,7 +4678,6 @@
             frameQueue.push({ ts: performance.now(), bmp: bitmap });
             if (frameQueue.length > 180)
               frameQueue.shift();
-            refreshStreamStatus();
           })
           .catch(() => { });
       }, 50);
@@ -4824,7 +4740,6 @@
                   frameQueue.push({ ts: performance.now(), bmp: bitmap });
                   if (frameQueue.length > 180)
                     frameQueue.shift();
-                  refreshStreamStatus();
                 }
                 )
                 .catch(() => { });
@@ -4859,8 +4774,10 @@
 
     const DEVICE_INFO_POLL_MS = 3000;
     stringsReady.finally(() => {
-      loadDeviceInfo(true).finally(() => initStreamUi());
-      setInterval(() => loadDeviceInfo(false), DEVICE_INFO_POLL_MS);
+      fetchDeviceInfo(true).finally(() => initStreamUi());
+      setInterval(() => {
+        if (!document.hidden) fetchDeviceInfo(false);
+      }, DEVICE_INFO_POLL_MS);
     });
 
     function stopMjpegStream() {
@@ -4927,7 +4844,6 @@
       } catch (_) {
         setStreamMode('mjpeg');
       }
-      updateCameraBackendPolling();
     }
 
     function setStreamMode(mode) {
@@ -5079,7 +4995,7 @@
           }
           if (!configured) {
             lastSpsKey = spsKey;
-            try { decoder.configure({ codec: 'avc1.' + hex(nal[1]) + hex(nal[2]) + hex(nal[3]), optimizeForLatency: true }); configured = true; refreshStreamStatus(); }
+            try { decoder.configure({ codec: 'avc1.' + hex(nal[1]) + hex(nal[2]) + hex(nal[3]), optimizeForLatency: true }); configured = true; }
             catch (e) { console.error('configure:', e); }
           }
         }
@@ -5387,8 +5303,6 @@
     }
 
     // ---- Capture backend (CameraX vs legacy Camera1) ----
-    let cameraBackendPollTimer = null;
-
     function cameraBackendControlsVisible() {
       const details = getElById('advancedStreamSection');
       const tab = getElById('tabStream');
@@ -5421,33 +5335,6 @@
       if (resolution) parts.push(resolution);
       if (settings.fps) parts.push(`${settings.fps} fps`);
       status.textContent = parts.join(' · ');
-    }
-
-    function refreshCameraBackend() {
-      if (!cameraBackendControlsVisible()) return;
-      fetch('/info.json', { cache: 'no-store', credentials: 'include' })
-        .then(res => res.json())
-        .then(data => applyCameraBackendInfo(data && data.settings))
-        .catch(() => { });
-    }
-
-    function updateCameraBackendPolling() {
-      if (viewOnlyMode || !cameraBackendControlsVisible()) {
-        if (cameraBackendPollTimer) {
-          clearInterval(cameraBackendPollTimer);
-          cameraBackendPollTimer = null;
-        }
-        return;
-      }
-      refreshCameraBackend();
-      if (cameraBackendPollTimer) return;
-      cameraBackendPollTimer = setInterval(() => {
-        if (!cameraBackendControlsVisible()) {
-          updateCameraBackendPolling();
-          return;
-        }
-        if (!document.hidden) refreshCameraBackend();
-      }, 3000);
     }
 
     // ---- App log (admin only; the server answers 403 to view-only logins) ----
@@ -5527,9 +5414,8 @@
     function setCameraBackend(value) {
       if (!['auto', 'camerax', 'camera1'].includes(value)) return;
       sendControl('api', value);
-      // The backend restarts the camera; refresh now and again after it settles.
-      setTimeout(refreshCameraBackend, 700);
-      setTimeout(refreshCameraBackend, 2500);
+      // The backend restarts the camera; ask the shared refresh for a snapshot once it settles.
+      scheduleDeviceInfoRefresh(700);
     }
 
     function setCamera(camera) {
@@ -5580,7 +5466,7 @@
       const nightAdvanced = getElById('nightModeAdvanced');
       if (nightAdvanced) nightAdvanced.style.display = nightSupported ? '' : 'none';
       // Night exposure ranges are per lens; refresh /info.json after the server switches cameras.
-      setTimeout(() => loadDeviceInfo(true), 700);
+      scheduleDeviceInfoRefresh(700);
 
       // If the server provided per-camera lens settings in the camera object, apply
       // them immediately
@@ -5880,81 +5766,135 @@
       updateStatusOverlayVisibility();
     }
 
-    // The first decoded frame means the encoder/capture path is live, so its negotiated size is now
-    // known. Refresh once (coalesced) instead of showing the requested size until the next poll.
-    let streamStatusRefreshTimer = null;
-    function refreshStreamStatus() {
-      if (streamStatusRefreshTimer) return;
-      streamStatusRefreshTimer = setTimeout(() => {
-        streamStatusRefreshTimer = null;
-        loadDeviceInfo(false);
-      }, 750);
+    // Every /info.json read goes through this cache. The single setInterval below keeps it fresh,
+    // while follow-up refreshes from control handlers share one coalesced fetch instead of opening
+    // several requests at the same time.
+    let latestDeviceInfo = null;
+    let latestDeviceInfoFetchedAt = 0;
+    let deviceInfoFetchPromise = null;
+    let deviceInfoFullApplyAt = 0;
+    let deviceInfoRefreshTimer = null;
+    let deviceInfoRefreshDueAt = 0;
+
+    function deviceInfoFullApplyDue() {
+      return deviceInfoFullApplyAt > 0 && Date.now() >= deviceInfoFullApplyAt;
     }
 
-    function loadDeviceInfo(applySettings) {
-      return fetch('/info.json')
+    function applyDeviceInfo(data, applySettings) {
+      if (!data) return;
+      if (data.viewOnly === true) {
+        viewOnlyMode = true;
+        applyViewOnlyMode();
+      }
+      cameraList = Array.isArray(data.cameras) ? data.cameras : [];
+      // Visibility of the Substream section follows the RTSP setting even on periodic polls.
+      applySubstreamSettings(data.settings);
+      // Night mode can switch itself off server-side after repeated capture failures; keep the
+      // checkbox in step even on polls that do not reapply every control.
+      applyNightModeSettings(data.settings);
+      applyNightExposureUi(data.settings);
+      applyOsdSettings(data.settings);
+      applyMaskSettings(data.settings);
+      applySirenState(data.settings?.sirenActive);
+      applyTorchStrengthUi(data.settings);
+      applyMotionSettings(data.settings);
+      applyRecordingEventSettings(data.settings);
+      applyMlSettings(data.settings);
+      applySoundSettings(data.settings);
+      applyEcoIdleSettings(data.settings);
+      applyFtpSettings(data.settings);
+      applyScheduledSettings(data.settings);
+      applyOverheatSettings(data.settings);
+      applySponsorVisibility(data.settings);
+      if (applySettings) applyStreamSettings(data.settings);
+      else updateServerStreamInfo(data.settings);
+      applyCameraBackendInfo(data.settings);
+      renderCameraControls();
+      applyFocusCapabilities(selectedCameraInfo());
+      // If server provided per-camera lens settings for the selected camera,
+      // apply them so UI controls (zoom/exposure/focus/rotate/scale/contrast)
+      // reflect the values in `/info.json` on initial load.
+      if (applySettings) {
+        try {
+          const cam = selectedCameraInfo();
+          if (cam?.lensSettings) {
+            // Ensure all values in lensSettings are properly normalized (e.g., string to number)
+            for (const key in cam.lensSettings) {
+              cam.lensSettings[key] = normalizeValueForKey(key, cam.lensSettings[key]);
+            }
+            applyStreamSettings(cam.lensSettings);
+          }
+          // Ensure zoom max and clamps reflect newly applied lens settings
+          try { updateZoomMax(); } catch (_) { }
+        } catch (_) { }
+        getElById('controlsPanel')?.classList.remove('loading');
+        updateFlashButton();
+      }
+      updateRecordingUi(data.status?.record);
+      updateStatusOverlay(data);
+      getElById('appVersion').innerText = `v${data.appVersion}`;
+    }
+
+    function fetchDeviceInfo(applySettings = false) {
+      // A full apply requested while another fetch runs is honoured when that fetch resolves.
+      if (applySettings) deviceInfoFullApplyAt = 1;
+      if (deviceInfoFetchPromise) return deviceInfoFetchPromise;
+      deviceInfoFetchPromise = fetch('/info.json', { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
-          if (data.viewOnly === true) {
-            viewOnlyMode = true;
-            applyViewOnlyMode();
-          }
-          cameraList = Array.isArray(data.cameras) ? data.cameras : [];
-          // Visibility of the Substream section follows the RTSP setting even on periodic polls.
-          applySubstreamSettings(data.settings);
-          // Night mode can switch itself off server-side after repeated capture failures; keep the
-          // checkbox in step even on polls that do not reapply every control.
-          applyNightModeSettings(data.settings);
-          applyNightExposureUi(data.settings);
-          applyOsdSettings(data.settings);
-          applyMaskSettings(data.settings);
-          applySirenState(data.settings?.sirenActive);
-          applyTorchStrengthUi(data.settings);
-          applyMotionSettings(data.settings);
-          applyRecordingEventSettings(data.settings);
-          applyMlSettings(data.settings);
-          applySoundSettings(data.settings);
-          applyEcoIdleSettings(data.settings);
-          applyFtpSettings(data.settings);
-          applyScheduledSettings(data.settings);
-          applyOverheatSettings(data.settings);
-          applySponsorVisibility(data.settings);
-          if (applySettings) applyStreamSettings(data.settings);
-          else updateServerStreamInfo(data.settings);
-          applyCameraBackendInfo(data.settings);
-          renderCameraControls();
-          applyFocusCapabilities(selectedCameraInfo());
-          // If server provided per-camera lens settings for the selected camera,
-          // apply them so UI controls (zoom/exposure/focus/rotate/scale/contrast)
-          // reflect the values in `/info.json` on initial load.
-          if (applySettings) {
-            try {
-              const cam = selectedCameraInfo();
-              if (cam?.lensSettings) {
-                // Ensure all values in lensSettings are properly normalized (e.g., string to number)
-                for (const key in cam.lensSettings) {
-                  cam.lensSettings[key] = normalizeValueForKey(key, cam.lensSettings[key]);
-                }
-                applyStreamSettings(cam.lensSettings);
-              }
-              // Ensure zoom max and clamps reflect newly applied lens settings
-              try { updateZoomMax(); } catch (_) { }
-            } catch (_) { }
-          }
-          updateRecordingUi(data.status?.record);
-          updateStatusOverlay(data);
-          getElById('appVersion').innerText = `v${data.appVersion}`;
+          latestDeviceInfo = data;
+          latestDeviceInfoFetchedAt = Date.now();
+          const fullApply = applySettings || deviceInfoFullApplyDue();
+          if (fullApply) deviceInfoFullApplyAt = 0;
+          applyDeviceInfo(data, fullApply);
+          return data;
         })
         .catch(err => {
           console.error('Failed to fetch device info:', err);
-        })
-        .finally(() => {
           if (applySettings) {
             getElById('controlsPanel')?.classList.remove('loading');
             updateFlashButton();
           }
+          return latestDeviceInfo;
+        })
+        .finally(() => {
+          deviceInfoFetchPromise = null;
         });
+      return deviceInfoFetchPromise;
     }
+
+    // Delayed refreshes from control handlers share one timer and one fetch. If the regular poll
+    // already delivered a snapshot after the requested moment, that cached snapshot is applied
+    // instead of making another request.
+    function scheduleDeviceInfoRefresh(delayMs = 0) {
+      const applyAt = Date.now() + Math.max(0, delayMs);
+      if (deviceInfoFullApplyAt === 0 || applyAt < deviceInfoFullApplyAt) {
+        deviceInfoFullApplyAt = applyAt;
+      }
+      if (delayMs <= 0) {
+        fetchDeviceInfo(false);
+        return;
+      }
+      if (deviceInfoRefreshTimer && deviceInfoRefreshDueAt <= applyAt) return;
+      if (deviceInfoRefreshTimer) clearTimeout(deviceInfoRefreshTimer);
+      deviceInfoRefreshDueAt = applyAt;
+      deviceInfoRefreshTimer = setTimeout(() => {
+        deviceInfoRefreshTimer = null;
+        deviceInfoRefreshDueAt = 0;
+        if (latestDeviceInfo && latestDeviceInfoFetchedAt >= applyAt) {
+          if (deviceInfoFullApplyDue()) {
+            deviceInfoFullApplyAt = 0;
+            applyDeviceInfo(latestDeviceInfo, true);
+          }
+        } else {
+          fetchDeviceInfo(false);
+        }
+      }, Math.max(0, delayMs));
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) fetchDeviceInfo(false);
+    });
 
     let isRecording = false;
     function updateRecordingUi(statusData) {
@@ -6013,7 +5953,7 @@
     // /info.json carries the same record status object as /record/status, so refreshes after a
     // recording command reuse the single device-info poll.
     function checkRecordingStatus() {
-      return loadDeviceInfo(false);
+      return fetchDeviceInfo(false);
     }
 
     function refreshRecordings() {
