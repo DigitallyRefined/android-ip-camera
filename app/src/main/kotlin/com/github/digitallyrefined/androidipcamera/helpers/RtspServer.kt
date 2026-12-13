@@ -385,6 +385,8 @@ internal class RtspServer(
         private var credentials: RtspCredentials? = null
         /** Nonce this connection authenticated with; stays valid for it beyond the nonce TTL. */
         private var authenticatedNonce: String? = null
+        /** Whether this connection already logged a right password sent with a nonce this server did not sign. */
+        private var hasLoggedUnverifiableNonce = false
 
         @Volatile var session: Session? = null
             private set
@@ -536,13 +538,27 @@ internal class RtspServer(
             val response = params["response"] ?: return Verdict.WRONG
             if (params["algorithm"]?.equals("MD5", ignoreCase = true) == false) return Verdict.WRONG
             if (params["username"] != creds.username || params["realm"] != RtspDigestAuth.REALM) return Verdict.WRONG
-            val age = nonces.ageMs(nonce) ?: return Verdict.WRONG
+            // The response is checked before the nonce, so a nonce this server cannot verify never
+            // counts as a failed attempt by itself.
             val expected = RtspDigestAuth.response(
                 creds.username, creds.password, RtspDigestAuth.REALM, method, uri, nonce,
                 params["qop"], params["nc"], params["cnonce"]
             )
             if (!MessageDigest.isEqual(expected.toByteArray(), response.lowercase(Locale.US).toByteArray())) {
                 return Verdict.WRONG
+            }
+            // Right password, but a nonce this server did not sign: every RtspServer signs with its own
+            // key, so a player reconnecting after a restart answers its old challenge. Counting that as
+            // a wrong password blocked a correctly configured player for 15 minutes after five
+            // reconnects. A fresh challenge with stale=TRUE lets it retry, and a replayed answer still
+            // gets no access because it cannot answer the new nonce.
+            val age = nonces.ageMs(nonce) ?: run {
+                // Once per connection, so a player that keeps sending the old nonce cannot flood the log.
+                if (!hasLoggedUnverifiableNonce) {
+                    hasLoggedUnverifiableNonce = true
+                    host.log("RTSP client $clientIp answered a nonce from an earlier server start; sent a new challenge")
+                }
+                return Verdict.STALE
             }
             if (age > NONCE_TTL_MS && nonce != authenticatedNonce) return Verdict.STALE
             authenticatedNonce = nonce
