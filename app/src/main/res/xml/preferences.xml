@@ -29,12 +29,14 @@
             android:title="@string/pref_username"
             android:summary="@string/pref_not_set"
             android:defaultValue=""
+            android:persistent="false"
             app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.PasswordEditTextPreference
             android:key="password"
             android:title="@string/pref_password"
             android:summary="@string/pref_not_set"
             android:defaultValue=""
+            android:persistent="false"
             app:iconSpaceReserved="false" />
         <SwitchPreferenceCompat
             android:key="view_only_enabled"
@@ -47,12 +49,14 @@
             android:title="@string/pref_view_only_username"
             android:summary="@string/pref_not_set"
             android:defaultValue=""
+            android:persistent="false"
             app:iconSpaceReserved="false" />
         <com.github.digitallyrefined.androidipcamera.activities.PasswordEditTextPreference
             android:key="view_only_password"
             android:title="@string/pref_view_only_password"
             android:summary="@string/pref_not_set"
             android:defaultValue=""
+            android:persistent="false"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
 
@@ -192,7 +196,7 @@
             android:key="certificate_password"
             android:title="@string/pref_certificate_password"
             android:summary="@string/pref_certificate_password_summary"
-            android:persistent="true"
+            android:persistent="false"
             app:iconSpaceReserved="false" />
         <Preference
             android:key="test_certificate"

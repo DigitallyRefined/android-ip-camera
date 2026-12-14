@@ -360,9 +360,39 @@ class StreamingService : LifecycleService() {
     /** Throttles Camera1 error-driven restarts so a failing HAL cannot cause a restart loop. */
     @Volatile private var lastCamera1ErrorRestartAt = 0L
 
+    /** Serializes retention runs triggered by the hourly timer and preference changes. */
+    private val retentionMutex = Mutex()
+
+    // Held in a field: SharedPreferences only keeps a weak reference to listeners.
+    private val retentionPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // Covers both the web UI and the phone's settings screen, plus a new storage folder.
+        if (key == RecordingsHelper.PREF_RETENTION_DAYS ||
+            key == RecordingsHelper.PREF_RECORDING_STORAGE_URI) {
+            lifecycleScope.launch(Dispatchers.IO) { purgeExpiredRecordings() }
+        }
+    }
+
     var onClientConnected: (() -> Unit)? = null
     var onClientDisconnected: (() -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
+
+    /** Claims the one-time MP4 finalization shared by shutdown and onDestroy(). */
+    private val shutdownFinalizer = ShutdownFinalizer()
+
+    /**
+     * Power off and restart kill the process without destroying the service, which would leave
+     * the open MP4 without its index. Android announces the shutdown first, so finish the clip
+     * here. The saved recording mode is untouched, so recording resumes after the next boot.
+     */
+    private val shutdownReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SHUTDOWN) return
+            if (shutdownFinalizer.isClaimed) return
+            Log.i(TAG, "Phone is shutting down; saving the current recording")
+            recordLog(AppLogSource.SERVICE, "Shutdown: saving the current recording")
+            finalizeRecordingOnce()
+        }
+    }
 
     private val notificationChannelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -379,6 +409,7 @@ class StreamingService : LifecycleService() {
 
     companion object {
         private const val TAG = "StreamingService"
+        private const val RETENTION_PURGE_INTERVAL_MS = 60 * 60 * 1000L
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL_ID = "streaming_service_channel"
         /** Alerts when motion is seen in the always-on and motion-clip modes. */
@@ -417,6 +448,10 @@ class StreamingService : LifecycleService() {
         private const val PREF_SIREN_DURATION = "siren_duration_seconds"
         private const val PREF_TORCH_STRENGTH = "torch_strength"
         private const val PREF_ECO_IDLE = "eco_idle_enabled"
+        /** Lowest FPS auto-exposure may drop to in low light ("stream_fps" stays the ceiling). */
+        private const val PREF_STREAM_FPS_MIN = "stream_fps_min"
+        /** Default low-light FPS floor: lets a dark scene stretch the exposure to 1/5 s. */
+        private const val DEFAULT_STREAM_FPS_MIN = 5
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -626,11 +661,42 @@ class StreamingService : LifecycleService() {
         startCameraWatchdog()
         startProcessPauseCheck()
         startEcoIdleLoop()
+        // ACTION_SHUTDOWN is a protected system broadcast, so no permission is needed and
+        // NOT_EXPORTED keeps other apps from sending it to this receiver.
+        ContextCompat.registerReceiver(this, shutdownReceiver,
+            IntentFilter(Intent.ACTION_SHUTDOWN), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             registerReceiver(notificationChannelReceiver,
                 IntentFilter(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startNotificationChannelCheckFallback()
+        }
+        startRecordingRetention()
+    }
+
+    // ---------------- recording retention (auto-purge) ----------------
+
+    /** Purges old recordings now and then every hour while the service runs. */
+    private fun startRecordingRetention() {
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .registerOnSharedPreferenceChangeListener(retentionPrefListener)
+        lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                purgeExpiredRecordings()
+                delay(RETENTION_PURGE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun purgeExpiredRecordings() = retentionMutex.withLock {
+        try {
+            RecordingsHelper.purgeExpired(
+                this,
+                keepPath = { localRecorder?.currentRelativePath() },
+                isPendingUpload = { path -> FtpUploadScheduler.hasPendingUpload(this, path) },
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Recording retention purge failed: ${e.message}")
         }
     }
 
@@ -665,10 +731,14 @@ class StreamingService : LifecycleService() {
     override fun onDestroy() {
         super.onDestroy()
         recordLog(AppLogSource.SERVICE, "Service destroyed")
+        try { unregisterReceiver(shutdownReceiver) } catch (_: Exception) {}
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .unregisterOnSharedPreferenceChangeListener(retentionPrefListener)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             try { unregisterReceiver(notificationChannelReceiver) } catch (_: Exception) {}
-        stopContinuousRecording()
-        safeStopRecording()
+        // Same claim as the shutdown broadcast: whichever path runs first closes the clip, the
+        // other one only finds the recorder already detached.
+        finalizeRecordingOnce()
         // The service is going away, so the torch has nothing left to keep the camera open for;
         // clearing this first stops the guard in stopCamera() from leaking the session.
         cameraHeldForTorch = false
@@ -1336,7 +1406,13 @@ class StreamingService : LifecycleService() {
         lifecycleScope.launch(Dispatchers.IO) {
             val certFile = CertificateHelper.generateCertificate(this@StreamingService, pw)
             if (certFile != null) {
-                SecureStorage(this@StreamingService).putSecureString(SecureStorage.KEY_CERT_PASSWORD, pw)
+                if (!SecureStorage(this@StreamingService).putSecureString(SecureStorage.KEY_CERT_PASSWORD, pw)) {
+                    recordLog(
+                        AppLogSource.SERVICE,
+                        "Secure storage unavailable: generated certificate password was not saved; server not started"
+                    )
+                    return@launch
+                }
                 PreferenceManager.getDefaultSharedPreferences(this@StreamingService).edit { remove("certificate_path") }
                 kotlinx.coroutines.delay(100)
                 initServer()
@@ -2197,6 +2273,19 @@ class StreamingService : LifecycleService() {
     private fun streamFps(): Int =
         (PreferenceManager.getDefaultSharedPreferences(this).getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
 
+    /**
+     * Lowest frame rate auto-exposure may fall to in low light. A floor equal to [streamFps] pins
+     * the AE range to a single rate (the old behaviour, 1/30 s exposure cap); a lower floor lets
+     * the driver trade frame rate for exposure time in a dark scene, which is what makes a dim
+     * room readable instead of black. Kept at or below the main FPS so the range is always sane.
+     */
+    private fun streamFpsMin(): Int {
+        val stored = PreferenceManager.getDefaultSharedPreferences(this)
+            .getString(PREF_STREAM_FPS_MIN, DEFAULT_STREAM_FPS_MIN.toString())
+            ?.toIntOrNull() ?: DEFAULT_STREAM_FPS_MIN
+        return stored.coerceIn(1, streamFps())
+    }
+
     private fun parseClockMinutes(value: String): Int? {
         val match = Regex("^(\\d{1,2}):(\\d{2})$").find(value.trim()) ?: return null
         val hour = match.groupValues[1].toIntOrNull() ?: return null
@@ -2572,6 +2661,9 @@ class StreamingService : LifecycleService() {
             }
             runningStartedAtMs = SystemClock.elapsedRealtime()
             captureRunning = true
+            // A freshly opened camera settles exposure/focus for a few seconds; keep the detector
+            // from treating that as motion while still re-seeding its background.
+            motionMonitor?.onCameraSessionStarted()
             // A legacy live night start has already decided to stay on Camera1; apply its FPS,
             // scene mode and GPU filters now that the backend exists.
             applyLiveNightProfile()
@@ -2701,7 +2793,7 @@ class StreamingService : LifecycleService() {
         }.takeIf { demand.nv21 }
         try {
             val pipe = newPipe(Size(cap.chosenW, cap.chosenH))
-            cap.start(pipe.surfaceTexture, streamFps(), onFrame = onFrame)
+            cap.start(pipe.surfaceTexture, streamFps(), minFps = streamFpsMin(), onFrame = onFrame)
         } catch (e: Exception) {
             // Not the backend yet, so stopCamera() cannot release it. Its pipe and encoder go once the
             // preview stops.
@@ -2812,6 +2904,7 @@ class StreamingService : LifecycleService() {
                 h264?.setEncoder(null)
             },
             onFocusEvent = { message -> recordLog(AppLogSource.CAMERA, message) },
+            minFps = streamFpsMin(),
         ) { img ->
             try {
                 // Motion detection reads the luma plane without disturbing the encoders' buffers.
@@ -3407,6 +3500,8 @@ class StreamingService : LifecycleService() {
             captureRunning = true
             runningSession = null
             runningStartedAtMs = SystemClock.elapsedRealtime()
+            // The still session also needs a settle window before its frames are judged.
+            motionMonitor?.onCameraSessionStarted()
             // A newly opened session can report a transient AE value. Hold the settled decision
             // while the preview/analysis stream settles instead of letting it toggle night mode.
             CameraLightMeter.holdDecision()
@@ -3852,7 +3947,18 @@ class StreamingService : LifecycleService() {
             p.contains("zoom_$phys") -> p.getString("zoom_$phys", null)
             else -> null
         }
-        zoom?.toFloatOrNull()?.let { b.setZoom(it) }
+        // A persisted value can predate a lens switch, come from an older build, or lie outside the
+        // range this camera actually reports. Clamp it so setZoomRatio is not retried against a
+        // range the HAL will always reject, and persist the corrected value for the next start.
+        zoom?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }?.let { requested ->
+            val applied = b.zoomRange()?.clamp(requested) ?: requested
+            if (applied != requested) {
+                val zStr = String.format(Locale.US, "%.1f", applied)
+                p.edit { putString("zoom_$id", zStr) }
+                if (phys.isNotBlank() && phys != id) p.edit { putString("zoom_$phys", zStr) }
+            }
+            b.setZoom(applied)
+        }
 
         val focus = when {
             p.contains("focus_$id") -> p.getString("focus_$id", null)
@@ -4801,13 +4907,36 @@ class StreamingService : LifecycleService() {
                 if (siren.isRunning() && seconds > 0) armSirenAutoStop(seconds)
             }
             "exposure" -> {
-                val ev = value.toIntOrNull() ?: return
+                // Clamp to the sensor's advertised steps: an index the device does not accept is
+                // dropped asynchronously by CameraX/Camera1, so the panel would show a shift that
+                // never happened.
+                val requested = value.toIntOrNull() ?: return
+                val info = ExposureCompensation.forCamera(this, id)
+                val ev = info?.clamp(requested) ?: requested
+                if (info != null && ev != requested) {
+                    Log.w(TAG, "exposure $requested clamped to $ev (range ${info.range})")
+                }
                 prefs.edit { putString("exposure_$id", ev.toString()) }
                 if (physicalId.isNotBlank() && physicalId != id) prefs.edit { putString("exposure_$physicalId", ev.toString()) }
                 launchMain { backend?.setExposure(ev) }
             }
+            "fps_min" -> {
+                // The AE target range is baked into the use cases when the camera binds, so a new
+                // floor needs a rebind. Stored clamped to the current ceiling; the value is
+                // coarse, so a restart is cheap.
+                val ceiling = streamFps()
+                val requested = value.trim().toIntOrNull()?.coerceIn(1, 60) ?: return
+                val fps = requested.coerceAtMost(ceiling)
+                prefs.edit { putString(PREF_STREAM_FPS_MIN, fps.toString()) }
+                Log.i(TAG, "low-light FPS floor=$fps (ceiling $ceiling)")
+                if (captureRunning) debouncedStartCamera(force = true)
+            }
             "zoom" -> {
-                val z = value.toFloatOrNull() ?: return
+                val requested = value.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return
+                // A direct HTTP request must obey the active camera's real range just like the
+                // slider. If the backend is not bound yet, keep the valid positive value;
+                // applyStored() clamps it once the camera reports its range.
+                val z = backend?.zoomRange()?.clamp(requested) ?: requested
                 val zStr = String.format(Locale.US, "%.1f", z)
                 prefs.edit { putString("zoom_$id", zStr) }
                 if (physicalId.isNotBlank() && physicalId != id) prefs.edit { putString("zoom_$physicalId", zStr) }
@@ -5472,7 +5601,9 @@ class StreamingService : LifecycleService() {
             }
             "ftp_user" -> prefs.edit { putString(FtpSettings.PREF_USER, value.trim()) }
             "ftp_password" -> {
-                SecureStorage(this).putSecureString(SecureStorage.KEY_FTP_PASSWORD, value)
+                if (!SecureStorage(this).putSecureString(SecureStorage.KEY_FTP_PASSWORD, value)) {
+                    recordLog(AppLogSource.SERVICE, "Secure storage unavailable; FTP password was not saved")
+                }
             }
             "ftp_remote_path" -> {
                 val path = value.trim().ifBlank { FtpSettings.DEFAULT_REMOTE_PATH }
@@ -5518,6 +5649,11 @@ class StreamingService : LifecycleService() {
                     }
                 }
             }
+            RecordingsHelper.PREF_RETENTION_DAYS -> {
+                // Saving the pref fires retentionPrefListener, which runs the purge right away.
+                val days = RecordingsHelper.parseRetentionDays(value) ?: return
+                prefs.edit { putString(RecordingsHelper.PREF_RETENTION_DAYS, days.toString()) }
+            }
         }
 
         // Delegate to encoders for codec-specific controls
@@ -5533,6 +5669,9 @@ class StreamingService : LifecycleService() {
 
     fun startRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.MANUAL): RecordingResponse {
         synchronized(recordingLock) {
+            if (shutdownFinalizer.isClaimed) return Triple(false, "503 Service Unavailable",
+                """{"error":"shutting_down","message":"The device is shutting down; recording cannot start"}"""
+            )
             if (overheatPaused) return Triple(false, "503 Service Unavailable",
                 """{"error":"overheated","message":"Recording is paused while the battery is too hot"}"""
             )
@@ -5584,6 +5723,16 @@ class StreamingService : LifecycleService() {
                 recorder.start()
                 enc.requestKeyFrame()
                 synchronized(motionTagLock) {
+                    // Shutdown may have claimed finalization while the encoder was starting.
+                    // Do not attach a fresh recorder after it; close this one instead.
+                    if (shutdownFinalizer.isClaimed) {
+                        try { recorder.stop() } catch (_: Exception) {}
+                        recordingNeeded = false
+                        restoreNoViewerCameraState()
+                        return Triple(false, "503 Service Unavailable",
+                            """{"error":"shutting_down","message":"The device is shutting down; recording cannot start"}"""
+                        )
+                    }
                     if (trigger == LocalRecorder.Trigger.MOTION && pendingEventTags.isNotEmpty()) {
                         recorder.addDetectionTags(pendingEventTags)
                         pendingEventTags = emptyList()
@@ -5783,7 +5932,7 @@ class StreamingService : LifecycleService() {
 
     /** Runs the camera continuously, closing and reopening a new file every segment. */
     private fun startContinuousRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.CONTINUOUS) {
-        if (overheatPaused) return
+        if (overheatPaused || shutdownFinalizer.isClaimed) return
         if (continuousRecordingJob?.isActive == true) return
         val stillWanted = {
             if (trigger == LocalRecorder.Trigger.SCHEDULED) motionMonitor?.scheduledRecording == true
@@ -5791,7 +5940,9 @@ class StreamingService : LifecycleService() {
         }
         continuousRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
             val self = coroutineContext[kotlinx.coroutines.Job]
-            while (isActive && continuousRecordingJob === self && stillWanted()) {
+            while (isActive && continuousRecordingJob === self && stillWanted() &&
+                !shutdownFinalizer.isClaimed
+            ) {
                 try {
                     if (overheatPaused) {
                         delay(5_000)
@@ -5929,6 +6080,19 @@ class StreamingService : LifecycleService() {
     private fun stopContinuousRecording() {
         continuousRecordingJob?.cancel()
         continuousRecordingJob = null
+    }
+
+    /**
+     * Finalizes the active clip once, for either the shutdown broadcast or onDestroy(). The
+     * recorder detach inside [safeStopRecording] is atomic, so an explicit stop that wins the
+     * race leaves this a no-op; the claim prevents a repeated shutdown broadcast from running
+     * MediaMuxer.stop() on the same recorder again. Waits only as long as the process is likely
+     * to survive during power-off.
+     */
+    private fun finalizeRecordingOnce() {
+        if (!shutdownFinalizer.claim()) return
+        stopContinuousRecording()
+        shutdownFinalizer.runClaimed { safeStopRecording() }
     }
 
     /** Surfaces a recording failure in logcat, the app log, a notification and /record/status. */

@@ -12,6 +12,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.camera.core.ImageProxy
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * Hardware H.264 encoder. Two input modes:
@@ -35,7 +38,15 @@ class H264HardwareEncoder(
     private val onNal: (ByteArray, Boolean, Long) -> Unit
 ) {
     private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    /** Serialises the input side (feed/feedNv21) against release. The drain thread never takes it. */
     private val codecLock = Any()
+    /**
+     * Keeps the codec alive while the drain thread uses it: drain calls hold the read lock, the real
+     * release holds the write lock. The drain loop used to block in dequeueOutputBuffer while holding
+     * [codecLock], and because it re-took the lock at once, the feed thread rarely got in: on a
+     * byte-buffer encoder most camera frames were dropped (30 fps in, about 7 fps out).
+     */
+    private val releaseLock = ReentrantReadWriteLock()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var codecReleased = false
     var inputSurface: Surface? = null
@@ -528,10 +539,37 @@ class H264HardwareEncoder(
         if (grayscale) {
             fillPlane(dstPlanes[1], uvW, uvH)
             fillPlane(dstPlanes[2], uvW, uvH)
-        } else {
+        } else if (!copyChromaFast(srcPlanes, dstPlanes, uvW, uvH)) {
             copyPlane(srcPlanes[1], dstPlanes[1], uvW, uvH)
             copyPlane(srcPlanes[2], dstPlanes[2], uvW, uvH)
         }
+    }
+
+    /** NV12 layout of this codec's input image, probed once (null = not checked yet). */
+    private var inputIsNv12: Boolean? = null
+    private val chromaScratch = ChromaInterleave.Scratch()
+
+    /**
+     * Chroma copy for an NV12 input image: one assembled row per bulk write instead of the
+     * pixel-by-pixel [copyPlane] (which was most of the feed thread's CPU at 720p). Returns false
+     * when the layout is not NV12, so the caller uses the general path.
+     */
+    private fun copyChromaFast(src: Array<ImageProxy.PlaneProxy>, dst: Array<Image.Plane>, w: Int, h: Int): Boolean {
+        val du = dst[1]
+        val dv = dst[2]
+        if (du.pixelStride != 2 || dv.pixelStride != 2 || du.rowStride != dv.rowStride) return false
+        val su = src[1]
+        val sv = src[2]
+        if (su.pixelStride != sv.pixelStride) return false
+        val nv12 = inputIsNv12 ?: ChromaInterleave.isNv12(du.buffer, dv.buffer).also {
+            inputIsNv12 = it
+            Log.i(TAG, "encoder input chroma ${if (it) "NV12: fast copy" else "not NV12: per-pixel copy"}")
+        }
+        if (!nv12) return false
+        return ChromaInterleave.copyToNv12(
+            su.buffer, su.rowStride, sv.buffer, sv.rowStride, su.pixelStride,
+            du.buffer, dv.buffer, du.rowStride, w, h, chromaScratch,
+        )
     }
 
     /**
@@ -835,36 +873,44 @@ class H264HardwareEncoder(
         var partialPtsUs = 0L
         try {
             while (running) {
-                val idx = synchronized(codecLock) { codec.dequeueOutputBuffer(info, 10000) }
+                val idx = releaseLock.read {
+                    if (codecReleased) return
+                    codec.dequeueOutputBuffer(info, 10000)
+                }
                 if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val format = synchronized(codecLock) { codec.outputFormat }
-                    cacheCodecSpecificData(format)
+                    val format = releaseLock.read { if (codecReleased) null else codec.outputFormat }
+                    if (format != null) cacheCodecSpecificData(format)
                 } else if (idx >= 0) {
-                    lastOutputAtMs = SystemClock.elapsedRealtime()
                     var prepared: H264ParameterSetCache.AccessUnit? = null
-                    try {
-                        val buf = synchronized(codecLock) { codec.getOutputBuffer(idx) }
-                        if (buf != null && info.size > 0) {
-                            buf.position(info.offset)
-                            buf.limit(info.offset + info.size)
-                            val data = ByteArray(info.size)
-                            buf.get(data)
+                    // Hold the read lock for the whole get/copy/release sequence: the returned
+                    // ByteBuffer is only valid while the codec is alive. Network callbacks stay outside.
+                    releaseLock.read {
+                        if (codecReleased) return
+                        lastOutputAtMs = SystemClock.elapsedRealtime()
+                        try {
+                            val buf = codec.getOutputBuffer(idx)
+                            if (buf != null && info.size > 0) {
+                                buf.position(info.offset)
+                                buf.limit(info.offset + info.size)
+                                val data = ByteArray(info.size)
+                                buf.get(data)
 
-                            if (partialFlags == 0) partialPtsUs = info.presentationTimeUs
-                            partialFlags = partialFlags or info.flags
-                            val isPartial = (info.flags and BUFFER_FLAG_PARTIAL_FRAME) != 0
-                            val accessUnit = accessUnitAssembler.append(data, isPartial)
-                            if (accessUnit != null) {
-                                val flags = partialFlags
-                                partialFlags = 0
-                                prepared = parameterSets.prepare(
-                                    accessUnit,
-                                    (flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-                                )
+                                if (partialFlags == 0) partialPtsUs = info.presentationTimeUs
+                                partialFlags = partialFlags or info.flags
+                                val isPartial = (info.flags and BUFFER_FLAG_PARTIAL_FRAME) != 0
+                                val accessUnit = accessUnitAssembler.append(data, isPartial)
+                                if (accessUnit != null) {
+                                    val flags = partialFlags
+                                    partialFlags = 0
+                                    prepared = parameterSets.prepare(
+                                        accessUnit,
+                                        (flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                                    )
+                                }
                             }
+                        } finally {
+                            codec.releaseOutputBuffer(idx, false)
                         }
-                    } finally {
-                        synchronized(codecLock) { codec.releaseOutputBuffer(idx, false) }
                     }
                     // Never retain a MediaCodec output buffer while network work is scheduled.
                     prepared?.let {
@@ -936,11 +982,13 @@ class H264HardwareEncoder(
 
     private fun doRealRelease() {
         synchronized(codecLock) {
-            if (codecReleased) return
-            codecReleased = true
-            try { codec.stop() } catch (_: Exception) {}
-            try { codec.release() } catch (_: Exception) {}
-            try { inputSurface?.release() } catch (_: Exception) {}
+            releaseLock.write {
+                if (codecReleased) return
+                codecReleased = true
+                try { codec.stop() } catch (_: Exception) {}
+                try { codec.release() } catch (_: Exception) {}
+                try { inputSurface?.release() } catch (_: Exception) {}
+            }
             accessUnitAssembler.reset()
             partialFlags = 0
             Log.i(TAG, "H264HardwareEncoder resources actually released for: $this")

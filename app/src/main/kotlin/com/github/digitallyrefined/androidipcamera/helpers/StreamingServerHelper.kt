@@ -218,12 +218,6 @@ class StreamingServerHelper(
         }
     }
 
-    private data class FailedAttempt(
-        var count: Int = 0,
-        var lastAttempt: Long = 0L,
-        var blockedUntil: Long = 0L
-    )
-
     private var serverSocket: ServerSocket? = null
     private var serverJob: Job? = null
     @Volatile
@@ -239,7 +233,8 @@ class StreamingServerHelper(
     private val clients = CopyOnWriteArrayList<Client>()
     private val h264Clients = CopyOnWriteArrayList<Client>()  // raw H.264 (/h264) viewers
     private val audioClients = CopyOnWriteArrayList<Socket>()
-    private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
+    /** Only genuine failed credential checks are counted here; challenge requests are not. */
+    private val authRateLimiter = AuthRateLimiter()
     /** Cameras whose zoom details were already logged: /info.json is polled every 3-60 s by the web UI and the values never change. */
     private val zoomInfoLoggedCameraIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Throttles TLS certificate rejections: a client that does not trust the certificate retries indefinitely. */
@@ -258,11 +253,6 @@ class StreamingServerHelper(
     private var talkLastWriteAt = 0L
     @Volatile
     private var talkWatchdogStarted = false
-
-    // SECURITY: Rate limiting constants (only for unauthenticated connections)
-    private val MAX_FAILED_ATTEMPTS = 5  // 5 failed attempts allowed
-    private val BLOCK_DURATION_MS = 15 * 60 * 1000L // 15 minutes block for unauthenticated
-    private val RESET_WINDOW_MS = 10 * 60 * 1000L // 10 minutes reset window
 
     // Connection limits
     private val MAX_CONNECTION_DURATION_MS = 30 * 60 * 1000L // 30 minutes max per connection (unauthenticated)
@@ -458,44 +448,19 @@ class StreamingServerHelper(
         throw lastError ?: IOException("Failed to create server socket after retries")
     }
 
-    private fun isRateLimited(clientIp: String): Boolean {
-        val now = System.currentTimeMillis()
-        val attempt = failedAttempts.getOrPut(clientIp) { FailedAttempt() }
-
-        // Check if currently blocked
-        if (now < attempt.blockedUntil) {
-            return true
-        }
-
-        // Reset counter if outside window
-        if (now - attempt.lastAttempt > RESET_WINDOW_MS) {
-            attempt.count = 0
-        }
-
-        return false
-    }
+    private fun isRateLimited(clientIp: String): Boolean = authRateLimiter.isBlocked(clientIp)
 
     private fun recordFailedAttempt(clientIp: String) {
-        val now = System.currentTimeMillis()
-        val attempt = failedAttempts.getOrPut(clientIp) { FailedAttempt() }
-
-        // Prevent integer overflow
-        if (attempt.count < Int.MAX_VALUE - 1) {
-            attempt.count++
-        }
-        attempt.lastAttempt = now
-
-        if (attempt.count >= MAX_FAILED_ATTEMPTS) {
-            // Logged when the block starts, not on every retry it refuses: while no credentials are
-            // configured every request lands here, so a device polling every few seconds would
-            // otherwise fill the app log with this line and push out what came before.
-            val isAlreadyBlocked = now < attempt.blockedUntil
-            attempt.blockedUntil = now + BLOCK_DURATION_MS
-            if (!isAlreadyBlocked) {
-                onLog("SECURITY: IP $clientIp blocked for ${BLOCK_DURATION_MS / (60 * 1000)} minutes due to too many unauthenticated attempts")
-            }
-        }
+        if (!authRateLimiter.recordFailure(clientIp)) return
+        val blockMinutes = AuthRateLimiter.DEFAULT_BLOCK_DURATION_MS / (60 * 1000)
+        // Logged when the block starts, not on every retry it refuses: a device polling every few
+        // seconds would otherwise fill the app log with this line and push out what came before.
+        onLog(
+            "SECURITY: IP $clientIp blocked for $blockMinutes minutes due to too many failed authentication attempts"
+        )
     }
+
+    private fun clearFailedAttempts(clientIp: String) = authRateLimiter.recordSuccess(clientIp)
 
     /**
      * Starts the HTTP(S) listener (idempotent) and keeps it supervised until [stopServer] or
@@ -738,15 +703,24 @@ class StreamingServerHelper(
 
             if (enableAuth) {
                 if (username == null || password == null || username.isEmpty() || password.isEmpty()) {
-                    // CRITICAL: No valid credentials configured - reject all connections
-                    recordFailedAttempt(clientIp)
+                    // CRITICAL: No valid credentials configured - reject all connections. This is a
+                    // server configuration problem, not a credential guess, so it must not count
+                    // towards the per-IP brute-force block: doing so would keep legitimate clients
+                    // locked out for minutes after the configuration is repaired.
                     writeFixedResponse(
                         writer, outputStream, "403 Forbidden", "text/plain",
                         "SECURITY ERROR: Authentication credentials not properly configured.\r\n" +
                                 "Configure username and password in app settings.\r\n"
                     )
                     socket.close()
-                    onLog("SECURITY: Connection rejected - authentication credentials not configured")
+                    onLog(
+                        if (!secureStorage.isAvailable) {
+                            "SECURITY: Connection rejected - secure storage unavailable, " +
+                                "authentication credentials cannot be read; refusing access"
+                        } else {
+                            "SECURITY: Connection rejected - authentication credentials not configured"
+                        }
+                    )
                     return
                 }
             }
@@ -774,19 +748,9 @@ class StreamingServerHelper(
             var isViewOnly = false
             if (enableAuth) {
                 if (authHeaderPair == null) {
-                    // Rate limiting ONLY applies to unauthenticated requests
-                    if (isRateLimited(clientIp)) {
-                        writeFixedResponse(
-                            writer, outputStream, "429 Too Many Requests", null,
-                            "Too Many Requests. Retry after 30 seconds or restart the app.\r\n",
-                            "Retry-After: 30\r\n" // Reduced to 30 seconds for unauthenticated
-                        )
-                        socket.close()
-                        onLog("SECURITY: Rate limited unauthenticated request from $clientIp")
-                        Thread.sleep(100)
-                        return
-                    }
-                    recordFailedAttempt(clientIp)
+                    // A missing Authorization header is the normal first leg of Basic auth, not a
+                    // failed attempt: browsers and media clients retry with credentials only after
+                    // this challenge. Counting it used to lock out well-behaved clients.
                     writeFixedResponse(
                         writer, outputStream, "401 Unauthorized", "text/plain",
                         "Unauthorized. Check username and password in the app settings.\r\n",
@@ -865,6 +829,9 @@ class StreamingServerHelper(
                     return
                 }
             }
+            // A valid login proves the client knows the credentials; forget earlier failures so a
+            // legitimate client is never left serving a block caused by mistyped old credentials.
+            if (enableAuth) clearFailedAttempts(clientIp)
 
             // Reject view-only callers before the route handlers: even a read-looking query on
             // `/` is a control command, and recordings/files/control endpoints are admin-only.
@@ -1648,6 +1615,7 @@ class StreamingServerHelper(
                     "contrast" to "0",
                     "mirror" to "false",
                     "fps" to "30",
+                    "fps_min" to "5",
                     StreamEncoding.PREF_BITRATE to StreamEncoding.AUTO,
                     StreamEncoding.PREF_BITRATE_MODE to StreamEncoding.MODE_VBR,
                     StreamEncoding.PREF_KEYFRAME_INTERVAL to StreamEncoding.DEFAULT_KEYFRAME_INTERVAL_SEC.toString(),
@@ -1832,6 +1800,12 @@ class StreamingServerHelper(
         /** Backend actually running, or null while the camera is idle. */
         val activeCaptureApi: String?,
         val fps: String,
+        /** Lowest FPS auto-exposure may fall to in low light ("fps" stays the ceiling). */
+        val fpsMin: String,
+        /** Advertised CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES of the selected camera (lower..upper). */
+        val fpsRanges: List<FpsRange>,
+        /** Exposure compensation range of the selected camera; null when it has none. */
+        val exposureCompensation: ExposureCompensation?,
         val torch: String,
         val deviceHasFlash: Boolean,
         val audioGain: String,
@@ -1890,6 +1864,7 @@ class StreamingServerHelper(
         val recordingEvents: RecordingEventConfig,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
+        val recordingRetentionDays: String,
         /** Scheduled recording window (daily, day-masked). */
         val recordingScheduleStart: String,
         val recordingScheduleEnd: String,
@@ -1969,6 +1944,8 @@ class StreamingServerHelper(
         val context: Context,
         val cameras: List<InfoCamera>,
         val batteryPercent: Int,
+        /** True while the phone is on external power (charging or full). */
+        val charging: Boolean,
         val wifiStrength: Int,
         /** Battery temperature in degrees Celsius, or null when the device does not report it. */
         val temperatureC: Double?,
@@ -2041,6 +2018,7 @@ class StreamingServerHelper(
             put("status", deviceStatusJson(
                 recordStatus,
                 batteryPercent,
+                charging,
                 wifiStrength,
                 temperatureC,
                 runtimeFocus,
@@ -2054,6 +2032,25 @@ class StreamingServerHelper(
                 put("captureApi", settings.captureApi)
                 put("activeCaptureApi", settings.activeCaptureApi ?: JSONObject.NULL)
                 put("fps", settings.fps)
+                // Low-light behaviour: the floor of the AE target range. A lower floor lets the
+                // driver trade frame rate for exposure time in a dark scene.
+                put("fpsMin", settings.fpsMin)
+                // AE frame-rate ranges the camera advertises, as [lower, upper] pairs, so the
+                // panel lists only what the device can actually be asked for.
+                put("fpsRanges", JSONArray().apply {
+                    settings.fpsRanges.forEach { r ->
+                        put(JSONArray().apply { put(r.lower); put(r.upper) })
+                    }
+                })
+                // Exposure compensation (EV steps), so the panel can bound its slider to what the
+                // sensor accepts instead of a hard-coded ±10 steps.
+                put("exposureCompensation", JSONObject().apply {
+                    val ec = settings.exposureCompensation
+                    put("supported", ec != null)
+                    put("min", ec?.minIndex ?: JSONObject.NULL)
+                    put("max", ec?.maxIndex ?: JSONObject.NULL)
+                    put("stepEv", ec?.stepEv ?: JSONObject.NULL)
+                })
                 put("torch", settings.torch)
                 // Whether ANY rear lens can drive the flash — the torch is a device-level unit,
                 // so the UI may offer it even when the selected camera reports none.
@@ -2108,6 +2105,7 @@ class StreamingServerHelper(
                 put("recordingEvents", settings.recordingEvents.toJsonObject())
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
+                put("recordingRetentionDays", settings.recordingRetentionDays)
                 put("recordingScheduleStart", settings.recordingScheduleStart)
                 put("recordingScheduleEnd", settings.recordingScheduleEnd)
                 put("recordingScheduleDays", settings.recordingScheduleDays)
@@ -2325,6 +2323,7 @@ class StreamingServerHelper(
             context = context,
             cameras = cameraList,
             batteryPercent = getBatteryPercent(),
+            charging = getCharging(),
             wifiStrength = getWifiStrength(),
             temperatureC = getTemperatureC(),
             settings = getStreamSettings(cameraList),
@@ -2426,6 +2425,11 @@ class StreamingServerHelper(
             captureApi = captureApiPref,
             activeCaptureApi = activeCaptureApi(),
             fps = fps,
+            fpsMin = (prefs.getString("stream_fps_min", "5")?.toIntOrNull() ?: 5)
+                .coerceIn(1, fpsInt)
+                .toString(),
+            fpsRanges = CaptureFps.advertised(context, cameraId),
+            exposureCompensation = ExposureCompensation.forCamera(context, cameraId),
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),
             audioGain = prefs.getString("audio_gain", "1.0") ?: "1.0",
@@ -2494,6 +2498,7 @@ class StreamingServerHelper(
                 MotionMonitor.PREF_STORAGE_LIMIT_PERCENT,
                 MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString()
             ) ?: MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString(),
+            recordingRetentionDays = RecordingsHelper.retentionDays(context).toString(),
             recordingScheduleStart = ScheduledRecordingPolicy.startText(prefs),
             recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
             recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),
@@ -2806,7 +2811,14 @@ class StreamingServerHelper(
 
                     val computedMax: Float? = try {
                         when {
-                            // If the scaler reports a max digital zoom, trust it directly (no artificial cap)
+                            // The zoom-ratio range is the camera's complete supported interval.
+                            // Prefer its upper bound over SCALER_AVAILABLE_MAX_DIGITAL_ZOOM: the
+                            // latter describes crop zoom and can be broader than the ratio range
+                            // exposed by a logical/physical multi-camera configuration, which would
+                            // advertise a slider max that CameraX rejects.
+                            rangeRaw != null -> rangeRaw.upper.toFloat()
+                            // Older cameras do not expose CONTROL_ZOOM_RATIO_RANGE; use their
+                            // digital crop maximum as the best available upper bound.
                             scalerMaxRaw != null -> try { scalerMaxRaw } catch (_: Exception) { null }
                             // Otherwise derive from the same sensor-normalized ratio, inverted
                             thisEffectiveFocal != null && groupMaxEff != null && thisEffectiveFocal > 0f ->
@@ -2956,6 +2968,8 @@ class StreamingServerHelper(
     }
 
     private fun getBatteryPercent(): Int = DeviceStatus.batteryPercent(context)
+
+    private fun getCharging(): Boolean = DeviceStatus.isCharging(context)
 
     private fun getTemperatureC(): Double? = DeviceStatus.temperatureC(context)
 

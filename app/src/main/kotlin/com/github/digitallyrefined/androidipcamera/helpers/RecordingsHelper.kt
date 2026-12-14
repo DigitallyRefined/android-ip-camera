@@ -16,6 +16,10 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.preference.PreferenceManager
 import java.io.File
 import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
  * Read/delete access to the recordings folder that [LocalRecorder] writes to.
@@ -154,8 +158,15 @@ object RecordingsHelper {
         return parts.joinToString("/")
     }
 
-    fun list(context: Context, dir: String = ""): List<RecordingEntry> {
-        val normalized = normalizeRelativePath(dir) ?: return emptyList()
+    fun list(context: Context, dir: String = ""): List<RecordingEntry> =
+        listOrNull(context, dir) ?: emptyList()
+
+    /**
+     * Like [list], but null when the folder could not be read. Retention uses this to avoid
+     * treating a failed query as an empty folder and deleting something it could not inspect.
+     */
+    private fun listOrNull(context: Context, dir: String): List<RecordingEntry>? {
+        val normalized = normalizeRelativePath(dir) ?: return null
         return when {
             customRoot(context) != null -> listCustom(context, normalized)
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> listMediaStore(context, normalized)
@@ -183,6 +194,314 @@ object RecordingsHelper {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> deleteMediaStore(context, normalized)
             else -> deleteLegacy(normalized)
         }
+    }
+
+    // ---------------- Retention (auto-purge) ----------------
+
+    /** SharedPreferences key: delete recordings older than this many days. 0 keeps them forever. */
+    const val PREF_RETENTION_DAYS = "recording_retention_days"
+    const val DEFAULT_RETENTION_DAYS = 0
+    const val MAX_RETENTION_DAYS = 3650
+
+    fun retentionDays(context: Context): Int =
+        parseRetentionDays(
+            PreferenceManager.getDefaultSharedPreferences(context)
+                .getString(PREF_RETENTION_DAYS, null)
+        ) ?: DEFAULT_RETENTION_DAYS
+
+    /** Accepts "0".."3650"; null for anything else so callers can ignore bad input. */
+    fun parseRetentionDays(raw: String?): Int? =
+        raw?.trim()?.toIntOrNull()?.takeIf { it in 0..MAX_RETENTION_DAYS }
+
+    /**
+     * `yyyyMMdd` of the oldest day folder that is kept. Day folders sorting before it are
+     * purged, so a clip is kept for at least [days] full days and goes within a day after.
+     */
+    internal fun retentionCutoff(now: Date, days: Int): String {
+        val cal = Calendar.getInstance()
+        cal.time = now
+        cal.add(Calendar.DAY_OF_YEAR, -days)
+        return SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.time)
+    }
+
+    private fun isDigits(name: String, length: Int) =
+        name.length == length && name.all { it in '0'..'9' }
+
+    /** Names produced by [LocalRecorder] in current and earlier releases. */
+    private val currentRecordingName = Regex(
+        """^\d{4}-\d{2}-\d{2}-\d{6}-(?:manual|motion|continuous|scheduled)(?:-[a-z0-9]+)*(?: \(\d+\))?\.mp4$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val legacyRecordingName = Regex(
+        """^ipcam_\d{8}_\d{6}(?: \(\d+\))?\.mp4$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * True only for file names the app itself writes. Retention must never delete arbitrary user
+     * files that happen to live under a date-shaped folder in the chosen recordings root.
+     */
+    internal fun isRetentionRecording(name: String): Boolean =
+        isValidFileName(name) && (currentRecordingName.matches(name) || legacyRecordingName.matches(name))
+
+    internal data class RetentionSelection(
+        val delete: List<String>,
+        val kept: List<String>,
+    )
+
+    /**
+     * Chooses the app recordings in one expired day folder that may be deleted. Directories, other
+     * files, the active clip and clips with a pending upload are left untouched.
+     */
+    internal fun selectRetentionClips(
+        entries: List<RecordingEntry>,
+        dayPath: String,
+        activePath: String?,
+        isPendingUpload: (String) -> Boolean,
+    ): RetentionSelection {
+        val active = activePath?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+        val delete = mutableListOf<String>()
+        val kept = mutableListOf<String>()
+        for (entry in entries) {
+            if (entry.isDirectory || !isRetentionRecording(entry.name)) continue
+            val path = "$dayPath/${entry.name}"
+            if (active == path || isPendingUpload(path)) kept.add(path) else delete.add(path)
+        }
+        return RetentionSelection(delete, kept)
+    }
+
+    /**
+     * True when an expired day folder may be removed after its recordings were deleted: it must
+     * still be readable and empty, and the active clip must not live inside it.
+     */
+    internal fun canRemoveEmptyDayFolder(
+        remaining: List<RecordingEntry>?,
+        dayPath: String,
+        activePath: String?,
+    ): Boolean {
+        if (remaining == null || remaining.isNotEmpty()) return false
+        val active = activePath?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+        return active == null || (active != dayPath && !active.startsWith("$dayPath/"))
+    }
+
+    /**
+     * Picks the `YYYY/MM/DD` day folders older than [cutoff]. [tree] maps year -> month -> day
+     * folder names, as returned by [list]. Only folders named like dates are considered, and
+     * [keepPath] (a clip or folder being written right now) is never selected. Pure so the
+     * selection logic can be tested with a fixed clock.
+     */
+    internal fun expiredDayFolders(
+        tree: Map<String, Map<String, List<String>>>,
+        cutoff: String,
+        keepPath: String? = null,
+    ): List<String> {
+        val keep = keepPath?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+        val out = mutableListOf<String>()
+        for ((year, months) in tree) {
+            if (!isDigits(year, 4) || year > cutoff.take(4)) continue
+            for ((month, days) in months) {
+                if (!isDigits(month, 2)) continue
+                val monthKey = year + month
+                if (monthKey > cutoff.take(6)) continue
+                for (day in days) {
+                    if (!isDigits(day, 2)) continue
+                    val path = "$year/$month/$day"
+                    if (monthKey + day >= cutoff) continue
+                    if (keep != null && (keep == path || keep.startsWith("$path/"))) continue
+                    out.add(path)
+                }
+            }
+        }
+        return out.sorted()
+    }
+
+    /**
+     * Deletes app-created recordings in `YYYY/MM/DD` folders older than the retention setting,
+     * then removes expired day folders that became empty and any empty date-named month/year
+     * parents. Other files and subdirectories in the recordings root are never touched, even if
+     * they live in a date-shaped folder or a custom user-selected folder. A clip being written
+     * ([keepPath]) and clips still queued for upload ([isPendingUpload]) are skipped.
+     * Returns the number of clips deleted. Blocking: call off the main thread.
+     */
+    fun purgeExpired(
+        context: Context,
+        now: Date = Date(),
+        keepPath: () -> String? = { null },
+        isPendingUpload: (String) -> Boolean = { false },
+    ): Int {
+        val days = retentionDays(context)
+        if (days <= 0) return 0
+        val cutoff = retentionCutoff(now, days)
+        val expired = expiredDayFolders(folderTree(context), cutoff, keepPath())
+        var purged = 0
+        var keptClips = 0
+        var unreadable = 0
+        var failed = 0
+        for (dayPath in expired) {
+            // Re-check the active clip before every delete: a new segment may have started
+            // while the folders above were being listed.
+            val active = keepPath()?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+            if (active != null && (active == dayPath || active.startsWith("$dayPath/"))) {
+                keptClips++
+                continue
+            }
+            val entries = listOrNull(context, dayPath)
+            if (entries == null) {
+                // A folder that cannot be read is kept: it may hold a recording or upload.
+                unreadable++
+                continue
+            }
+            val selection = selectRetentionClips(entries, dayPath, active, isPendingUpload)
+            keptClips += selection.kept.size
+            for (filePath in selection.delete) {
+                val activeNow = keepPath()?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+                if (activeNow == filePath) {
+                    keptClips++
+                    continue
+                }
+                when (deleteRetentionClip(context, filePath)) {
+                    DeleteResult.DELETED -> purged++
+                    DeleteResult.FAILED -> failed++
+                    DeleteResult.NOT_FOUND -> {}
+                }
+            }
+            if (canRemoveEmptyDayFolder(listOrNull(context, dayPath), dayPath, keepPath())) {
+                deleteRetentionEmptyFolder(context, dayPath)
+            }
+        }
+        removeEmptyDateParents(context, cutoff, keepPath)
+        if (purged > 0 || keptClips > 0) {
+            val kept = if (keptClips > 0) ", kept $keptClips clip(s) with an active clip or pending upload" else ""
+            Log.i(TAG, "Retention: removed $purged clip(s) older than $days days$kept")
+        }
+        if (unreadable > 0) {
+            Log.w(TAG, "Retention: kept $unreadable day folder(s) that could not be read")
+        }
+        if (failed > 0) {
+            Log.w(TAG, "Retention: $failed clip(s) could not be deleted; they may not belong to this app")
+        }
+        return purged
+    }
+
+    /** Year -> month -> day folder names, keeping only folders shaped like dates. */
+    private fun folderTree(context: Context): Map<String, Map<String, List<String>>> {
+        val tree = linkedMapOf<String, Map<String, List<String>>>()
+        for (year in listOrNull(context, "") ?: return emptyMap()) {
+            if (!year.isDirectory || !isDigits(year.name, 4)) continue
+            val months = linkedMapOf<String, List<String>>()
+            for (month in listOrNull(context, year.name) ?: continue) {
+                if (!month.isDirectory || !isDigits(month.name, 2)) continue
+                val days = listOrNull(context, "${year.name}/${month.name}")
+                    ?.filter { it.isDirectory && isDigits(it.name, 2) }
+                    ?.map { it.name }
+                    ?: continue
+                months[month.name] = days
+            }
+            tree[year.name] = months
+        }
+        return tree
+    }
+
+    /** Drops date-named month and year folders that are empty and entirely before the cutoff. */
+    private fun removeEmptyDateParents(
+        context: Context,
+        cutoff: String,
+        keepPath: () -> String?,
+    ) {
+        val active = keepPath()?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+        for (year in listOrNull(context, "") ?: return) {
+            if (!year.isDirectory || !isDigits(year.name, 4) || year.name > cutoff.take(4)) continue
+            for (month in listOrNull(context, year.name) ?: continue) {
+                if (!month.isDirectory || !isDigits(month.name, 2)) continue
+                val monthKey = year.name + month.name
+                if (monthKey >= cutoff.take(6)) continue
+                val monthPath = "${year.name}/${month.name}"
+                if (active != null && (active == monthPath || active.startsWith("$monthPath/"))) continue
+                if (listOrNull(context, monthPath)?.isEmpty() == true) {
+                    deleteRetentionEmptyFolder(context, monthPath)
+                }
+            }
+            if (year.name < cutoff.take(4) &&
+                (active == null || !active.startsWith("${year.name}/")) &&
+                listOrNull(context, year.name)?.isEmpty() == true
+            ) {
+                deleteRetentionEmptyFolder(context, year.name)
+            }
+        }
+    }
+
+    /**
+     * Deletes one recording file for retention. Only a single regular file is removed; folder
+     * deletion is never used here, and legacy paths are checked for symlinks and containment.
+     */
+    private fun deleteRetentionClip(context: Context, path: String): DeleteResult = when {
+        customRoot(context) != null -> deleteCustomFile(context, path)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> deleteMediaStoreRecording(context, path)
+        isLegacyPathContained(path) -> deleteLegacyFile(path)
+        else -> DeleteResult.FAILED
+    }
+
+    /** Deletes one date-named folder only after confirming it is still empty. */
+    private fun deleteRetentionEmptyFolder(context: Context, path: String): DeleteResult = when {
+        customRoot(context) != null -> deleteCustomEmptyFolder(context, path)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> DeleteResult.NOT_FOUND // MediaStore folders are virtual
+        isLegacyPathContained(path) -> deleteLegacyEmptyFolder(path)
+        else -> DeleteResult.FAILED
+    }
+
+    private fun deleteCustomFile(context: Context, path: String): DeleteResult = try {
+        val node = findCustomNode(context, path) ?: return DeleteResult.NOT_FOUND
+        when {
+            !node.isFile -> DeleteResult.FAILED
+            node.delete() -> DeleteResult.DELETED
+            else -> DeleteResult.FAILED
+        }
+    } catch (_: Exception) {
+        DeleteResult.FAILED
+    }
+
+    private fun deleteCustomEmptyFolder(context: Context, path: String): DeleteResult = try {
+        val node = findCustomNode(context, path) ?: return DeleteResult.NOT_FOUND
+        when {
+            !node.isDirectory -> DeleteResult.FAILED
+            node.listFiles().isNotEmpty() -> DeleteResult.FAILED
+            node.delete() -> DeleteResult.DELETED
+            else -> DeleteResult.FAILED
+        }
+    } catch (_: Exception) {
+        DeleteResult.FAILED
+    }
+
+    private fun deleteLegacyFile(path: String): DeleteResult = try {
+        val node = File(legacyRoot(), path)
+        when {
+            node.isDirectory -> DeleteResult.FAILED
+            !node.isFile -> DeleteResult.NOT_FOUND
+            node.delete() -> DeleteResult.DELETED
+            else -> DeleteResult.FAILED
+        }
+    } catch (_: Exception) {
+        DeleteResult.FAILED
+    }
+
+    private fun deleteLegacyEmptyFolder(path: String): DeleteResult = try {
+        val node = File(legacyRoot(), path)
+        when {
+            !node.isDirectory -> DeleteResult.FAILED
+            node.delete() -> DeleteResult.DELETED // File.delete only removes an empty directory
+            else -> DeleteResult.FAILED
+        }
+    } catch (_: Exception) {
+        DeleteResult.FAILED
+    }
+
+    /** True when [relative] resolves to the same place without following a symlink below the root. */
+    private fun isLegacyPathContained(relative: String): Boolean = try {
+        val root = legacyRoot().canonicalFile
+        val expected = File(root, relative).absolutePath
+        File(legacyRoot(), relative).canonicalPath == expected
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -333,8 +652,8 @@ object RecordingsHelper {
 
     // ---- Custom folder (Storage Access Framework / SD card) ----
 
-    private fun listCustom(context: Context, dir: String): List<RecordingEntry> {
-        val folder = findCustomDir(context, dir) ?: return emptyList()
+    private fun listCustom(context: Context, dir: String): List<RecordingEntry>? {
+        val folder = findCustomDir(context, dir) ?: return null
         return try {
             val children = folder.listFiles()
             val directories = children
@@ -355,7 +674,7 @@ object RecordingsHelper {
                 .sortedByDescending { it.lastModifiedMs }
             directories + files
         } catch (_: Exception) {
-            emptyList()
+            null
         }
     }
 
@@ -438,7 +757,7 @@ object RecordingsHelper {
 
     private fun mediaStoreCollection(): Uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
 
-    private fun listMediaStore(context: Context, dir: String): List<RecordingEntry> {
+    private fun listMediaStore(context: Context, dir: String): List<RecordingEntry>? {
         val root = relativePath.trimEnd('/')
         val target = if (dir.isEmpty()) root else "$root/$dir"
         val directories = LinkedHashMap<String, Long>()
@@ -447,7 +766,7 @@ object RecordingsHelper {
         // across Android releases, and this also lets us derive the immediate subfolders.
         val selection = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Video.Media.IS_PENDING}=0"
         try {
-            context.contentResolver.query(
+            val cursor = context.contentResolver.query(
                 mediaStoreCollection(),
                 arrayOf(
                     MediaStore.Video.Media.DISPLAY_NAME,
@@ -458,7 +777,8 @@ object RecordingsHelper {
                 selection,
                 arrayOf("$root%"),
                 null
-            )?.use { c ->
+            ) ?: return null
+            cursor.use { c ->
                 val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                 val sizeCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                 val modifiedCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
@@ -480,6 +800,7 @@ object RecordingsHelper {
             }
         } catch (e: Exception) {
             Log.w(TAG, "list($dir) failed: ${e.message}")
+            return null
         }
         val directoryEntries = directories.map { (name, modified) ->
             RecordingEntry(name, 0L, modified, true)
@@ -544,19 +865,23 @@ object RecordingsHelper {
     }
 
     private fun deleteMediaStore(context: Context, path: String): DeleteResult {
-        val recording = findMediaRecording(context, path)
-        if (recording != null) {
-            val uri = ContentUris.withAppendedId(mediaStoreCollection(), recording.id)
-            return try {
-                if (context.contentResolver.delete(uri, null, null) > 0) DeleteResult.DELETED
-                else DeleteResult.FAILED
-            } catch (e: Exception) {
-                // Scoped storage refuses deletes of items this app does not own
-                Log.w(TAG, "delete($path) failed: ${e.message}")
-                DeleteResult.FAILED
-            }
-        }
+        val fileResult = deleteMediaStoreRecording(context, path)
+        if (fileResult != DeleteResult.NOT_FOUND) return fileResult
         return deleteMediaStoreFolder(context, path)
+    }
+
+    /** Deletes exactly one MediaStore row; never falls back to deleting a whole folder. */
+    private fun deleteMediaStoreRecording(context: Context, path: String): DeleteResult {
+        val recording = findMediaRecording(context, path) ?: return DeleteResult.NOT_FOUND
+        val uri = ContentUris.withAppendedId(mediaStoreCollection(), recording.id)
+        return try {
+            if (context.contentResolver.delete(uri, null, null) > 0) DeleteResult.DELETED
+            else DeleteResult.FAILED
+        } catch (e: Exception) {
+            // Scoped storage refuses deletes of items this app does not own
+            Log.w(TAG, "delete($path) failed: ${e.message}")
+            DeleteResult.FAILED
+        }
     }
 
     /**
@@ -614,12 +939,12 @@ object RecordingsHelper {
 
     private fun legacyFile(path: String): File? = File(legacyRoot(), path).takeIf { it.isFile }
 
-    private fun listLegacy(dir: String): List<RecordingEntry> {
+    private fun listLegacy(dir: String): List<RecordingEntry>? {
         val children = try {
             legacyDir(dir).listFiles()
         } catch (_: Exception) {
             null
-        } ?: return emptyList()
+        } ?: return null
         val directories = children
             .filter { it.isDirectory }
             .map { RecordingEntry(it.name, 0L, it.lastModified(), true) }

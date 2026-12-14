@@ -229,6 +229,15 @@ class SettingsActivity : AppCompatActivity() {
             }
 
             val secureStorage = SecureStorage(requireContext())
+            if (!secureStorage.isAvailable) {
+                // Fail closed: without encrypted storage the credential fields cannot be read or
+                // saved, and the servers reject connections rather than falling back to plaintext.
+                Toast.makeText(
+                    requireContext().applicationContext,
+                    getString(R.string.settings_secure_storage_unavailable),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
 
             fun isAuthEnabled(): Boolean =
                 findPreference<androidx.preference.TwoStatePreference>("enable_auth")?.isChecked != false
@@ -315,12 +324,20 @@ class SettingsActivity : AppCompatActivity() {
                         ).show()
                         return@setOnPreferenceChangeListener false
                     }
-                    // Store securely (empty string means use default)
-                    secureStorage.putSecureString(SecureStorage.KEY_USERNAME, username)
+                    // Store securely only; do not persist plaintext in SharedPreferences
+                    if (!secureStorage.putSecureString(SecureStorage.KEY_USERNAME, username)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_secure_storage_unavailable),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    text = username
                     summary = if (username.isBlank()) getString(R.string.pref_not_set) else username
                     // Restart server when username changes
                     restartStreamingServer()
-                    true
+                    false
                 }
             }
 
@@ -359,7 +376,14 @@ class SettingsActivity : AppCompatActivity() {
                     }
 
                     // Store securely only; do not persist plaintext in SharedPreferences
-                    secureStorage.putSecureString(SecureStorage.KEY_PASSWORD, password)
+                    if (!secureStorage.putSecureString(SecureStorage.KEY_PASSWORD, password)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_secure_storage_unavailable),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
                     summary = "***"
                     // Restart server when password changes
                     restartStreamingServer()
@@ -431,10 +455,19 @@ class SettingsActivity : AppCompatActivity() {
                         ).show()
                         return@setOnPreferenceChangeListener false
                     }
-                    secureStorage.putSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, username)
+                    // Store securely only; do not persist plaintext in SharedPreferences
+                    if (!secureStorage.putSecureString(SecureStorage.KEY_VIEW_ONLY_USERNAME, username)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_secure_storage_unavailable),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    text = username
                     summary = if (username.isBlank()) getString(R.string.pref_not_set) else username
                     restartStreamingServer()
-                    true
+                    false
                 }
             }
 
@@ -465,7 +498,15 @@ class SettingsActivity : AppCompatActivity() {
                         ).show()
                         return@setOnPreferenceChangeListener false
                     }
-                    secureStorage.putSecureString(SecureStorage.KEY_VIEW_ONLY_PASSWORD, password)
+                    // Store securely only; do not persist plaintext in SharedPreferences
+                    if (!secureStorage.putSecureString(SecureStorage.KEY_VIEW_ONLY_PASSWORD, password)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_secure_storage_unavailable),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
                     summary = "***"
                     restartStreamingServer()
                     false
@@ -681,7 +722,14 @@ class SettingsActivity : AppCompatActivity() {
                     }
 
                     // Store securely only; do not persist plaintext in SharedPreferences
-                    secureStorage.putSecureString(SecureStorage.KEY_CERT_PASSWORD, password)
+                    if (!secureStorage.putSecureString(SecureStorage.KEY_CERT_PASSWORD, password)) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_secure_storage_unavailable),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
                     Toast.makeText(
                         requireContext().applicationContext,
                         getString(R.string.settings_certificate_password_saved),

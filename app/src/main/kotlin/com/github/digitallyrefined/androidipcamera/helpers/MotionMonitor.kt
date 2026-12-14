@@ -77,6 +77,12 @@ class MotionMonitor(
         private const val SAMPLE_INTERVAL_MS = 200L
         private const val ML_FRAME_INTERVAL_MS = 750L
         private const val JPEG_ANALYSIS_INTERVAL_MS = 2_000L
+        /**
+         * Motion is ignored this long after the camera session becomes ready. A freshly opened
+         * camera spends a few seconds settling exposure, white balance and focus, and that
+         * settling looks like motion (false clips and notifications on some devices).
+         */
+        private const val CAMERA_WARMUP_MS = 6_000L
 
         /** Returns the canonical mode name, or null when [raw] is not a known mode. */
         fun normalizeMode(raw: String?): String? = when (raw?.trim()?.lowercase(Locale.US)) {
@@ -194,6 +200,7 @@ class MotionMonitor(
     private val prefs get() = PreferenceManager.getDefaultSharedPreferences(context)
     val detector = MotionDetectorCore(
         sensitivity = { prefs.getString(PREF_SENSITIVITY, "5")?.toIntOrNull() ?: DEFAULT_SENSITIVITY },
+        warmupMs = CAMERA_WARMUP_MS,
         onMotion = { active -> handleRawMotion(active) },
     )
     @Volatile private var lastSampleMs = 0L
@@ -259,6 +266,16 @@ class MotionMonitor(
 
     /** Timestamp of the last frame counted as motion, used to age out the ONVIF motion state. */
     val lastMotionAtMs: Long get() = detector.lastMotionAtMs
+
+    /**
+     * Anchor the post-start warm-up to the moment the camera session becomes ready, so settling
+     * frames that arrive before the first sampled frame are covered too. Does not end an active
+     * motion event or touch the notification session/cooldown state.
+     */
+    @Synchronized
+    fun onCameraSessionStarted() {
+        detector.startWarmup(System.currentTimeMillis())
+    }
 
     /** The newest colour frame, for the ML gate; null until one is captured. */
     fun latestFrame(): AnalysisFrame? = latestFrame

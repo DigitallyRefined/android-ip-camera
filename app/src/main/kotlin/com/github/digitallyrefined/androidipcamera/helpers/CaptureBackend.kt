@@ -22,6 +22,8 @@ interface CaptureBackend {
     fun setTorch(on: Boolean)
     fun setExposure(ev: Int)
     fun setZoom(ratio: Float)
+    /** Current camera-reported zoom-ratio bounds, or null until the backend can expose them. */
+    fun zoomRange(): ZoomRange?
     /**
      * Enables/disables the legacy live night profile in-place: the driver's slowest preview FPS
      * range and its night scene mode where supported. The default is a no-op for CameraX, which
