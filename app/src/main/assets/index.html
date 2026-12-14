@@ -1070,14 +1070,14 @@
             </select>
             <div class="hint" id="streamSummary" style="margin: 0 0 16px; font-size: 12px; color: #ccc"></div>
 
-            <label for="fpsMin"><span data-i18n="stream.minFrameRate"></span> <span class='val-badge' id='fpsMinVal'></span></label>
-            <select id="fpsMin" data-control="fps_min" data-fmt="suffix" data-suffix=" fps" data-badge="fpsMinVal"
-              style="margin-bottom: 6px"></select>
-            <div class="hint" id="fpsMinHint" style="margin: 0 0 16px; font-size: 12px; color: #ccc"
-              data-i18n="stream.minFrameRateHint"></div>
-
             <details id="advancedStreamSection" class="advanced-stream">
               <summary data-i18n="stream.advanced"></summary>
+
+              <label for="fpsMin"><span data-i18n="stream.minFrameRate"></span> <span class='val-badge' id='fpsMinVal'></span></label>
+              <select id="fpsMin" data-control="fps_min" data-fmt="suffix" data-suffix=" fps" data-badge="fpsMinVal"
+                style="margin-bottom: 6px"></select>
+              <div class="hint" id="fpsMinHint" style="margin: 0 0 16px; font-size: 12px; color: #ccc"
+                data-i18n="stream.minFrameRateHint"></div>
 
               <label for="streamBitrate" data-i18n="stream.targetBitrate"></label>
               <select id="streamBitrate" data-control="stream_bitrate" style="margin-bottom: 6px">
@@ -1536,7 +1536,7 @@
                 <p class="group-title" data-i18n="recordings.storage"></p>
 
                 <label for="storageLimit" data-i18n="recordings.storageLimit"></label>
-                <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent">
+                <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent" style="margin-bottom:10px">
 
                 <label for="recordingRetention" data-i18n="recordings.retention"></label>
                 <select id="recordingRetention" data-control="recording_retention_days"
