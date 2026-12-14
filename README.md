@@ -623,7 +623,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `stream_bitrate_mode=<vbr|cbr>`: Main stream rate control mode (falls back to VBR when unsupported). Android 12+ enforces a minimum quality floor in VBR, so a low `stream_bitrate` can still produce a higher average bitrate; CBR bypasses that floor and stays closer to the target.
   * `stream_keyframe_interval=<1..120>`: Seconds between main stream keyframes.
   * `stream_denoise=<0..100>`: **Noise Reduction** slider. Spatial noise reduction runs on the phone's GPU before H.264 encoding; `0` disables it and the GPU load scales with the slider: levels 1–25 sample a 5-tap cross, 26–50 a full 3×3, 51–75 add one wider ring, and 76–100 add the second ring. It applies live only to the back camera's GPU H.264 path, so MJPEG, front-camera and software YUV streams are not filtered. When the web panel's preview is MJPEG, switch to H.264 to see the effect live; RTSP and recordings still use it. The current value is reported as `streamDenoise` in `/info.json`.
-  * `zoom=<value>`: Adjusts digital zoom (e.g., `1.0`, `2.5`).
+  * `zoom=<value>`: Adjusts the camera zoom ratio (e.g., `0.7`, `1.0`, `2.5`). Values below `1.0` select a wider field of view when supported by an ultra-wide camera. The per-camera supported `min` and `max` values are reported by `/info.json` in `cameras[].zoom`.
   * `scale=<value>`: Adjusts preview stream scale (per-camera; e.g., `0.5`, `1.0`).
   * `exposure=<value>`: Adjusts exposure value (per-camera).
   * `contrast=<value>`: Adjusts contrast (software; per-camera, integer).
