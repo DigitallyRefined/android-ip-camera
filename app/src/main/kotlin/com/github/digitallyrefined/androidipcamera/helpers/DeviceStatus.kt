@@ -41,12 +41,18 @@ object DeviceStatus {
     /** True while the device is charging over AC/USB/Wireless/Dock. */
     fun isCharging(context: Context): Boolean = try {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
+        isChargingStatus(intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1)
     } catch (_: Exception) {
         false
     }
+
+    /**
+     * Maps an ACTION_BATTERY_CHANGED `EXTRA_STATUS` value to "on external power". FULL counts as
+     * charging because the charger is still plugged in.
+     */
+    internal fun isChargingStatus(status: Int): Boolean =
+        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
 
     /** True when the platform thermal status is normal (or light). */
     fun thermalNormal(context: Context): Boolean = try {

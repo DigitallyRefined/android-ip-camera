@@ -27,12 +27,14 @@ internal fun recordingStatusJson(
 internal fun deviceStatusJson(
     record: JSONObject,
     batteryPercent: Int,
+    charging: Boolean,
     wifiStrength: Int,
     temperatureC: Double?,
     focusState: String? = null,
 ): JSONObject = JSONObject().apply {
     put("record", record)
     put("batteryPercent", batteryPercent)
+    put("charging", charging)
     put("wifiStrength", wifiStrength)
     put("temperatureC", temperatureC ?: JSONObject.NULL)
     put("focusState", focusState ?: JSONObject.NULL)
