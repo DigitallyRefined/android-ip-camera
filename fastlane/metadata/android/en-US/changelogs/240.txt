@@ -1,0 +1,12 @@
+## What's Changed
+**Features**
+- Person/animal/vehicle detection, privacy zones & recording automation (#224 #253)
+- Read-only view-only user access (#251)
+- Night lens that follows automatic night mode (#244)
+- Admin-only app log with process-pause detection (#259)
+- OSD background opacity control (#256)
+- TLS handshake failures logged on RTSP/ONVIF listeners (#265)
+- Dedicated ONVIF switch instead of deriving it from RTSP (#237)
+
+**Fixes**
+...
