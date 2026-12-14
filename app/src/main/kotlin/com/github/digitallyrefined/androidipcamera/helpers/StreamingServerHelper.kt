@@ -218,12 +218,6 @@ class StreamingServerHelper(
         }
     }
 
-    private data class FailedAttempt(
-        var count: Int = 0,
-        var lastAttempt: Long = 0L,
-        var blockedUntil: Long = 0L
-    )
-
     private var serverSocket: ServerSocket? = null
     private var serverJob: Job? = null
     @Volatile
@@ -239,7 +233,8 @@ class StreamingServerHelper(
     private val clients = CopyOnWriteArrayList<Client>()
     private val h264Clients = CopyOnWriteArrayList<Client>()  // raw H.264 (/h264) viewers
     private val audioClients = CopyOnWriteArrayList<Socket>()
-    private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
+    /** Only genuine failed credential checks are counted here; challenge requests are not. */
+    private val authRateLimiter = AuthRateLimiter()
     /** Cameras whose zoom details were already logged: /info.json is polled every 3-60 s by the web UI and the values never change. */
     private val zoomInfoLoggedCameraIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Throttles TLS certificate rejections: a client that does not trust the certificate retries indefinitely. */
@@ -258,11 +253,6 @@ class StreamingServerHelper(
     private var talkLastWriteAt = 0L
     @Volatile
     private var talkWatchdogStarted = false
-
-    // SECURITY: Rate limiting constants (only for unauthenticated connections)
-    private val MAX_FAILED_ATTEMPTS = 5  // 5 failed attempts allowed
-    private val BLOCK_DURATION_MS = 15 * 60 * 1000L // 15 minutes block for unauthenticated
-    private val RESET_WINDOW_MS = 10 * 60 * 1000L // 10 minutes reset window
 
     // Connection limits
     private val MAX_CONNECTION_DURATION_MS = 30 * 60 * 1000L // 30 minutes max per connection (unauthenticated)
@@ -458,44 +448,19 @@ class StreamingServerHelper(
         throw lastError ?: IOException("Failed to create server socket after retries")
     }
 
-    private fun isRateLimited(clientIp: String): Boolean {
-        val now = System.currentTimeMillis()
-        val attempt = failedAttempts.getOrPut(clientIp) { FailedAttempt() }
-
-        // Check if currently blocked
-        if (now < attempt.blockedUntil) {
-            return true
-        }
-
-        // Reset counter if outside window
-        if (now - attempt.lastAttempt > RESET_WINDOW_MS) {
-            attempt.count = 0
-        }
-
-        return false
-    }
+    private fun isRateLimited(clientIp: String): Boolean = authRateLimiter.isBlocked(clientIp)
 
     private fun recordFailedAttempt(clientIp: String) {
-        val now = System.currentTimeMillis()
-        val attempt = failedAttempts.getOrPut(clientIp) { FailedAttempt() }
-
-        // Prevent integer overflow
-        if (attempt.count < Int.MAX_VALUE - 1) {
-            attempt.count++
-        }
-        attempt.lastAttempt = now
-
-        if (attempt.count >= MAX_FAILED_ATTEMPTS) {
-            // Logged when the block starts, not on every retry it refuses: while no credentials are
-            // configured every request lands here, so a device polling every few seconds would
-            // otherwise fill the app log with this line and push out what came before.
-            val isAlreadyBlocked = now < attempt.blockedUntil
-            attempt.blockedUntil = now + BLOCK_DURATION_MS
-            if (!isAlreadyBlocked) {
-                onLog("SECURITY: IP $clientIp blocked for ${BLOCK_DURATION_MS / (60 * 1000)} minutes due to too many unauthenticated attempts")
-            }
-        }
+        if (!authRateLimiter.recordFailure(clientIp)) return
+        val blockMinutes = AuthRateLimiter.DEFAULT_BLOCK_DURATION_MS / (60 * 1000)
+        // Logged when the block starts, not on every retry it refuses: a device polling every few
+        // seconds would otherwise fill the app log with this line and push out what came before.
+        onLog(
+            "SECURITY: IP $clientIp blocked for $blockMinutes minutes due to too many failed authentication attempts"
+        )
     }
+
+    private fun clearFailedAttempts(clientIp: String) = authRateLimiter.recordSuccess(clientIp)
 
     /**
      * Starts the HTTP(S) listener (idempotent) and keeps it supervised until [stopServer] or
@@ -738,8 +703,10 @@ class StreamingServerHelper(
 
             if (enableAuth) {
                 if (username == null || password == null || username.isEmpty() || password.isEmpty()) {
-                    // CRITICAL: No valid credentials configured - reject all connections
-                    recordFailedAttempt(clientIp)
+                    // CRITICAL: No valid credentials configured - reject all connections. This is a
+                    // server configuration problem, not a credential guess, so it must not count
+                    // towards the per-IP brute-force block: doing so would keep legitimate clients
+                    // locked out for minutes after the configuration is repaired.
                     writeFixedResponse(
                         writer, outputStream, "403 Forbidden", "text/plain",
                         "SECURITY ERROR: Authentication credentials not properly configured.\r\n" +
@@ -781,19 +748,9 @@ class StreamingServerHelper(
             var isViewOnly = false
             if (enableAuth) {
                 if (authHeaderPair == null) {
-                    // Rate limiting ONLY applies to unauthenticated requests
-                    if (isRateLimited(clientIp)) {
-                        writeFixedResponse(
-                            writer, outputStream, "429 Too Many Requests", null,
-                            "Too Many Requests. Retry after 30 seconds or restart the app.\r\n",
-                            "Retry-After: 30\r\n" // Reduced to 30 seconds for unauthenticated
-                        )
-                        socket.close()
-                        onLog("SECURITY: Rate limited unauthenticated request from $clientIp")
-                        Thread.sleep(100)
-                        return
-                    }
-                    recordFailedAttempt(clientIp)
+                    // A missing Authorization header is the normal first leg of Basic auth, not a
+                    // failed attempt: browsers and media clients retry with credentials only after
+                    // this challenge. Counting it used to lock out well-behaved clients.
                     writeFixedResponse(
                         writer, outputStream, "401 Unauthorized", "text/plain",
                         "Unauthorized. Check username and password in the app settings.\r\n",
@@ -872,6 +829,9 @@ class StreamingServerHelper(
                     return
                 }
             }
+            // A valid login proves the client knows the credentials; forget earlier failures so a
+            // legitimate client is never left serving a block caused by mistyped old credentials.
+            if (enableAuth) clearFailedAttempts(clientIp)
 
             // Reject view-only callers before the route handlers: even a read-looking query on
             // `/` is a control command, and recordings/files/control endpoints are admin-only.
