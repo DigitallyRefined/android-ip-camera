@@ -10,6 +10,8 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
@@ -39,6 +41,9 @@ class CameraGlPipe(
     @Volatile private var running = true
     private val ready = CountDownLatch(1)
     private val frameAvailable = AtomicBoolean(false)
+    /** Delivers the SurfaceTexture's frame-available callbacks. Without its own looper they go to
+     *  the main thread, and the stream then stalls whenever the UI is busy (see [run]). */
+    private var frameCallbacks: HandlerThread? = null
     private val frameRateLimiter = FrameRateLimiter(targetFps)
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -131,7 +136,16 @@ class CameraGlPipe(
             // CameraX picks a resolution that doesn't match the desired output size).
             val (bufW, bufH) = if (standardBuffer) standardBufferSize() else (width to height)
             surfaceTexture = SurfaceTexture(texId).also { it.setDefaultBufferSize(bufW, bufH) }
-            surfaceTexture.setOnFrameAvailableListener { frameAvailable.set(true) }
+            // This thread has no Looper, so without a Handler Android posts every
+            // frame-available callback to the main thread. Waking the screen (wake on motion)
+            // keeps the main thread busy for 100 to 250 ms while MainActivity resumes; no
+            // callback ran in that time, so the camera's frames sat unread and every viewer and
+            // the motion clip froze. A thread of its own keeps the stream independent of the UI.
+            val callbacks = HandlerThread("CameraGlPipeFrames").apply { start() }
+            frameCallbacks = callbacks
+            surfaceTexture.setOnFrameAvailableListener(
+                { frameAvailable.set(true) }, Handler(callbacks.looper)
+            )
             inputSurface = Surface(surfaceTexture)
             ready.countDown()
             while (running) {
@@ -166,6 +180,9 @@ class CameraGlPipe(
             releaseSecondary()
             secondaryRequest.getAndSet(null)?.done?.countDown()
             releaseEgl()
+            // After the SurfaceTexture is released, so no callback is posted to a dead looper.
+            frameCallbacks?.quitSafely()
+            frameCallbacks = null
         }
     }
 
