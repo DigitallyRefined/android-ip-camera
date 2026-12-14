@@ -1615,6 +1615,7 @@ class StreamingServerHelper(
                     "contrast" to "0",
                     "mirror" to "false",
                     "fps" to "30",
+                    "fps_min" to "5",
                     StreamEncoding.PREF_BITRATE to StreamEncoding.AUTO,
                     StreamEncoding.PREF_BITRATE_MODE to StreamEncoding.MODE_VBR,
                     StreamEncoding.PREF_KEYFRAME_INTERVAL to StreamEncoding.DEFAULT_KEYFRAME_INTERVAL_SEC.toString(),
@@ -1801,6 +1802,8 @@ class StreamingServerHelper(
         val fps: String,
         /** Lowest FPS auto-exposure may fall to in low light ("fps" stays the ceiling). */
         val fpsMin: String,
+        /** Advertised CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES of the selected camera (lower..upper). */
+        val fpsRanges: List<FpsRange>,
         /** Exposure compensation range of the selected camera; null when it has none. */
         val exposureCompensation: ExposureCompensation?,
         val torch: String,
@@ -2029,9 +2032,16 @@ class StreamingServerHelper(
                 put("captureApi", settings.captureApi)
                 put("activeCaptureApi", settings.activeCaptureApi ?: JSONObject.NULL)
                 put("fps", settings.fps)
-                // Low-light behaviour: the floor of the AE target range. Without an explicit
-                // preference it equals the frame rate, i.e. the fixed-rate session of older builds.
+                // Low-light behaviour: the floor of the AE target range. A lower floor lets the
+                // driver trade frame rate for exposure time in a dark scene.
                 put("fpsMin", settings.fpsMin)
+                // AE frame-rate ranges the camera advertises, as [lower, upper] pairs, so the
+                // panel lists only what the device can actually be asked for.
+                put("fpsRanges", JSONArray().apply {
+                    settings.fpsRanges.forEach { r ->
+                        put(JSONArray().apply { put(r.lower); put(r.upper) })
+                    }
+                })
                 // Exposure compensation (EV steps), so the panel can bound its slider to what the
                 // sensor accepts instead of a hard-coded ±10 steps.
                 put("exposureCompensation", JSONObject().apply {
@@ -2415,11 +2425,10 @@ class StreamingServerHelper(
             captureApi = captureApiPref,
             activeCaptureApi = activeCaptureApi(),
             fps = fps,
-            // Unset follows the frame rate: the default must keep the fixed-rate session that
-            // existing installs already run, so only an explicit choice may slow the stream down.
-            fpsMin = (prefs.getString("stream_fps_min", null)?.toIntOrNull() ?: fpsInt)
+            fpsMin = (prefs.getString("stream_fps_min", "5")?.toIntOrNull() ?: 5)
                 .coerceIn(1, fpsInt)
                 .toString(),
+            fpsRanges = CaptureFps.advertised(context, cameraId),
             exposureCompensation = ExposureCompensation.forCamera(context, cameraId),
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),

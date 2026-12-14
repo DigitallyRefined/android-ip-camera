@@ -450,6 +450,8 @@ class StreamingService : LifecycleService() {
         private const val PREF_ECO_IDLE = "eco_idle_enabled"
         /** Lowest FPS auto-exposure may drop to in low light ("stream_fps" stays the ceiling). */
         private const val PREF_STREAM_FPS_MIN = "stream_fps_min"
+        /** Default low-light FPS floor: lets a dark scene stretch the exposure to 1/5 s. */
+        private const val DEFAULT_STREAM_FPS_MIN = 5
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -2272,17 +2274,16 @@ class StreamingService : LifecycleService() {
         (PreferenceManager.getDefaultSharedPreferences(this).getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
 
     /**
-     * Lowest frame rate auto-exposure may fall to in low light. Unset means "follow [streamFps]",
-     * which pins the AE range to the same single rate the app always requested; only an explicit
-     * choice lets the driver trade frame rate for exposure time in a dark scene. Kept at or below
-     * the main FPS so the advertised range is always sane.
+     * Lowest frame rate auto-exposure may fall to in low light. A floor equal to [streamFps] pins
+     * the AE range to a single rate (the old behaviour, 1/30 s exposure cap); a lower floor lets
+     * the driver trade frame rate for exposure time in a dark scene, which is what makes a dim
+     * room readable instead of black. Kept at or below the main FPS so the range is always sane.
      */
     private fun streamFpsMin(): Int {
-        val ceiling = streamFps()
         val stored = PreferenceManager.getDefaultSharedPreferences(this)
-            .getString(PREF_STREAM_FPS_MIN, null)
-            ?.toIntOrNull() ?: return ceiling
-        return stored.coerceIn(1, ceiling)
+            .getString(PREF_STREAM_FPS_MIN, DEFAULT_STREAM_FPS_MIN.toString())
+            ?.toIntOrNull() ?: DEFAULT_STREAM_FPS_MIN
+        return stored.coerceIn(1, streamFps())
     }
 
     private fun parseClockMinutes(value: String): Int? {
@@ -4921,8 +4922,8 @@ class StreamingService : LifecycleService() {
             }
             "fps_min" -> {
                 // The AE target range is baked into the use cases when the camera binds, so a new
-                // floor needs a rebind. Stored clamped to the current ceiling; the value is coarse,
-                // so a restart is cheap.
+                // floor needs a rebind. Stored clamped to the current ceiling; the value is
+                // coarse, so a restart is cheap.
                 val ceiling = streamFps()
                 val requested = value.trim().toIntOrNull()?.coerceIn(1, 60) ?: return
                 val fps = requested.coerceAtMost(ceiling)

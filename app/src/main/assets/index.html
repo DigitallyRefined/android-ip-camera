@@ -1073,11 +1073,11 @@
             <details id="advancedStreamSection" class="advanced-stream">
               <summary data-i18n="stream.advanced"></summary>
 
-              <label for="fpsMin"><span data-i18n="stream.minFrameRate"></span> <span class='val-badge' id='fpsMinVal'></span></label>
+              <label for="fpsMin"><span data-i18n="camera.minFrameRate"></span> <span class='val-badge' id='fpsMinVal'></span></label>
               <select id="fpsMin" data-control="fps_min" data-fmt="suffix" data-suffix=" fps" data-badge="fpsMinVal"
                 style="margin-bottom: 6px"></select>
               <div class="hint" id="fpsMinHint" style="margin: 0 0 16px; font-size: 12px; color: #ccc"
-                data-i18n="stream.minFrameRateHint"></div>
+                data-i18n="camera.minFrameRateHint"></div>
 
               <label for="streamBitrate" data-i18n="stream.targetBitrate"></label>
               <select id="streamBitrate" data-control="stream_bitrate" style="margin-bottom: 6px">
@@ -4081,8 +4081,8 @@
       'night_', 'auto_night_', 'osd_', 'stream_', 'onvif_',
     ];
     const GLOBAL_CONTROL_PARAMS = new Set([
-      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'fps_min', 'notify_on_motion',
-      'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
+      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'fps_min',
+      'notify_on_motion', 'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
     ]);
 
     // Exposure compensation arrives as a step index; the slider badge shows the EV shift, and its
@@ -4358,6 +4358,8 @@
         if (timer) { clearTimeout(timer); timer = null; }
         pendingValue = null;
         try { dispatchValue(el.value); } catch (_) { /* swallow */ }
+        // The FPS floor choices are AE ranges of the camera's ceiling, which is this fps.
+        if (param === 'fps') { try { populateFpsMinOptions(serverFpsMin); } catch (_) { } }
       });
 
       if (badge) badge.innerText = formatControlValue(el);
@@ -4392,23 +4394,64 @@
       }
     }
 
-    // Lowest frame rate the stream may fall to in low light. The options are built here because
-    // their labels are localised ("5 fps"), which a static option list cannot express; they are
-    // rebuilt whenever a translation arrives or the language changes, keeping an appended
-    // non-standard value (e.g. a 24 fps frame rate) selected.
-    function populateFpsMinOptions() {
+    // AE frame-rate ranges the camera advertises, as [lower, upper] pairs from
+    // settings.fpsRanges in /info.json. Empty on an older server or an unreadable camera.
+    let advertisedFpsRanges = [];
+    // Last fpsMin the server reported; the floor picks the AE range and is clamped to `fps`.
+    let serverFpsMin = null;
+
+    // Lowest floor >= floor among the ranges with the stream ceiling, otherwise the containing
+    // range with the highest floor. Mirrors CaptureFps.select() on the server.
+    function effectiveFpsFloor(fps, floor) {
+      const ceiling = advertisedFpsRanges.filter(r => r[1] === fps && r[0] >= floor);
+      if (ceiling.length) return ceiling.reduce((a, b) => (b[0] < a[0] ? b : a))[0];
+      const containing = advertisedFpsRanges.filter(r => fps >= r[0] && fps <= r[1]);
+      if (containing.length) return containing.reduce((a, b) => (b[0] > a[0] ? b : a))[0];
+      return null;
+    }
+
+    // The low-light FPS floor lists the AE ranges the camera advertises as "max/min" pairs
+    // (e.g. 30/5) instead of a fixed list of floors the camera may not even offer. Falls back to
+    // the plain floor values when the server does not report any ranges. The labels are built
+    // here (not in static HTML) so they follow the language.
+    function populateFpsMinOptions(desiredFloor) {
       const sel = getElById('fpsMin');
       if (!sel) return;
-      const current = sel.value;
-      const values = [5, 10, 15, 20, 30];
+      const fpsEl = getElById('fps');
+      const fps = parseInt(fpsEl && fpsEl.value, 10) || serverStreamInfo.fps || 30;
+      let pairs = advertisedFpsRanges.filter(r => r[1] === fps && r[0] >= 1 && r[0] <= r[1]);
+      if (!pairs.length) pairs = advertisedFpsRanges.filter(r => fps >= r[0] && fps <= r[1]);
+      pairs = pairs.slice().sort((a, b) => a[0] - b[0]);
+      let wanted = desiredFloor !== undefined && desiredFloor !== null ? String(desiredFloor) : sel.value;
       sel.textContent = '';
-      values.forEach(value => {
-        const opt = document.createElement('option');
-        opt.value = String(value);
-        opt.textContent = t('unit.fps', { value });
-        sel.appendChild(opt);
-      });
-      if (current) ensureSelectOption(sel, current, v => t('unit.fps', { value: v }));
+      if (pairs.length) {
+        pairs.forEach(r => {
+          const opt = document.createElement('option');
+          opt.value = String(r[0]);
+          opt.textContent = t('camera.fpsRangeOption', { max: r[1], min: r[0] });
+          sel.appendChild(opt);
+        });
+        // A stored floor the camera cannot offer (e.g. 10 on a [5,30]/[30,30] camera) is shown
+        // as the range the server actually picks for it.
+        if (!Array.from(sel.options).some(o => o.value === wanted)) {
+          const lo = effectiveFpsFloor(fps, parseInt(wanted, 10) || fps);
+          if (lo !== null) wanted = String(lo);
+        }
+      } else {
+        [5, 10, 15, 20, 30].forEach(value => {
+          const opt = document.createElement('option');
+          opt.value = String(value);
+          opt.textContent = t('unit.fps', { value });
+          sel.appendChild(opt);
+        });
+      }
+      if (wanted) sel.value = wanted;
+      // The generic data-control pass skips fps_min (its values are pair floors), so the badge
+      // is refreshed here.
+      if (sel.dataset.badge) {
+        const badge = getElById(sel.dataset.badge);
+        if (badge) badge.textContent = formatControlValue(sel);
+      }
     }
 
     populateFpsMinOptions();
@@ -5756,14 +5799,20 @@
       // carry night-mode exposure fields inside the `nightMode` object.
       if (exposure && settings.exposure != null && typeof settings.exposure !== 'object') {
         exposure.value = settings.exposure;
+        if (exposureVal) exposureVal.textContent = formatControlValue(exposure);
       }
       // Range/step of the compensation slider for the selected camera. It is a global setting, so
       // a per-camera lensSettings pass leaves it alone.
       applyExposureCapabilities(settings.exposureCompensation);
-      if (exposure && exposureVal && exposureCompensationSupported) {
-        exposureVal.textContent = formatControlValue(exposure);
+      // The low-light floor lists the AE ranges the camera advertises; a server that does not
+      // report them falls back to the plain floor values.
+      if (settings.fpsRanges !== undefined && settings.fpsRanges !== null) {
+        advertisedFpsRanges = Array.isArray(settings.fpsRanges) ? settings.fpsRanges : [];
+        if (settings.fpsMin !== undefined && settings.fpsMin !== null) serverFpsMin = String(settings.fpsMin);
+        populateFpsMinOptions(serverFpsMin);
+      } else if (settings.fpsMin !== undefined && settings.fpsMin !== null) {
+        ensureSelectOption(getElById('fpsMin'), settings.fpsMin, v => t('unit.fps', { value: v }));
       }
-      ensureSelectOption(getElById('fpsMin'), settings.fpsMin, v => t('unit.fps', { value: v }));
       // Focus lock is per camera and only present in cameras[].lensSettings. A locked camera has
       // its manual distance cleared server-side, so the slider falls back to Auto underneath.
       if (settings.focusLock !== undefined && settings.focusLock !== null) {
@@ -5832,6 +5881,9 @@
       document.querySelectorAll('[data-control]').forEach(el => {
         const param = el.dataset.control;
         if (!param) return;
+        // fps_min is owned by populateFpsMinOptions(): its options are AE range pairs, so the
+        // raw floor value may not be an option (the effective range is selected there instead).
+        if (param === 'fps_min') return;
         const key = toCamel(param);
         const serverVal = settings[key];
         // A retention set through the API may not be one of the presets: show it anyway.

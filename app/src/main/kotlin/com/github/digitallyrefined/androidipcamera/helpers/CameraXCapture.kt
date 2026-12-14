@@ -373,6 +373,17 @@ class CameraXCapture(
             Log.e(TAG, "bindToLifecycle failed after ${candidates.size} combinations: ${lastException?.message}")
             throw lastException ?: IllegalStateException("Could not bind the camera")
         }
+        // The bound camera is the authority on exposure compensation: it can narrow the range the sensor advertises. Refresh the cached range so
+        // a stored EV index is clamped to what this session actually accepts.
+        camera?.cameraInfo?.exposureState?.let { state ->
+            val range = state.exposureCompensationRange
+            val step = state.exposureCompensationStep
+            if (state.isExposureCompensationSupported) {
+                ExposureCompensation.of(range.lower, range.upper, step.numerator, step.denominator)
+                    ?.let { deviceExposure = it }
+            }
+            Log.i(TAG, "exposure state supported=${state.isExposureCompensationSupported} range=$range step=$step")
+        }
         encoderSurfaceBound = bound.encoder && encoderUseCase != null
         if (encoderUseCase != null && !bound.encoder) {
             Log.w(TAG, "Could not keep the H.264 encoder surface; using software YUV encoding")

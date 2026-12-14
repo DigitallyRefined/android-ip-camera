@@ -1,5 +1,9 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+
 /** An advertised camera capture-FPS range in whole frames per second. */
 data class FpsRange(val lower: Int, val upper: Int)
 
@@ -43,7 +47,7 @@ object CaptureFps {
      *  1. a range with exactly the [target] ceiling whose floor is still >= [minFps], preferring
      *     the lowest such floor (the most exposure headroom the user allowed);
      *  2. otherwise any range containing [target], preferring the one that violates the floor the
-     *     least (highest floor), then the tightest ceiling;
+     *     least (highest floor) — some HALs only advertise a single wide range;
      *  3. otherwise the plain tight [select] result.
      *
      * [minFps] at or above [target] means "never slow down" and returns [select].
@@ -57,12 +61,31 @@ object CaptureFps {
         valid.filter { it.upper == target && it.lower >= minFps }
             .minWithOrNull(compareBy({ it.lower }, { it.upper }))
             ?.let { return it }
-        // Every remaining candidate contains the target but no exact-ceiling range respects the
-        // floor (some HALs only advertise one wide range). Pick the highest floor, i.e. the range
-        // closest to the requested floor, and only then the tightest ceiling.
         valid.filter { target in it.lower..it.upper }
-            .maxWithOrNull(compareBy({ it.lower }, { -it.upper }))
+            .maxWithOrNull(compareBy({ it.lower }, { it.upper }))
             ?.let { return it }
         return select(valid, target)
+    }
+
+    /** Drops invalid and duplicate ranges and sorts them by ceiling then floor, so the web panel
+     *  can list the supported pairs in a stable order ("30/5", "30/30", …). */
+    fun sanitize(ranges: List<FpsRange>): List<FpsRange> = ranges
+        .filter { it.lower > 0 && it.upper >= it.lower }
+        .distinct()
+        .sortedWith(compareBy({ it.upper }, { it.lower }))
+
+    /**
+     * The ranges the selected camera advertises in
+     * [CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES], sanitised; empty when the
+     * camera cannot be read or advertises none (e.g. a Camera1-only device).
+     */
+    fun advertised(context: Context, cameraId: String?): List<FpsRange> = try {
+        val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val advertised = NightMode.characteristics(cm, cameraId)
+            ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.map { FpsRange(it.lower, it.upper) }
+        if (advertised == null) emptyList() else sanitize(advertised)
+    } catch (_: Exception) {
+        emptyList()
     }
 }
