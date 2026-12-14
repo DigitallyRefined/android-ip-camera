@@ -3887,7 +3887,18 @@ class StreamingService : LifecycleService() {
             p.contains("zoom_$phys") -> p.getString("zoom_$phys", null)
             else -> null
         }
-        zoom?.toFloatOrNull()?.let { b.setZoom(it) }
+        // A persisted value can predate a lens switch, come from an older build, or lie outside the
+        // range this camera actually reports. Clamp it so setZoomRatio is not retried against a
+        // range the HAL will always reject, and persist the corrected value for the next start.
+        zoom?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f }?.let { requested ->
+            val applied = b.zoomRange()?.clamp(requested) ?: requested
+            if (applied != requested) {
+                val zStr = String.format(Locale.US, "%.1f", applied)
+                p.edit { putString("zoom_$id", zStr) }
+                if (phys.isNotBlank() && phys != id) p.edit { putString("zoom_$phys", zStr) }
+            }
+            b.setZoom(applied)
+        }
 
         val focus = when {
             p.contains("focus_$id") -> p.getString("focus_$id", null)
@@ -4842,7 +4853,11 @@ class StreamingService : LifecycleService() {
                 launchMain { backend?.setExposure(ev) }
             }
             "zoom" -> {
-                val z = value.toFloatOrNull() ?: return
+                val requested = value.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return
+                // A direct HTTP request must obey the active camera's real range just like the
+                // slider. If the backend is not bound yet, keep the valid positive value;
+                // applyStored() clamps it once the camera reports its range.
+                val z = backend?.zoomRange()?.clamp(requested) ?: requested
                 val zStr = String.format(Locale.US, "%.1f", z)
                 prefs.edit { putString("zoom_$id", zStr) }
                 if (physicalId.isNotBlank() && physicalId != id) prefs.edit { putString("zoom_$physicalId", zStr) }

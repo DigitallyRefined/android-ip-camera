@@ -74,7 +74,8 @@ class CameraXCapture(
         private set
 
     private var provider: ProcessCameraProvider? = null
-    private var camera: androidx.camera.core.Camera? = null
+    // Read by zoomRange() from the HTTP thread; written on main when the session binds/tears down.
+    @Volatile private var camera: androidx.camera.core.Camera? = null
     private var imageCapture: ImageCapture? = null
     // Always co-bound with the stream so a still snaps straight from the bound use case (no rebind).
     private var boundSelector: CameraSelector? = null
@@ -545,6 +546,9 @@ class CameraXCapture(
     }
     override fun setExposure(ev: Int) { exposureIndex = ev; try { camera?.cameraControl?.setExposureCompensationIndex(ev) } catch (_: Exception) {} }
     override fun setZoom(ratio: Float) { zoomRatio = ratio; applyZoomWithRetry(ratio) }
+    override fun zoomRange(): ZoomRange? = try {
+        camera?.cameraInfo?.zoomState?.value?.let { ZoomRange.from(it.minZoomRatio, it.maxZoomRatio) }
+    } catch (_: Exception) { null }
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun triggerAutoFocus() {
         focusGeneration++

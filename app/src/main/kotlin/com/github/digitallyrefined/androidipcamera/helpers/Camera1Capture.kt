@@ -70,12 +70,21 @@ class Camera1Capture private constructor(
     @Volatile private var focusRestoreAttempts = 0
     @Volatile private var focusStatus = "idle"
     @Volatile private var lastFocusMode = "unknown"
+    /**
+     * Zoom-ratio bounds read from Camera.parameters on the Camera1 worker (the constructor and
+     * [startPreview] both run there). Cached so the HTTP thread's [zoomRange] getter never touches
+     * the camera HAL off-thread; [ZoomRange] itself is immutable.
+     */
+    @Volatile private var cachedZoomRange: ZoomRange? = null
     /** Snapshot completions waiting for the restart focus scan to finish. Main thread only. */
     private val focusRestoreWaiters = mutableListOf<() -> Unit>()
     /** This lens can only drive the flash if the HAL advertises FLASH_MODE_TORCH. */
     override val hasFlashUnit: Boolean
 
     init {
+        // Runs on the Camera1 worker (see [open]), as does startPreview below, so parameters are
+        // not read from the control/HTTP threads.
+        cacheZoomRange(camera.parameters)
         camera.parameters.supportedPreviewSizes?.let { sizes ->
             val pick = sizes.firstOrNull { it.width == targetW && it.height == targetH }
                 ?: sizes.minByOrNull { abs(it.width * it.height - targetW * targetH) }
@@ -103,6 +112,7 @@ class Camera1Capture private constructor(
     private fun startPreview(st: SurfaceTexture, fps: Int, onFrame: ((ByteArray) -> Unit)?) {
         requestedFps = fps
         val p = camera.parameters
+        cacheZoomRange(p)
         p.setRecordingHint(true)                         // video mode → enables concurrent video snapshot
         p.setPreviewSize(chosenW, chosenH)
         p.supportedPreviewFpsRange?.let { ranges ->
@@ -346,6 +356,17 @@ class Camera1Capture private constructor(
         if (p.isZoomSupported) {
             val want = (ratio * 100).toInt(); val r = p.zoomRatios
             if (r != null) p.zoom = r.indices.minByOrNull { abs(r[it] - want) } ?: 0
+        }
+    }
+    override fun zoomRange(): ZoomRange? = cachedZoomRange
+
+    /** caches the ratio range from a parameters snapshot; Camera1 worker thread only. */
+    private fun cacheZoomRange(p: Camera.Parameters) {
+        cachedZoomRange = try {
+            val ratios = p.zoomRatios
+            if (ratios.isNullOrEmpty()) null else ZoomRange.from(ratios.first() / 100f, ratios.last() / 100f)
+        } catch (_: Exception) {
+            null
         }
     }
     /** Robust AF: continuous mode ignores autoFocus(), so switch to AUTO, scan, then restore continuous. */
