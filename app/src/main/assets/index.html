@@ -802,13 +802,17 @@
             <label for="focusDistance"><span data-i18n="camera.focus"></span> <span class='val-badge' id='focusVal' data-i18n="camera.focusAuto"></span></label>
             <input id="focusDistance" type='range' min='-0.05' max='1.0' step='0.05' value='-1'
               data-control='focus_distance' data-badge='focusVal' data-fmt='focus' style='margin-bottom:10px'>
-            <label id="focusLockRow"
-              style="display:flex; align-items:center; gap:6px; margin:0 0 8px; font-size:13px; color:#ccc; cursor:pointer;">
-              <input type="checkbox" id="focusLockCheckbox"
-                style="margin:0; accent-color:#007AFF;"
-                onchange="setFocusLock(this.checked)">
-              <span data-i18n="camera.lockFocus"></span>
-            </label>
+            <div id="focusActionsRow" style="display:flex; align-items:center; gap:8px; margin:0 0 8px;">
+              <label id="focusLockRow"
+                style="flex:1 1 0; min-width:0; display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:#ccc; cursor:pointer;">
+                <input type="checkbox" id="focusLockCheckbox"
+                  style="margin:0; accent-color:#007AFF;"
+                  onchange="setFocusLock(this.checked)">
+                <span data-i18n="camera.lockFocus"></span>
+              </label>
+              <button id="refocusBtn" class="btn btn-action" style="flex:1 1 0; width:0; min-width:0; margin:0;"
+                onclick="refocusNow()" data-i18n="camera.refocusNow"></button>
+            </div>
             <div id="focusHint" class="hint" style="display:none; margin:0 0 18px; font-size:12px; color:#ccc"></div>
 
             <label for="exposure"><span data-i18n="camera.exposure"></span> <span class='val-badge' id='exposureVal'>0</span></label>
@@ -4163,8 +4167,14 @@
       const manual = focusManualSelected();
       const cb = getElById('focusLockCheckbox');
       const row = getElById('focusLockRow');
+      const actions = getElById('focusActionsRow');
+      const refocus = getElById('refocusBtn');
+      if (actions) actions.style.display = focusLockSupported ? 'flex' : 'none';
+      // Re-focus is only useful to recover a lock whose restore scan failed. Continuous AF is
+      // already running when unlocked, and a manual distance is already fixed; showing it there
+      // would either duplicate AF or clear the backend override while the slider still says manual.
+      if (refocus) refocus.style.display = (focusLockSupported && focusLocked && !manual) ? '' : 'none';
       if (row) {
-        row.style.display = focusLockSupported ? '' : 'none';
         row.style.opacity = '1';
         row.style.cursor = 'pointer';
       }
@@ -4207,6 +4217,13 @@
       sendControl('focus_lock', 'true');
       // Refresh so the server-confirmed lock state (and cleared distance) is shown.
       scheduleDeviceInfoRefresh(600);
+    }
+
+    function refocusNow() {
+      // On legacy cameras a restore scan can fail once while the same hardware can focus with
+      // continuous AF. This asks the server for one fresh scan without toggling Lock Focus off/on.
+      sendControl('focus_refocus', '1');
+      scheduleDeviceInfoRefresh(1500);
     }
 
     function bindControl(el) {
@@ -5997,13 +6014,46 @@
     }
 
     let snapTimerId = null;
-    let snapWin = null;
+    let snapshotUrl = null;
+
+    function showSnapshot() {
+      const viewer = getElById('snapshotViewer');
+      const img = getElById('snapshotImage');
+      // Keep the stream tab active: opening /video/snapshot in a new tab pauses this stream,
+      // which used to restart the camera (and lose focus) just to show a still.
+      if (!viewer || !img) {
+        window.open('/video/snapshot', '_blank');
+        return;
+      }
+      fetch('/video/snapshot', { cache: 'no-store' })
+        .then(r => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.blob();
+        })
+        .then(blob => {
+          if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
+          snapshotUrl = URL.createObjectURL(blob);
+          img.src = snapshotUrl;
+          const download = getElById('snapshotDownload');
+          if (download) download.href = snapshotUrl;
+          viewer.style.display = 'flex';
+        })
+        .catch(err => alert(t('snapshot.error', { error: err.message || err })));
+    }
+
+    function closeSnapshotViewer() {
+      const viewer = getElById('snapshotViewer');
+      if (viewer) viewer.style.display = 'none';
+    }
+
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closeSnapshotViewer();
+    });
 
     function takeSnapshot() {
       if (snapTimerId) {
         clearInterval(snapTimerId);
         snapTimerId = null;
-        snapWin = null;
         resetSnapButton();
         return;
       }
@@ -6016,25 +6066,19 @@
         setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
         btn.style.background = '#d32f2f';
         btn.style.borderColor = '#b71c1c';
-        snapWin = window.open('', '_blank');
         snapTimerId = setInterval(() => {
           remaining--;
           if (remaining <= 0) {
             clearInterval(snapTimerId);
             snapTimerId = null;
-            if (snapWin) {
-              try { snapWin.location.href = '/video/snapshot'; } catch (_) { window.open('/video/snapshot', '_blank'); }
-              snapWin = null;
-            } else {
-              window.open('/video/snapshot', '_blank');
-            }
+            showSnapshot();
             resetSnapButton();
           } else {
             setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
           }
         }, 1000);
       } else {
-        window.open('/video/snapshot', '_blank');
+        showSnapshot();
       }
     }
 
@@ -6245,6 +6289,22 @@
 
     applyViewOnlyMode();
   </script>
+  <div id="snapshotViewer" role="dialog" aria-modal="true"
+    style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(0,0,0,.88);
+           align-items:center; justify-content:center; padding:20px; box-sizing:border-box;"
+    onclick="closeSnapshotViewer()">
+    <div style="display:flex; flex-direction:column; align-items:center; gap:12px; max-width:100%; max-height:100%;"
+      onclick="event.stopPropagation()">
+      <img id="snapshotImage" alt=""
+        style="max-width:100%; max-height:calc(100vh - 100px); object-fit:contain; box-shadow:0 6px 28px rgba(0,0,0,.8);">
+      <div style="display:flex; gap:12px; align-items:center;">
+        <a id="snapshotDownload" class="btn btn-action" style="margin:0; text-decoration:none;"
+          download="snapshot.jpg" data-i18n="camera.downloadSnapshot"></a>
+        <button class="btn btn-action" style="margin:0;" onclick="closeSnapshotViewer()"
+          data-i18n="camera.closeSnapshot"></button>
+      </div>
+    </div>
+  </div>
 </body>
 
 </html>

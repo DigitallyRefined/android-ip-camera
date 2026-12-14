@@ -198,6 +198,8 @@ class StreamingServerHelper(
     private val nightProfileLiveVideo: () -> Boolean = { false },
     /** API 33+ flash strength ceiling for the selected camera, or null when unsupported. */
     private val torchStrengthMaxLevel: () -> Int? = { null },
+    /** Live focus-control state of the running backend, for diagnostics. */
+    private val runtimeFocus: () -> String? = { null },
     /** Live camera/recording state owned by the service; the HTTP viewer counts stay in this helper. */
     private val liveStatus: () -> LiveStatus = { LiveStatus() },
     private val onStreamingEnabledChanged: (Boolean) -> Unit = {}
@@ -1974,6 +1976,8 @@ class StreamingServerHelper(
         /** Recording state shared with the `/record/status` endpoint. */
         val recordStatus: JSONObject,
         val perCameraSettings: Map<String, Map<String, String>> = emptyMap(),
+        /** Live focus-control state of the running backend, for diagnostics. */
+        val runtimeFocus: String? = null,
         /** True when the request authenticated with the view-only account. */
         val viewOnly: Boolean = false,
     ) {
@@ -2034,7 +2038,13 @@ class StreamingServerHelper(
                     })
                 }
             })
-            put("status", deviceStatusJson(recordStatus, batteryPercent, wifiStrength, temperatureC))
+            put("status", deviceStatusJson(
+                recordStatus,
+                batteryPercent,
+                wifiStrength,
+                temperatureC,
+                runtimeFocus,
+            ))
             put("settings", JSONObject().apply {
                 // Keep global stream-level settings here; per-camera lens settings are exposed
                 // under `cameras[].lensSettings` and should be used by the UI.
@@ -2320,6 +2330,7 @@ class StreamingServerHelper(
             settings = getStreamSettings(cameraList),
             recordStatus = onRecordStatus(),
             perCameraSettings = perCamera,
+            runtimeFocus = runtimeFocus(),
             viewOnly = viewOnly,
         )
     }

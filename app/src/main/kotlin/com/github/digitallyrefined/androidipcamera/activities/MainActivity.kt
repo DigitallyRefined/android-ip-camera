@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var openTunnelPollJob: Job? = null
     private lateinit var backGestureCallback: OnBackPressedCallback
     private lateinit var sponsorButton: ImageButton
+    private lateinit var focusLockButton: ImageButton
     private var isFullscreen = false
     private var hideZoomIndicatorJob: Job? = null
     private var pinchZoomRatio = 1.0f
@@ -121,6 +122,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             showNoClientMessage(!hasClients)
+            updateFocusLockButton()
             updateOpenTunnelText()
             maybePromptFullScreenIntentPermission()
         }
@@ -129,6 +131,7 @@ class MainActivity : AppCompatActivity() {
             clearServiceCallbacks()
             isBound = false
             streamingService = null
+            updateFocusLockButton()
         }
     }
 
@@ -228,6 +231,10 @@ class MainActivity : AppCompatActivity() {
         }
         updateSponsorButtonVisibility()
 
+        focusLockButton = findViewById(R.id.focusLockButton)
+        focusLockButton.setOnClickListener { toggleFocusLock() }
+        updateFocusLockButton()
+
         findViewById<ImageButton>(R.id.switchCameraButton).setOnClickListener { anchor ->
             showCameraPickerMenu(anchor)
         }
@@ -316,6 +323,7 @@ class MainActivity : AppCompatActivity() {
         menu.setOnMenuItemClickListener { item ->
             val selected = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
             service.selectCameraById(selected.first)
+            updateFocusLockButton()
             true
         }
         menu.show()
@@ -440,6 +448,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Refresh the IP address text in case the port was changed in settings
         updateIpAddressText()
+        updateFocusLockButton()
         updateOpenTunnelText()
         startOpenTunnelPolling()
         checkNotificationChannelEnabled()
@@ -802,6 +811,28 @@ class MainActivity : AppCompatActivity() {
         return "unknown"
     }
 
+    /** Toggle the current camera's focus lock from the on-phone preview. */
+    private fun toggleFocusLock() {
+        val service = streamingService ?: return
+        val next = !service.isFocusLocked()
+        service.setFocusLock(next)
+        updateFocusLockButton()
+        Toast.makeText(
+            applicationContext,
+            getString(if (next) R.string.focus_locked else R.string.focus_unlocked),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    /** Show whether the current camera's focus is locked, matching the web UI's checkbox. */
+    private fun updateFocusLockButton() {
+        if (!::focusLockButton.isInitialized) return
+        val locked = streamingService?.isFocusLocked() == true
+        focusLockButton.setImageResource(
+            if (locked) R.drawable.ic_focus_lock else R.drawable.ic_focus_unlock
+        )
+    }
+
     private fun hideShowPreview() {
         val viewFinder = viewBinding.viewFinder
         val rootView = viewBinding.root
@@ -825,6 +856,7 @@ class MainActivity : AppCompatActivity() {
             switchCameraButton.visibility = View.GONE
             settingsButton.visibility = View.GONE
             noClientMessage.visibility = View.GONE
+            focusLockButton.visibility = View.GONE
             hidePreviewButton.visibility = View.GONE
             helpButton.visibility = View.GONE
             exitButton.visibility = View.GONE
@@ -855,6 +887,7 @@ class MainActivity : AppCompatActivity() {
             val hasClients = streamingService?.hasActiveClients() == true
 
             switchCameraButton.visibility = if (hasClients) View.GONE else View.VISIBLE
+            focusLockButton.visibility = if (hasClients) View.GONE else View.VISIBLE
             viewFinder.visibility = if (hasClients) View.INVISIBLE else View.VISIBLE
             noClientMessage.visibility = if (hasClients) View.VISIBLE else View.GONE
             noClientMessage.text = if (hasClients) getString(R.string.streaming_active) else ""
@@ -881,10 +914,12 @@ class MainActivity : AppCompatActivity() {
     private fun showNoClientMessage(show: Boolean) {
         val rootView = viewBinding.root
         val switchCameraButton = findViewById<ImageButton>(R.id.switchCameraButton)
+        val focusLockButton = findViewById<ImageButton>(R.id.focusLockButton)
         if (show) {
             noClientMessage.visibility = View.GONE
             if (!userHiddenPreview) {
                 switchCameraButton.visibility = View.VISIBLE
+                focusLockButton.visibility = View.VISIBLE
                 viewBinding.viewFinder.visibility = View.VISIBLE
                 rootView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
             }
@@ -896,6 +931,8 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             switchCameraButton.visibility = View.GONE
+            // Like lens selection, locking focus only applies to the idle phone preview.
+            focusLockButton.visibility = View.GONE
             noClientMessage.text = getString(R.string.streaming_active)
             noClientMessage.compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
             noClientMessage.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_streaming_dot, 0, 0, 0)

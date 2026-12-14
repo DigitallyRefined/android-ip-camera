@@ -28,6 +28,8 @@ class Camera1Capture private constructor(
     targetH: Int,
     /** Called on a Camera1 error (e.g. the HAL evicting this client) so the service can reopen it. */
     private val onError: ((Int) -> Unit)? = null,
+    /** Receives focus-state transitions for the in-app diagnostic log. */
+    private val onFocusEvent: ((String) -> Unit)? = null,
 ) : CaptureBackend {
     private val camera: Camera = openWithRetry(cameraId)
     var chosenW = targetW; private set
@@ -66,6 +68,8 @@ class Camera1Capture private constructor(
     /** A restart lock is re-acquiring focus; snapshots must wait for that scan before capturing. */
     @Volatile private var focusRestorePending = false
     @Volatile private var focusRestoreAttempts = 0
+    @Volatile private var focusStatus = "idle"
+    @Volatile private var lastFocusMode = "unknown"
     /** Snapshot completions waiting for the restart focus scan to finish. Main thread only. */
     private val focusRestoreWaiters = mutableListOf<() -> Unit>()
     /** This lens can only drive the flash if the HAL advertises FLASH_MODE_TORCH. */
@@ -127,6 +131,7 @@ class Camera1Capture private constructor(
         p.setRotation(0)
         try { p.set("jpeg-quality", "95") } catch (_: Exception) {}
         camera.parameters = p
+        lastFocusMode = p.focusMode
         camera.setPreviewTexture(st)
         // Installed before the preview starts, so the HAL configures its streams once. The first
         // callback buffer added to a running preview reconfigures them, as slow as a start on some HALs.
@@ -350,11 +355,14 @@ class Camera1Capture private constructor(
         manualFocusDistance = null
         focusRestorePending = false
         focusRestoreAttempts = 0
+        focusStatus = "autofocus"
         notifyFocusWaiters()
+        focusEvent("autofocus scan")
         try {
             val p = camera.parameters
             if (p.supportedFocusModes?.contains(Camera.Parameters.FOCUS_MODE_AUTO) == true) {
                 p.focusMode = Camera.Parameters.FOCUS_MODE_AUTO; camera.parameters = p
+                lastFocusMode = p.focusMode
             }
             camera.cancelAutoFocus()
             camera.autoFocus { _, c ->
@@ -365,6 +373,17 @@ class Camera1Capture private constructor(
                 } catch (_: Exception) {}
             }
         } catch (e: Exception) { Log.e(TAG, "AF: ${e.message}") }
+    }
+
+    override fun refocusAndHold() {
+        if (!focusLocked) {
+            triggerAutoFocus()
+            return
+        }
+        focusRestoreAttempts = 0
+        focusStatus = "manual re-focus"
+        focusEvent("manual re-focus and hold requested")
+        startFocusRestore()
     }
 
     /**
@@ -383,6 +402,9 @@ class Camera1Capture private constructor(
         if (distance < 0f) {
             listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)
                 .firstOrNull { modes?.contains(it) == true }?.let { p.focusMode = it }
+            focusStatus = "autofocus"
+            lastFocusMode = p.focusMode
+            focusEvent("manual focus cleared; continuous autofocus")
         } else {
             val mode = when {
                 distance <= 0.05f && modes?.contains(Camera.Parameters.FOCUS_MODE_INFINITY) == true ->
@@ -394,7 +416,9 @@ class Camera1Capture private constructor(
                 else -> null
             }
             mode?.let { p.focusMode = it }
-            Log.i(TAG, "manual focus $distance -> mode ${p.focusMode}")
+            focusStatus = "manual $distance -> ${p.focusMode}"
+            lastFocusMode = p.focusMode
+            focusEvent("manual focus $distance -> mode ${p.focusMode}")
         }
     }
 
@@ -420,7 +444,9 @@ class Camera1Capture private constructor(
             listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)
                 .firstOrNull { modes?.contains(it) == true }?.let { p.focusMode = it }
         }
-        Log.i(TAG, "focus lock $locked -> mode ${p.focusMode}")
+        focusStatus = if (locked) "locked at current position (${p.focusMode})" else "autofocus (${p.focusMode})"
+        lastFocusMode = p.focusMode
+        focusEvent("focus ${if (locked) "locked" else "unlocked"} -> mode ${p.focusMode}")
     }
 
     /** Current optimal focus distance in dioptres, when the HAL reports one. */
@@ -438,6 +464,11 @@ class Camera1Capture private constructor(
         } catch (_: Exception) { null }
     }
 
+    override fun focusState(): String {
+        return "af=$lastFocusMode locked=$focusLocked restore=$focusRestorePending status=$focusStatus " +
+            "manual=${formatDistance(manualFocusDistance)} attempts=$focusRestoreAttempts"
+    }
+
     /**
      * Camera1 cannot set a focus distance, so restoring a saved lock means running one AF scan on
      * the new session and then holding the result. The old code only switched to AUTO, which froze
@@ -449,7 +480,8 @@ class Camera1Capture private constructor(
         manualFocusDistance = null
         focusRestorePending = true
         focusRestoreAttempts = 0
-        Log.i(TAG, "restore focus lock (saved ${distance ?: "unknown"} D)")
+        focusStatus = "restore: scanning"
+        focusEvent("restore focus lock requested (saved ${formatDistance(distance)})")
         startFocusRestore()
     }
 
@@ -466,6 +498,7 @@ class Camera1Capture private constructor(
                 if (p.focusMode != Camera.Parameters.FOCUS_MODE_AUTO) {
                     p.focusMode = Camera.Parameters.FOCUS_MODE_AUTO
                     camera.parameters = p
+                    lastFocusMode = p.focusMode
                 }
                 // Do not cancelAutoFocus() first: it resets the lens to its default. In AUTO mode
                 // autoFocus() performs one scan and the lens then stays where that scan left it.
@@ -473,7 +506,7 @@ class Camera1Capture private constructor(
                 // Some HALs never call back; retry rather than leaving the lens mid-scan forever.
                 Handler(Looper.getMainLooper()).postDelayed({
                     if (focusRestorePending && focusLocked && !stopped) {
-                        Log.w(TAG, "focus restore AF timed out")
+                        focusEvent("focus restore AF timed out")
                         onFocusRestoreResult(false)
                     }
                 }, 5000)
@@ -486,11 +519,14 @@ class Camera1Capture private constructor(
                 ).firstOrNull { modes?.contains(it) == true }?.let { p.focusMode = it }
                 camera.parameters = p
                 focusRestorePending = false
-                Log.i(TAG, "focus restore using fixed mode ${p.focusMode}")
+                lastFocusMode = p.focusMode
+                focusStatus = "held using ${p.focusMode}"
+                focusEvent("focus restore using fixed mode ${p.focusMode}")
                 notifyFocusWaiters()
             }
         } catch (e: Exception) {
             Log.w(TAG, "focus restore: ${e.message}")
+            focusEvent("focus restore failed: ${e.message}")
             onFocusRestoreResult(false)
         }
     }
@@ -504,17 +540,32 @@ class Camera1Capture private constructor(
         if (success) {
             focusRestorePending = false
             focusRestoreAttempts = 0
-            Log.i(TAG, "focus restore AF locked")
+            focusStatus = "held after AF scan"
+            focusEvent("focus restore AF locked")
             notifyFocusWaiters()
             return
         }
         if (focusRestoreAttempts >= 2) {
             focusRestorePending = false
-            Log.w(TAG, "focus restore AF failed after retries")
+            focusStatus = "restore failed; continuous autofocus"
+            focusEvent("focus restore AF failed after retries; falling back to continuous autofocus")
+            // Keep the saved lock for the next session, but do not leave this one frozen at the
+            // post-restart default. Continuous AF at least gives the user a sharp picture.
+            try {
+                val p = camera.parameters
+                listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)
+                    .firstOrNull { p.supportedFocusModes?.contains(it) == true }?.let {
+                        p.focusMode = it
+                        camera.parameters = p
+                        lastFocusMode = it
+                    }
+            } catch (_: Exception) {}
             notifyFocusWaiters()
             return
         }
         focusRestoreAttempts++
+        focusStatus = "restore retry $focusRestoreAttempts"
+        focusEvent("focus restore retry $focusRestoreAttempts")
         Handler(Looper.getMainLooper()).postDelayed({
             if (focusLocked && focusRestorePending && !stopped) startFocusRestore()
             else {
@@ -523,6 +574,15 @@ class Camera1Capture private constructor(
             }
         }, 700)
     }
+
+    private fun focusEvent(message: String) {
+        Log.i(TAG, message)
+        try { onFocusEvent?.invoke(message) } catch (_: Exception) {}
+    }
+
+    private fun formatDistance(distance: Float?): String =
+        distance?.let { String.format(java.util.Locale.US, "%.2f D", it) } ?: "unknown"
+
 
     /** Release snapshots waiting on a restart focus scan. Main thread only. */
     private fun notifyFocusWaiters() {
@@ -588,9 +648,10 @@ class Camera1Capture private constructor(
             targetW: Int,
             targetH: Int,
             onError: ((Int) -> Unit)? = null,
+            onFocusEvent: ((String) -> Unit)? = null,
         ): Camera1Capture =
             worker.call(discard = { it.stopped = true; it.close(null) }) {
-                Camera1Capture(pickCamera(), targetW, targetH, onError)
+                Camera1Capture(pickCamera(), targetW, targetH, onError, onFocusEvent)
             }
 
         /**

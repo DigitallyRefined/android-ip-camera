@@ -58,5 +58,13 @@ interface CaptureBackend {
      * result instead. Defaults to a plain lock for backends that do not distinguish the two.
      */
     fun restoreFocusLock(distance: Float?) { setFocusLock(true) }
+    /**
+     * Run one autofocus scan and, when a lock is active, hold the result. The web UI exposes this as
+     * a "Re-focus now" action so an old camera whose one-shot restore scan failed does not require
+     * the user to unlock and re-lock focus by hand.
+     */
+    fun refocusAndHold() { triggerAutoFocus() }
+    /** Human-readable focus state for diagnostics and `/info.json`, or null when unavailable. */
+    fun focusState(): String? = null
     fun stop()
 }

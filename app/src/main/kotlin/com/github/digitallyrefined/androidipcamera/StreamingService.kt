@@ -1205,6 +1205,26 @@ class StreamingService : LifecycleService() {
     fun isCameraRunning() = captureRunning
     fun hasActiveClients() = encoders.any { it.hasClients() } || localRecorder?.isRecording == true || cameraAlwaysOn()
 
+    /** Current camera's saved focus-lock state, for the on-phone lock button. */
+    fun isFocusLocked(): Boolean {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val id = prefs.getString(PREF_CAMERA_ID, null) ?: camId()
+        val phys = id.substringAfter(':', id)
+        return when {
+            prefs.contains("focus_lock_$id") -> prefs.getString("focus_lock_$id", "false") == "true"
+            prefs.contains("focus_lock_$phys") -> prefs.getString("focus_lock_$phys", "false") == "true"
+            else -> false
+        }
+    }
+
+    /**
+     * On-phone focus lock toggle. It uses the same control path as the web UI, so the saved lock
+     * and the current backend state stay in sync, and a snapshot or stream restart can restore it.
+     */
+    fun setFocusLock(enabled: Boolean) {
+        handleRemoteControl("focus_lock", if (enabled) "true" else "false")
+    }
+
     /** Returns `(currentZoom, minZoom, maxZoom)` for the active camera. */
     fun getZoomState(): Triple<Float, Float, Float> {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
@@ -1479,6 +1499,7 @@ class StreamingService : LifecycleService() {
                         (nightProfileLiveVideoCamera == camId() || nightVideoFallbackCamera == camId())
                 },
                 torchStrengthMaxLevel = { torchStrengthMaxLevel },
+                runtimeFocus = { backend?.focusState() },
                 // /control/stop must also drop RTSP viewers, which the HTTP server does not own.
                 onStreamingEnabledChanged = { enabled -> if (!enabled) rtspServer?.disconnectAll() },
                 liveStatus = {
@@ -2667,6 +2688,7 @@ class StreamingService : LifecycleService() {
                     }
                 }
             },
+            onFocusEvent = { message -> recordLog(AppLogSource.CAMERA, message) },
         )
         // Read on every frame, so an MJPEG viewer joining a session started for motion detection is fed too.
         // Both skip frames they have no use for (no MJPEG viewer, motion detection off).
@@ -2787,7 +2809,8 @@ class StreamingService : LifecycleService() {
             onEncoderSurfaceFallback = {
                 Log.i(TAG, "CameraX SurfaceProvider fallback triggered: switching H.264 to software YUV mode")
                 h264?.setEncoder(null)
-            }
+            },
+            onFocusEvent = { message -> recordLog(AppLogSource.CAMERA, message) },
         ) { img ->
             try {
                 // Motion detection reads the luma plane without disturbing the encoders' buffers.
@@ -4859,6 +4882,11 @@ class StreamingService : LifecycleService() {
                     }
                     Log.w(TAG, "focus lock: no focus distance available to save")
                 }
+            }
+            "focus_refocus" -> {
+                // Explicit one-shot recovery for old cameras whose restore scan failed: run AF now
+                // and keep the lock if one is active. The web UI exposes this as "Re-focus now".
+                launchMain { backend?.refocusAndHold() }
             }
             "snapshot_res" -> {
                 if (value == "max" || value == "stream") {

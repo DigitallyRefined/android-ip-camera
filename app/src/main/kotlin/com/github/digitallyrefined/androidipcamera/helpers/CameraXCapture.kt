@@ -63,6 +63,8 @@ class CameraXCapture(
     private val previewSurfaceProvider: Preview.SurfaceProvider? = null,
     private val encoderSurfaceProvider: Preview.SurfaceProvider? = null,
     private val onEncoderSurfaceFallback: (() -> Unit)? = null,
+    /** Receives focus-state transitions for the in-app diagnostic log. */
+    private val onFocusEvent: ((String) -> Unit)? = null,
     private val onFrame: (ImageProxy) -> Unit
 ) : CaptureBackend {
     @Volatile override var width = desired.width; private set
@@ -88,6 +90,8 @@ class CameraXCapture(
     @Volatile var lastFrameAtMs = 0L
         private set
     private val mainHandler = Handler(Looper.getMainLooper())
+    /** Focus restore/fallback timers, separate from [mainHandler] so a snapshot completion cannot cancel them. */
+    private val focusHandler = Handler(Looper.getMainLooper())
     @Volatile private var torchEnabled = false
     /** Whether the bound camera can drive the flash at all — auxiliary lenses (ultra-wide, depth)
      *  report FLASH_INFO_AVAILABLE=false on many multi-lens phones and enableTorch() then fails
@@ -117,6 +121,17 @@ class CameraXCapture(
     @Volatile private var lastLensState: Int? = null
     /** A LEGACY restore AF scan (see [scanAndHoldFocus]) is still running. */
     @Volatile private var focusRestorePending = false
+    /** Generation counter: a newer focus command cancels stale restore scans, retries and fallbacks. */
+    @Volatile private var focusGeneration = 0
+    /** Token for one AF scan attempt; stale callbacks/timeouts are ignored. */
+    @Volatile private var focusScanToken = 0
+    @Volatile private var focusRestoreAttempts = 0
+    @Volatile private var focusRestoreStartedAtMs = 0L
+    /** Whether the last fallback observed the lens moving before it could be held again. */
+    @Volatile private var focusFallbackSawMoving = false
+    /** Current/last applied AF mode, for diagnostics only. */
+    @Volatile private var appliedAfMode: Int? = null
+    @Volatile private var focusStatus = "idle"
     /**
      * LEGACY Camera2 HALs only accept focus distance 0 (infinity), so a saved lock position cannot
      * be applied as a distance there; restoring it means scanning once and holding the result.
@@ -364,7 +379,7 @@ class CameraXCapture(
         if (torchEnabled && hasFlashUnit) setTorch(true)
         zoomRatio?.let { applyZoomWithRetry(it) }
         exposureIndex?.let { try { cc?.setExposureCompensationIndex(it) } catch (_: Exception) {} }
-        if (focusLocked) applyFocusLock(fromRestore = lockedFocusDistance != null)
+        if (focusLocked) applyFocusLock(fromRestore = true)
         else manualFocus?.let { setManualFocus(it) }
     }
 
@@ -452,7 +467,7 @@ class CameraXCapture(
                     if (finished || released) return
                     val waiting = (focusLocked || manualFocus != null) &&
                         (focusRestorePending || lastLensState == CameraMetadata.LENS_STATE_MOVING)
-                    if (waiting && settleChecks < 30) {
+                    if (waiting && settleChecks < 50) {
                         settleChecks++
                         mainHandler.postDelayed(this, 100)
                     } else {
@@ -528,15 +543,20 @@ class CameraXCapture(
     override fun setZoom(ratio: Float) { zoomRatio = ratio; applyZoomWithRetry(ratio) }
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun triggerAutoFocus() {
+        focusGeneration++
+        cancelFocusRestore()
         focusLocked = false
         lockedFocusDistance = null
-        focusRestorePending = false
+        focusStatus = "autofocus"
+        focusEvent("autofocus scan")
         try {
             val cam = camera ?: return
             // Drop any manual-focus override, else the lingering CONTROL_AF_MODE_OFF
             // defeats the AF scan below.
             manualFocus = null
+            try { cam.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
             try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
             val pt = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
             cam.cameraControl.startFocusAndMetering(
                 FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
@@ -551,15 +571,19 @@ class CameraXCapture(
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setManualFocus(distance: Float) {
+        focusGeneration++
+        cancelFocusRestore()
         focusLocked = false
         lockedFocusDistance = null
-        focusRestorePending = false
         val cam = camera ?: run { manualFocus = distance.takeIf { it >= 0f }; return }
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
             if (distance < 0f) {
                 // Clear the override so CameraX resumes its own continuous AF.
                 manualFocus = null
+                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                focusStatus = "autofocus"
+                try { cam.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
                 c2.clearCaptureRequestOptions()
                 return
             }
@@ -576,25 +600,25 @@ class CameraXCapture(
                 .setCaptureRequestOption(
                     CaptureRequest.LENS_FOCUS_DISTANCE, norm * minDist)
                 .build())
-            Log.i(TAG, "manual focus $norm -> ${norm * minDist} D (AF off)")
+            appliedAfMode = CameraMetadata.CONTROL_AF_MODE_OFF
+            focusStatus = "manual ${norm} -> ${norm * minDist} D"
+            focusEvent("manual focus $norm -> ${norm * minDist} D (AF off)")
         } catch (e: Exception) { Log.e(TAG, "manualFocus: ${e.message}") }
     }
 
     override fun currentFocusDistance(): Float? = lastFocusDistance
 
     /**
-     * Apply the cached lock position. [CaptureRequest.LENS_FOCUS_DISTANCE] comes from the saved
-     * lock (or the latest capture result), so restoring a lock after a camera restart puts the
-     * lens back where it was instead of freezing it at the reboot default.
-     *
-     * LEGACY HALs ignore any non-zero focus distance, so a *restored* lock there scans once and
-     * holds the result instead (see [scanAndHoldFocus]); a fresh lock taken on the live stream
-     * still just freezes the current position by switching AF off.
+     * Apply the cached lock position. On non-LEGACY hardware [CaptureRequest.LENS_FOCUS_DISTANCE]
+     * restores the exact saved position. LEGACY HALs ignore non-zero distances, so they always run
+     * the scan-and-hold restore below; even when the HAL did not report a distance when the lock was
+     * taken, freezing the fresh session at its default would leave the stream blurry forever.
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun applyFocusLock(fromRestore: Boolean) {
-        if (fromRestore && legacyHardware && lockedFocusDistance != null) {
-            scanAndHoldFocus()
+        if (fromRestore && legacyHardware) {
+            focusRestorePending = true
+            scanAndHoldFocus("legacy restore")
             return
         }
         val cam = camera ?: return
@@ -602,49 +626,164 @@ class CameraXCapture(
             val c2 = Camera2CameraControl.from(cam.cameraControl)
             val builder = CaptureRequestOptions.Builder()
             val frozen = lockedFocusDistance ?: lastFocusDistance
-            if (frozen != null) {
+            if (legacyHardware) {
+                // LEGACY only accepts distance 0, and a lock must not move the lens anyway: AUTO
+                // holds the current position until an explicit AF trigger.
+                builder.setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_AUTO
+                focusStatus = "locked at current position"
+            } else if (frozen != null) {
                 // AF OFF plus the saved value is an exact freeze. Do not set a guessed distance
                 // when unavailable: AUTO holds the lens at its current position until a trigger.
                 builder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
                 builder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, frozen)
+                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_OFF
+                focusStatus = "locked at ${formatDistance(frozen)}"
             } else {
                 builder.setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_AUTO
+                focusStatus = "locked at current position"
             }
             c2.setCaptureRequestOptions(builder.build())
-            Log.i(TAG, "focus locked at ${frozen ?: "current position"}")
-        } catch (e: Exception) { Log.e(TAG, "focusLock: ${e.message}") }
+            focusRestorePending = false
+            focusEvent("focus locked: $focusStatus")
+        } catch (e: Exception) {
+            Log.e(TAG, "focusLock: ${e.message}")
+            focusEvent("focus lock failed: ${e.message}")
+        }
     }
 
     /**
      * LEGACY restore: run one AF scan on the fresh session and hold the result (auto-cancel
-     * disabled, so CameraX does not resume continuous AF). Mirrors the Camera1 restore path.
+     * disabled, so CameraX does not resume continuous AF). The scan waits for the first frame,
+     * retries a few times, and falls back to continuous autofocus if the HAL never accepts it.
+     * Mirrors the Camera1 restore path and makes a failed restore recover without a manual unlock.
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
-    private fun scanAndHoldFocus() {
-        val cam = camera ?: return
+    private fun scanAndHoldFocus(
+        reason: String,
+        attempt: Int = 1,
+        generation: Int = focusGeneration,
+    ) {
+        if (released || generation != focusGeneration) return
+        val cam = camera ?: run {
+            focusRestorePending = false
+            return
+        }
+        if (focusRestoreStartedAtMs == 0L) focusRestoreStartedAtMs = SystemClock.elapsedRealtime()
+        // Starting AF before the session produces frames lets some HALs silently drop the trigger.
+        val waitedMs = SystemClock.elapsedRealtime() - focusRestoreStartedAtMs
+        if (!hasProducedFrame && waitedMs < FOCUS_RESTORE_FRAME_WAIT_MS) {
+            focusStatus = "waiting for first frame"
+            focusHandler.postDelayed({
+                if (generation == focusGeneration && !released) {
+                    scanAndHoldFocus(reason, attempt, generation)
+                }
+            }, 200)
+            return
+        }
+        val token = ++focusScanToken
+        focusRestorePending = true
+        focusStatus = "$reason scan (attempt $attempt/$FOCUS_RESTORE_MAX_ATTEMPTS)"
+        focusEvent("$focusStatus (saved ${formatDistance(lockedFocusDistance)})")
         try {
             try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
             manualFocus = null
+            appliedAfMode = CameraMetadata.CONTROL_AF_MODE_AUTO
             val pt = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
-            focusRestorePending = true
-            Log.i(TAG, "legacy focus restore: AF scan and hold (saved ${lockedFocusDistance} D cannot be applied directly)")
             val future = cam.cameraControl.startFocusAndMetering(
                 FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF)
                     .disableAutoCancel()
                     .build())
             future.addListener({
-                focusRestorePending = false
-                try {
-                    Log.i(TAG, "legacy focus restore scan done success=${future.get().isFocusSuccessful}")
-                } catch (_: Exception) {}
+                if (token != focusScanToken || generation != focusGeneration || released) return@addListener
+                val success = try { future.get().isFocusSuccessful } catch (_: Exception) { false }
+                if (success) {
+                    focusRestorePending = false
+                    focusRestoreAttempts = 0
+                    lastFocusDistance?.let { lockedFocusDistance = it }
+                    focusStatus = "held at ${formatDistance(lastFocusDistance)}"
+                    focusEvent("focus restore scan succeeded; $focusStatus")
+                } else {
+                    retryOrFallback(reason, attempt, generation, token)
+                }
             }, main)
+            focusHandler.postDelayed({
+                if (token == focusScanToken && focusRestorePending &&
+                    generation == focusGeneration && !released
+                ) {
+                    focusEvent("focus restore scan timed out")
+                    retryOrFallback(reason, attempt, generation, token)
+                }
+            }, FOCUS_RESTORE_TIMEOUT_MS)
         } catch (e: Exception) {
-            focusRestorePending = false
-            Log.w(TAG, "legacy focus restore: ${e.message}")
-            applyFocusLock(fromRestore = false)
+            Log.w(TAG, "focus restore: ${e.message}")
+            retryOrFallback(reason, attempt, generation, token)
         }
+    }
+
+    @AndroidXOptIn(ExperimentalCamera2Interop::class)
+    private fun retryOrFallback(reason: String, attempt: Int, generation: Int, token: Int) {
+        if (token != focusScanToken || generation != focusGeneration || released) return
+        focusScanToken++  // invalidate a late AF callback or timeout from this attempt
+        if (attempt < FOCUS_RESTORE_MAX_ATTEMPTS) {
+            focusRestoreAttempts = attempt
+            focusStatus = "$reason scan failed; retry ${attempt + 1}/$FOCUS_RESTORE_MAX_ATTEMPTS"
+            focusEvent(focusStatus)
+            focusHandler.postDelayed({
+                if (generation == focusGeneration && !released) {
+                    scanAndHoldFocus(reason, attempt + 1, generation)
+                }
+            }, FOCUS_RESTORE_RETRY_DELAY_MS)
+            return
+        }
+        focusRestorePending = false
+        focusRestoreAttempts = 0
+        focusStatus = "restore failed; continuous autofocus"
+        focusEvent("focus restore failed after $FOCUS_RESTORE_MAX_ATTEMPTS scans; falling back to continuous autofocus")
+        // This is exactly what unticking Lock Focus did: clear the interop override. Leaving it
+        // frozen at the new session's default is worse than a little autofocus hunting.
+        try {
+            camera?.let {
+                try { it.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
+                Camera2CameraControl.from(it.cameraControl).clearCaptureRequestOptions()
+            }
+        } catch (_: Exception) {}
+        appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+        startFallbackHold(generation)
+    }
+
+    /**
+     * After a failed restore, let continuous AF focus and freeze the result once the lens has
+     * visibly moved and then stopped. If that cannot be confirmed, keep continuous AF running:
+     * the user's picture is sharp even though the old lock position was not restored.
+     */
+    private fun startFallbackHold(generation: Int) {
+        focusFallbackSawMoving = false
+        val deadline = SystemClock.elapsedRealtime() + FOCUS_FALLBACK_TIMEOUT_MS
+        val poll = object : Runnable {
+            override fun run() {
+                if (generation != focusGeneration || released) return
+                val state = lastLensState
+                if (state == CameraMetadata.LENS_STATE_MOVING) focusFallbackSawMoving = true
+                if (focusFallbackSawMoving && state == CameraMetadata.LENS_STATE_STATIONARY) {
+                    focusStatus = "held after continuous autofocus"
+                    focusEvent("focus fallback: lens settled; $focusStatus")
+                    applyFocusLock(fromRestore = false)
+                    return
+                }
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    focusStatus = "continuous autofocus (fallback)"
+                    focusEvent("focus fallback: lens did not settle; leaving continuous autofocus")
+                    return
+                }
+                focusHandler.postDelayed(this, FOCUS_FALLBACK_POLL_MS)
+            }
+        }
+        focusHandler.postDelayed(poll, FOCUS_FALLBACK_POLL_MS)
     }
 
     /**
@@ -654,25 +793,83 @@ class CameraXCapture(
      */
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setFocusLock(locked: Boolean) {
+        focusGeneration++
+        cancelFocusRestore()
         focusLocked = locked
-        focusRestorePending = false
         if (!locked) {
             lockedFocusDistance = null
             val cam = camera ?: return
+            try { cam.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
             try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            focusStatus = "autofocus"
+            focusEvent("focus unlocked; continuous autofocus")
             return
         }
         manualFocus = null
         lockedFocusDistance = lastFocusDistance
+        focusStatus = "locking"
+        focusEvent("focus lock requested at ${formatDistance(lockedFocusDistance)}")
         applyFocusLock(fromRestore = false)
     }
 
     @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun restoreFocusLock(distance: Float?) {
+        focusGeneration++
+        cancelFocusRestore()
         focusLocked = true
         manualFocus = null
         lockedFocusDistance = distance ?: lastFocusDistance
+        focusRestoreStartedAtMs = SystemClock.elapsedRealtime()
+        focusStatus = if (legacyHardware) "restore: waiting to scan" else "restoring"
+        focusEvent("restore focus lock requested (saved ${formatDistance(distance)})")
         applyFocusLock(fromRestore = true)
+    }
+
+    @AndroidXOptIn(ExperimentalCamera2Interop::class)
+    override fun refocusAndHold() {
+        if (!focusLocked) {
+            triggerAutoFocus()
+            return
+        }
+        focusGeneration++
+        cancelFocusRestore()
+        focusRestoreStartedAtMs = SystemClock.elapsedRealtime()
+        focusStatus = "manual re-focus"
+        focusRestorePending = true
+        focusEvent("manual re-focus and hold requested")
+        scanAndHoldFocus("manual re-focus")
+    }
+
+    private fun cancelFocusRestore() {
+        focusScanToken++
+        focusRestorePending = false
+        focusRestoreAttempts = 0
+    }
+
+    private fun focusEvent(message: String) {
+        try { onFocusEvent?.invoke(message) } catch (_: Exception) {}
+    }
+
+    private fun formatDistance(distance: Float?): String =
+        distance?.let { String.format(java.util.Locale.US, "%.2f D", it) } ?: "unknown"
+
+    override fun focusState(): String {
+        val af = when (appliedAfMode) {
+            CameraMetadata.CONTROL_AF_MODE_OFF -> "off"
+            CameraMetadata.CONTROL_AF_MODE_AUTO -> "auto"
+            CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE -> "continuous-picture"
+            CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO -> "continuous-video"
+            else -> "unknown"
+        }
+        val lens = when (lastLensState) {
+            CameraMetadata.LENS_STATE_MOVING -> "moving"
+            CameraMetadata.LENS_STATE_STATIONARY -> "stationary"
+            else -> "unknown"
+        }
+        return "af=$af locked=$focusLocked restore=$focusRestorePending status=$focusStatus " +
+            "lens=$lens distance=${formatDistance(lastFocusDistance)} saved=${formatDistance(lockedFocusDistance)} " +
+            "legacy=$legacyHardware"
     }
 
     /** The advertised AE range that best matches the configured stream FPS. Preferring the tightest
@@ -693,7 +890,11 @@ class CameraXCapture(
     override fun stop() {
         ready = false
         released = true               // block any in-flight capture callback from touching the camera
+        focusGeneration++
+        focusScanToken++
+        focusRestorePending = false
         mainHandler.removeCallbacksAndMessages(null)
+        focusHandler.removeCallbacksAndMessages(null)
         try { provider?.unbindAll() } catch (_: Exception) {}
         try { analysisExec.shutdown() } catch (_: Exception) {}
         provider = null; camera = null; imageCapture = null
@@ -715,8 +916,17 @@ class CameraXCapture(
         }
 
         /** Give a full-res takePicture this long before falling back to the analysis frame. */
-        private const val CAPTURE_TIMEOUT_MS = 4_000L
+        private const val CAPTURE_TIMEOUT_MS = 6_000L
         /** Analysis-frame fallback is only served if the cached frame is at most this old. */
         private const val FRAME_FALLBACK_MAX_AGE_MS = 6_000L
+        /** Wait this long after a restore for the fresh session to deliver its first frame. */
+        private const val FOCUS_RESTORE_FRAME_WAIT_MS = 2_000L
+        /** A LEGACY one-shot AF scan must complete within this window. */
+        private const val FOCUS_RESTORE_TIMEOUT_MS = 5_000L
+        private const val FOCUS_RESTORE_RETRY_DELAY_MS = 700L
+        private const val FOCUS_RESTORE_MAX_ATTEMPTS = 3
+        /** Give continuous AF this long to settle and be frozen after a failed restore. */
+        private const val FOCUS_FALLBACK_TIMEOUT_MS = 6_000L
+        private const val FOCUS_FALLBACK_POLL_MS = 200L
     }
 }
