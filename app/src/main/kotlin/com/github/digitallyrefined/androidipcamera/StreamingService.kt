@@ -2572,6 +2572,9 @@ class StreamingService : LifecycleService() {
             }
             runningStartedAtMs = SystemClock.elapsedRealtime()
             captureRunning = true
+            // A freshly opened camera settles exposure/focus for a few seconds; keep the detector
+            // from treating that as motion while still re-seeding its background.
+            motionMonitor?.onCameraSessionStarted()
             // A legacy live night start has already decided to stay on Camera1; apply its FPS,
             // scene mode and GPU filters now that the backend exists.
             applyLiveNightProfile()
@@ -3407,6 +3410,8 @@ class StreamingService : LifecycleService() {
             captureRunning = true
             runningSession = null
             runningStartedAtMs = SystemClock.elapsedRealtime()
+            // The still session also needs a settle window before its frames are judged.
+            motionMonitor?.onCameraSessionStarted()
             // A newly opened session can report a transient AE value. Hold the settled decision
             // while the preview/analysis stream settles instead of letting it toggle night mode.
             CameraLightMeter.holdDecision()
