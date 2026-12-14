@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLException
 
 /** Microphone capture feeding the RTSP audio track; started while any session plays audio. */
 internal interface RtspAudioSource {
@@ -119,6 +120,8 @@ internal class RtspServer(
         private const val SENDER_REPORT_INTERVAL_NS = 5_000_000_000L
         private const val OVERFLOW_LOG_INTERVAL_NS = 30_000_000_000L
         private const val CONNECTION_LIMIT_LOG_INTERVAL_NS = 30_000_000_000L
+        /** One TLS handshake warning per client per this window: a retrying client must not fill the log. */
+        private const val TLS_HANDSHAKE_LOG_INTERVAL_MS = 30_000L
         private const val NOT_WRITING = Long.MIN_VALUE
         // SECURITY: failed-login lockout, mirroring the HTTP server.
         private const val MAX_FAILED_ATTEMPTS = 5
@@ -127,6 +130,21 @@ internal class RtspServer(
         private const val BIND_MAX_RETRIES = 5
         private const val BIND_RETRY_DELAY_MS = 200L
         private val TRACK_ID = Regex("trackID=(\\d+)/?$")
+    }
+
+    /**
+     * A cleartext client against an RTSPS listener fails during the handshake. Without this the
+     * failure is invisible: the connection is dropped and nothing is logged, which is the usual
+     * reason a player or NVR "cannot connect" to a TLS-enabled camera. Throttled per client so one
+     * noisy device cannot fill the app log or hide every other client's failure.
+     */
+    private fun logTlsHandshakeFailure(remote: String, e: SSLException) {
+        if (!tlsHandshakeLog.shouldLog(remote)) return
+        val reason = e.message ?: e.javaClass.simpleName
+        host.log(
+            "RTSP: TLS handshake failed from $remote ($reason). A client speaking plain RTSP " +
+                "to an RTSPS port fails this way; most NVRs need RTSP and ONVIF served without TLS."
+        )
     }
 
     private class FailedAttempt(var count: Int = 0, var lastAttempt: Long = 0L, var blockedUntil: Long = 0L)
@@ -147,6 +165,7 @@ internal class RtspServer(
     private val failedAttempts = ConcurrentHashMap<String, FailedAttempt>()
     private val nonces = RtspNonces()
     private val random = SecureRandom()
+    private val tlsHandshakeLog = RepeatedFailureLogThrottle(TLS_HANDSHAKE_LOG_INTERVAL_MS)
     private val epochNs = System.nanoTime()
     private val audioClock = RtpMediaClock(bootClockNanos = host::bootClockNanos)
     private val audioLock = Any()
@@ -436,6 +455,8 @@ internal class RtspServer(
                 try { respond(null, "400 Bad Request") } catch (_: IOException) {}
             } catch (e: SocketTimeoutException) {
                 host.log("RTSP client $clientIp timed out")
+            } catch (e: SSLException) {
+                logTlsHandshakeFailure(clientIp, e)
             } catch (_: IOException) {
             } finally {
                 close()
