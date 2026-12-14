@@ -2,6 +2,7 @@ package com.github.digitallyrefined.androidipcamera.helpers
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.work.BackoffPolicy
@@ -110,6 +111,8 @@ object FtpUploadPolicy {
 
 /** Enqueues one durable WorkManager upload per finished recording. */
 object FtpUploadScheduler {
+    private const val TAG = "FtpUpload"
+
     fun enqueue(context: Context, relativePath: String) {
         val config = FtpSettings.read(context)
         if (!config.enabled || config.host.isBlank()) return
@@ -125,6 +128,26 @@ object FtpUploadScheduler {
             request,
         )
         FtpSettings.setStatus(context, "queued")
+    }
+
+    /**
+     * True while an upload for [relativePath] is still queued or running, so retention never
+     * deletes a clip the user asked to upload. WorkManager knows the unique work name even for
+     * jobs queued by an older app version. On a query failure the clip is treated as pending;
+     * keeping a file is safer than deleting one that was not uploaded yet.
+     */
+    fun hasPendingUpload(context: Context, relativePath: String): Boolean {
+        val config = FtpSettings.read(context)
+        if (!config.enabled || config.host.isBlank()) return false
+        return try {
+            WorkManager.getInstance(context)
+                .getWorkInfosForUniqueWork(FtpUploadPolicy.workName(relativePath))
+                .get()
+                .any { !it.state.isFinished }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not check the upload queue for retention: ${e.message}")
+            true
+        }
     }
 }
 

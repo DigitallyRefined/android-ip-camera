@@ -9,6 +9,12 @@
         <item>en</item>
         <item>zh-Hans</item>
     </string-array>
+    <string name="black_screen_hint">Black screen, swipe back to exit</string>
+    <string name="could_not_share_url">Could not share %1$s</string>
+    <string name="exit_app">Exit App</string>
+    <string name="focus_lock">Lock focus</string>
+    <string name="focus_locked">Focus locked</string>
+    <string name="focus_unlocked">Focus unlocked</string>
     <!-- Lowest frame rate auto-exposure may fall to in low light; the frame rate itself stays
          the ceiling. Kept coarse: these are the ranges phone cameras actually advertise. -->
     <string-array name="fps_min_entries">
@@ -25,12 +31,6 @@
         <item>20</item>
         <item>30</item>
     </string-array>
-    <string name="black_screen_hint">Black screen, swipe back to exit</string>
-    <string name="could_not_share_url">Could not share %1$s</string>
-    <string name="exit_app">Exit App</string>
-    <string name="focus_lock">Lock focus</string>
-    <string name="focus_locked">Focus locked</string>
-    <string name="focus_unlocked">Focus unlocked</string>
     <string name="help">Help</string>
     <string name="location_permission_denied">Location permission denied GPS night mode cannot get a position</string>
     <string name="microphone_permission_denied">Microphone permission denied audio streaming disabled</string>
@@ -107,6 +107,7 @@
     <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
     <string name="pref_password">Password</string>
     <string name="pref_recording_category">Recording</string>
+    <string name="pref_recording_retention">Keep Recordings For</string>
     <string name="pref_recording_storage">Recording Storage Location</string>
     <string name="pref_recording_storage_summary">Recordings are saved to Movies/AndroidIPCamera on the internal storage. Tap to pick a different folder, for example on an SD card.</string>
     <string name="pref_register">Register</string>
@@ -133,6 +134,26 @@
     <string name="pref_view_only_enabled_summary">Allow a second login that can watch the stream but cannot change server settings</string>
     <string name="pref_view_only_password">View-only password</string>
     <string name="pref_view_only_username">View-only username</string>
+    <string-array name="recording_retention_entries">
+        <item>Forever</item>
+        <item>1 day</item>
+        <item>3 days</item>
+        <item>7 days</item>
+        <item>14 days</item>
+        <item>30 days</item>
+        <item>60 days</item>
+        <item>90 days</item>
+    </string-array>
+    <string-array name="recording_retention_values" translatable="false">
+        <item>0</item>
+        <item>1</item>
+        <item>3</item>
+        <item>7</item>
+        <item>14</item>
+        <item>30</item>
+        <item>60</item>
+        <item>90</item>
+    </string-array>
     <string name="settings">Settings</string>
     <string name="settings_all_interfaces">All interfaces</string>
     <string name="settings_cancel">Cancel</string>

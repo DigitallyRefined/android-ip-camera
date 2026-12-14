@@ -1537,6 +1537,20 @@
 
                 <label for="storageLimit" data-i18n="recordings.storageLimit"></label>
                 <input id="storageLimit" type="number" min="50" max="99" step="1" value="90" data-control="recording_storage_limit_percent">
+
+                <label for="recordingRetention" data-i18n="recordings.retention"></label>
+                <select id="recordingRetention" data-control="recording_retention_days"
+                  onchange="setTimeout(refreshRecordings, 2000)">
+                  <option value="0" data-i18n="recordings.retentionForever"></option>
+                  <option value="1"></option>
+                  <option value="3"></option>
+                  <option value="7"></option>
+                  <option value="14"></option>
+                  <option value="30"></option>
+                  <option value="60"></option>
+                  <option value="90"></option>
+                </select>
+                <div class="hint" style="margin:4px 0 0; font-size:12px; color:#ccc" data-i18n="recordings.retentionHint"></div>
               </div>
 
               <div id="ftpSection" style="margin-top:18px;">
@@ -1707,11 +1721,27 @@
       setIconText(el, KEY_ICON_MAP[key], t(key, params));
     }
 
+    function retentionOptionLabel(days) {
+      if (!days) return t('recordings.retentionForever');
+      return t(days === 1 ? 'recordings.retentionOneDay' : 'recordings.retentionDays', { days });
+    }
+
+    // The numeric retention choices are generated so both the locale and any value accepted by
+    // the API (0-3650) get a readable label.
+    function localizeRetentionOptions() {
+      const select = getElById('recordingRetention');
+      if (!select) return;
+      [...select.options].forEach(option => {
+        option.textContent = retentionOptionLabel(parseInt(option.value, 10) || 0);
+      });
+    }
+
     function applyTranslations() {
       document.querySelectorAll('[data-i18n]').forEach(element => {
         const key = element.dataset.i18n;
         if (key) setTranslatedIcon(element, key);
       });
+      localizeRetentionOptions();
       document.querySelectorAll('[data-i18n-title]').forEach(element => {
         element.title = t(element.dataset.i18nTitle);
       });
@@ -5805,6 +5835,15 @@
         if (!param) return;
         const key = toCamel(param);
         const serverVal = settings[key];
+        // A retention set through the API may not be one of the presets: show it anyway.
+        if (param === 'recording_retention_days' && el.tagName === 'SELECT' &&
+            serverVal !== undefined && serverVal !== null &&
+            ![...el.options].some(o => o.value === String(serverVal))) {
+          const opt = document.createElement('option');
+          opt.value = String(serverVal);
+          opt.textContent = retentionOptionLabel(parseInt(serverVal, 10) || 0);
+          el.appendChild(opt);
+        }
         // If server provided a value, set it in the control (but don't send back). Nested objects
         // (e.g. settings.nightMode) are not form-control values.
         if (serverVal !== undefined && serverVal !== null && typeof serverVal !== 'object') {
