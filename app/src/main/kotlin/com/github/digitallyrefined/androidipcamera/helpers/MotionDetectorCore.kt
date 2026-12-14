@@ -12,11 +12,15 @@ import kotlin.math.abs
  * Lighting changes re-seed the background instead of counting as motion: a jump in overall
  * brightness of more than [LIGHTING_JUMP] (e.g. an off-frame TV cutting between scenes, a lamp)
  * or a change covering most of the frame. Detection then pauses for [LIGHTING_HOLD_FRAMES].
+ * For [warmupMs] after the first frame (and after every [reset] or [startWarmup]) the background
+ * just follows the scene, because a freshly opened camera spends a few seconds settling exposure,
+ * white balance and focus, and that settling looks like motion.
  */
 class MotionDetectorCore(
     private val sensitivity: () -> Int = { 5 },      // 1 (least) .. 10 (most sensitive)
     private val holdMs: Long = 8_000L,
     private val startFrames: Int = 2,
+    private val warmupMs: Long = 0L,
     private val onMotion: (Boolean) -> Unit,
 ) {
     companion object {
@@ -38,6 +42,8 @@ class MotionDetectorCore(
     @Volatile private var zoneCells = CELLS
     private var seeded = false
     private var reseedFrames = 0
+    /** Wall-clock start of the post-camera-start warm-up, or null when none is pending. */
+    private var warmupStartedAtMs: Long? = null
     private var positives = 0
     /** Timestamp of the last frame that counted as motion (0 until the first detection). */
     @Volatile var lastMotionAtMs = 0L
@@ -51,8 +57,22 @@ class MotionDetectorCore(
         private set
 
     fun reset() {
-        seeded = false; reseedFrames = 0; positives = 0
+        seeded = false; reseedFrames = 0; positives = 0; warmupStartedAtMs = null
         if (active) { active = false; onMotion(false) }
+    }
+
+    /**
+     * Start the post-camera-start warm-up at [nowMs]. Called when a camera session becomes ready,
+     * so the window covers the settling frames even before the first one is sampled. The next
+     * frame re-seeds the background and an event that was already active is left alone: this only
+     * pauses decisions, it does not report motion as cleared.
+     */
+    fun startWarmup(nowMs: Long) {
+        if (warmupMs <= 0L) return
+        warmupStartedAtMs = nowMs
+        seeded = false
+        reseedFrames = 0
+        positives = 0
     }
 
     /**
@@ -117,9 +137,26 @@ class MotionDetectorCore(
         if (!seeded || reseedFrames > 0) {
             cur.copyInto(bg)
             seeded = true
+            // A warm-up started by startWarmup() keeps the session-ready timestamp; otherwise the
+            // first frame after a reset starts it, as before. A torch reseed must not start one.
+            if (warmupStartedAtMs == null && reseedFrames == 0) warmupStartedAtMs = nowMs
             reseedFrames = (reseedFrames - 1).coerceAtLeast(0)
             positives = 0
             return
+        }
+        // Still warming up: track the scene instead of judging it. A clock that went backwards
+        // (negative elapsed) ends the warm-up rather than stalling detection until it catches up.
+        val warmupStart = warmupStartedAtMs
+        if (warmupMs > 0L && warmupStart != null) {
+            val warmingUpFor = nowMs - warmupStart
+            when {
+                warmingUpFor < 0L -> warmupStartedAtMs = null
+                warmingUpFor < warmupMs -> {
+                    cur.copyInto(bg); lastChangedFraction = 0.0
+                    return
+                }
+                else -> warmupStartedAtMs = null
+            }
         }
         var shift = 0.0
         var bgMean = 0.0
