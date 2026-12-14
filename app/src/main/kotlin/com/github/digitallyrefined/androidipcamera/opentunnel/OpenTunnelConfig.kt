@@ -65,6 +65,9 @@ object OpenTunnelConfig {
             return "Enable Authentication before using OpenTunnel: its URL is public"
         }
         val secure = SecureStorage(context)
+        if (!secure.isAvailable) {
+            return "Secure storage is unavailable; credentials cannot be read, so OpenTunnel stays off"
+        }
         val username = secure.getSecureString(SecureStorage.KEY_USERNAME, "")?.trim().orEmpty()
         val password = secure.getSecureString(SecureStorage.KEY_PASSWORD, "")?.trim().orEmpty()
         if (username.isEmpty() || password.isEmpty()) {

@@ -162,6 +162,7 @@
     <string name="settings_rtsp_port_differs_onvif">RTSP port must differ from the ONVIF port</string>
     <string name="settings_rtsp_port_differs_streaming">RTSP port must differ from the streaming port</string>
     <string name="settings_save">Save</string>
+    <string name="settings_secure_storage_unavailable">Secure storage is unavailable on this device. Credentials can be neither saved nor read, so the server will reject connections until secure storage works again.</string>
     <string name="settings_select_recording_folder">Select recording folder</string>
     <string name="settings_select_tls_certificate">Select TLS Certificate</string>
     <string name="settings_server_restarting">Server restarting…</string>

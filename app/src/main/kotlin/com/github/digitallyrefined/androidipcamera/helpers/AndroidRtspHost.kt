@@ -23,6 +23,10 @@ internal class AndroidRtspHost(
     override fun credentials(): RtspCredentials {
         if (!prefs.getBoolean("enable_auth", true)) return RtspCredentials.Disabled
         val storage = SecureStorage(context)
+        if (!storage.isAvailable) {
+            onLog("SECURITY: Secure storage unavailable; RTSP credentials cannot be read, refusing access")
+            return RtspCredentials.NotConfigured
+        }
         val username = InputValidator.validateAndSanitizeUsername(storage.getSecureString(SecureStorage.KEY_USERNAME, "") ?: "")
         val password = InputValidator.validatePassword(storage.getSecureString(SecureStorage.KEY_PASSWORD, "") ?: "")
         return if (username.isNullOrEmpty() || password.isNullOrEmpty()) {

@@ -1336,7 +1336,13 @@ class StreamingService : LifecycleService() {
         lifecycleScope.launch(Dispatchers.IO) {
             val certFile = CertificateHelper.generateCertificate(this@StreamingService, pw)
             if (certFile != null) {
-                SecureStorage(this@StreamingService).putSecureString(SecureStorage.KEY_CERT_PASSWORD, pw)
+                if (!SecureStorage(this@StreamingService).putSecureString(SecureStorage.KEY_CERT_PASSWORD, pw)) {
+                    recordLog(
+                        AppLogSource.SERVICE,
+                        "Secure storage unavailable: generated certificate password was not saved; server not started"
+                    )
+                    return@launch
+                }
                 PreferenceManager.getDefaultSharedPreferences(this@StreamingService).edit { remove("certificate_path") }
                 kotlinx.coroutines.delay(100)
                 initServer()
@@ -5472,7 +5478,9 @@ class StreamingService : LifecycleService() {
             }
             "ftp_user" -> prefs.edit { putString(FtpSettings.PREF_USER, value.trim()) }
             "ftp_password" -> {
-                SecureStorage(this).putSecureString(SecureStorage.KEY_FTP_PASSWORD, value)
+                if (!SecureStorage(this).putSecureString(SecureStorage.KEY_FTP_PASSWORD, value)) {
+                    recordLog(AppLogSource.SERVICE, "Secure storage unavailable; FTP password was not saved")
+                }
             }
             "ftp_remote_path" -> {
                 val path = value.trim().ifBlank { FtpSettings.DEFAULT_REMOTE_PATH }
