@@ -1890,6 +1890,7 @@ class StreamingServerHelper(
         val recordingEvents: RecordingEventConfig,
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
+        val recordingRetentionDays: String,
         /** Scheduled recording window (daily, day-masked). */
         val recordingScheduleStart: String,
         val recordingScheduleEnd: String,
@@ -2108,6 +2109,7 @@ class StreamingServerHelper(
                 put("recordingEvents", settings.recordingEvents.toJsonObject())
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
+                put("recordingRetentionDays", settings.recordingRetentionDays)
                 put("recordingScheduleStart", settings.recordingScheduleStart)
                 put("recordingScheduleEnd", settings.recordingScheduleEnd)
                 put("recordingScheduleDays", settings.recordingScheduleDays)
@@ -2494,6 +2496,7 @@ class StreamingServerHelper(
                 MotionMonitor.PREF_STORAGE_LIMIT_PERCENT,
                 MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString()
             ) ?: MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString(),
+            recordingRetentionDays = RecordingsHelper.retentionDays(context).toString(),
             recordingScheduleStart = ScheduledRecordingPolicy.startText(prefs),
             recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
             recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),

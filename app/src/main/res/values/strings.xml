@@ -9,6 +9,26 @@
         <item>en</item>
         <item>zh-Hans</item>
     </string-array>
+    <string-array name="recording_retention_entries">
+        <item>Forever</item>
+        <item>1 day</item>
+        <item>3 days</item>
+        <item>7 days</item>
+        <item>14 days</item>
+        <item>30 days</item>
+        <item>60 days</item>
+        <item>90 days</item>
+    </string-array>
+    <string-array name="recording_retention_values" translatable="false">
+        <item>0</item>
+        <item>1</item>
+        <item>3</item>
+        <item>7</item>
+        <item>14</item>
+        <item>30</item>
+        <item>60</item>
+        <item>90</item>
+    </string-array>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>
@@ -87,6 +107,7 @@
     <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
     <string name="pref_password">Password</string>
     <string name="pref_recording_category">Recording</string>
+    <string name="pref_recording_retention">Keep Recordings For</string>
     <string name="pref_recording_storage">Recording Storage Location</string>
     <string name="pref_recording_storage_summary">Recordings are saved to Movies/AndroidIPCamera on the internal storage. Tap to pick a different folder, for example on an SD card.</string>
     <string name="pref_register">Register</string>

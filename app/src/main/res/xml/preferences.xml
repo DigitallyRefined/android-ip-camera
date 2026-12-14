@@ -130,6 +130,14 @@
     <PreferenceCategory
         android:title="@string/pref_recording_category"
         app:iconSpaceReserved="false">
+        <ListPreference
+            android:key="recording_retention_days"
+            android:title="@string/pref_recording_retention"
+            android:defaultValue="0"
+            android:entries="@array/recording_retention_entries"
+            android:entryValues="@array/recording_retention_values"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
         <Preference
             android:key="recording_storage_uri"
             android:title="@string/pref_recording_storage"

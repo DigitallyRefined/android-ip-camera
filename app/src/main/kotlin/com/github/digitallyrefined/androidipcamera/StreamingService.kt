@@ -360,6 +360,18 @@ class StreamingService : LifecycleService() {
     /** Throttles Camera1 error-driven restarts so a failing HAL cannot cause a restart loop. */
     @Volatile private var lastCamera1ErrorRestartAt = 0L
 
+    /** Serializes retention runs triggered by the hourly timer and preference changes. */
+    private val retentionMutex = Mutex()
+
+    // Held in a field: SharedPreferences only keeps a weak reference to listeners.
+    private val retentionPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // Covers both the web UI and the phone's settings screen, plus a new storage folder.
+        if (key == RecordingsHelper.PREF_RETENTION_DAYS ||
+            key == RecordingsHelper.PREF_RECORDING_STORAGE_URI) {
+            lifecycleScope.launch(Dispatchers.IO) { purgeExpiredRecordings() }
+        }
+    }
+
     var onClientConnected: (() -> Unit)? = null
     var onClientDisconnected: (() -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
@@ -379,6 +391,7 @@ class StreamingService : LifecycleService() {
 
     companion object {
         private const val TAG = "StreamingService"
+        private const val RETENTION_PURGE_INTERVAL_MS = 60 * 60 * 1000L
         private const val NOTIFICATION_ID = 1
         private const val CHANNEL_ID = "streaming_service_channel"
         /** Alerts when motion is seen in the always-on and motion-clip modes. */
@@ -632,6 +645,33 @@ class StreamingService : LifecycleService() {
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startNotificationChannelCheckFallback()
         }
+        startRecordingRetention()
+    }
+
+    // ---------------- recording retention (auto-purge) ----------------
+
+    /** Purges old recordings now and then every hour while the service runs. */
+    private fun startRecordingRetention() {
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .registerOnSharedPreferenceChangeListener(retentionPrefListener)
+        lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                purgeExpiredRecordings()
+                delay(RETENTION_PURGE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun purgeExpiredRecordings() = retentionMutex.withLock {
+        try {
+            RecordingsHelper.purgeExpired(
+                this,
+                keepPath = { localRecorder?.currentRelativePath() },
+                isPendingUpload = { path -> FtpUploadScheduler.hasPendingUpload(this, path) },
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Recording retention purge failed: ${e.message}")
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -665,6 +705,8 @@ class StreamingService : LifecycleService() {
     override fun onDestroy() {
         super.onDestroy()
         recordLog(AppLogSource.SERVICE, "Service destroyed")
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .unregisterOnSharedPreferenceChangeListener(retentionPrefListener)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             try { unregisterReceiver(notificationChannelReceiver) } catch (_: Exception) {}
         stopContinuousRecording()
@@ -5517,6 +5559,11 @@ class StreamingService : LifecycleService() {
                         Log.w(TAG, "Storage cleanup failed: ${e.message}")
                     }
                 }
+            }
+            RecordingsHelper.PREF_RETENTION_DAYS -> {
+                // Saving the pref fires retentionPrefListener, which runs the purge right away.
+                val days = RecordingsHelper.parseRetentionDays(value) ?: return
+                prefs.edit { putString(RecordingsHelper.PREF_RETENTION_DAYS, days.toString()) }
             }
         }
 
