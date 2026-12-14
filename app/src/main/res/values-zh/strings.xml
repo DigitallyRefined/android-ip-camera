@@ -62,9 +62,6 @@
     <string name="pref_enable_rtsp">启用 RTSP</string>
     <string name="pref_enable_tls">启用 TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Web 服务、RTSPS 和 ONVIF 共用同一份证书</string>
-    <string name="pref_fps_min">暗光最低帧率</string>
-    <string name="pref_fps_min_summary">暗光环境下的最低帧率，帧率降低后可延长曝光时间。当前帧率为上限。</string>
-    <string name="pref_fps_min_summary_value">%1$d fps</string>
     <string name="pref_full_screen_notifications">全屏通知</string>
     <string name="pref_full_screen_notifications_summary">允许在后台更新后重新打开应用并恢复摄像头</string>
     <string name="pref_hide_sponsor">隐藏赞助按钮</string>
@@ -74,7 +71,6 @@
     <string name="pref_language_summary">设置应用和网页控制面板的显示语言</string>
     <string name="pref_listen_interface">监听网卡</string>
     <string name="pref_listen_interface_summary">所有服务监听的网络接口（默认：全部接口）</string>
-    <string name="pref_low_light_category">暗光视频</string>
     <string name="pref_not_set">未设置</string>
     <string name="pref_onvif_name">ONVIF 摄像头名称</string>
     <string name="pref_onvif_name_summary">向 ONVIF 客户端显示的名称（默认：设备型号）</string>
@@ -87,7 +83,6 @@
     <string name="pref_opentunnel_server_summary">隧道服务器地址（默认：https://opentunnel.xyz）</string>
     <string name="pref_password">密码</string>
     <string name="pref_recording_category">录像</string>
-    <string name="pref_recording_retention">录像保留时间</string>
     <string name="pref_recording_storage">录像保存位置</string>
     <string name="pref_recording_storage_summary">录像默认保存在内部存储的 Movies/AndroidIPCamera。点击可选择其他目录（例如 SD 卡）。</string>
     <string name="pref_register">注册</string>
@@ -114,16 +109,6 @@
     <string name="pref_view_only_enabled_summary">添加一个只能观看视频流、不能更改服务器设置的第二登录账号</string>
     <string name="pref_view_only_password">只读密码</string>
     <string name="pref_view_only_username">只读用户名</string>
-    <string-array name="recording_retention_entries">
-        <item>永久保留</item>
-        <item>1 天</item>
-        <item>3 天</item>
-        <item>7 天</item>
-        <item>14 天</item>
-        <item>30 天</item>
-        <item>60 天</item>
-        <item>90 天</item>
-    </string-array>
     <string name="settings">设置</string>
     <string name="settings_all_interfaces">全部接口</string>
     <string name="settings_cancel">取消</string>

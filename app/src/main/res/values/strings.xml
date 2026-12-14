@@ -15,22 +15,6 @@
     <string name="focus_lock">Lock focus</string>
     <string name="focus_locked">Focus locked</string>
     <string name="focus_unlocked">Focus unlocked</string>
-    <!-- Lowest frame rate auto-exposure may fall to in low light; the frame rate itself stays
-         the ceiling. Kept coarse: these are the ranges phone cameras actually advertise. -->
-    <string-array name="fps_min_entries">
-        <item>5 fps</item>
-        <item>10 fps</item>
-        <item>15 fps</item>
-        <item>20 fps</item>
-        <item>30 fps</item>
-    </string-array>
-    <string-array name="fps_min_values" translatable="false">
-        <item>5</item>
-        <item>10</item>
-        <item>15</item>
-        <item>20</item>
-        <item>30</item>
-    </string-array>
     <string name="help">Help</string>
     <string name="location_permission_denied">Location permission denied GPS night mode cannot get a position</string>
     <string name="microphone_permission_denied">Microphone permission denied audio streaming disabled</string>
@@ -82,9 +66,6 @@
     <string name="pref_enable_rtsp">Enable RTSP</string>
     <string name="pref_enable_tls">Enable TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
-    <string name="pref_fps_min">Low-light FPS floor</string>
-    <string name="pref_fps_min_summary">Lowest frame rate in a dark scene, so the exposure can be lengthened. The current frame rate is the ceiling.</string>
-    <string name="pref_fps_min_summary_value">%1$d fps</string>
     <string name="pref_full_screen_notifications">Full-screen notifications</string>
     <string name="pref_full_screen_notifications_summary">Allow to reopen the app and restore the camera after a background update</string>
     <string name="pref_hide_sponsor">Hide Sponsor</string>
@@ -94,7 +75,6 @@
     <string name="pref_language_summary">App and web control panel language</string>
     <string name="pref_listen_interface">Listen Interface</string>
     <string name="pref_listen_interface_summary">Interface all servers listen on (default: all interfaces)</string>
-    <string name="pref_low_light_category">Low-light video</string>
     <string name="pref_not_set">Not set</string>
     <string name="pref_onvif_name">ONVIF Camera Name</string>
     <string name="pref_onvif_name_summary">Name shown to ONVIF clients (default: device model)</string>
@@ -107,7 +87,6 @@
     <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
     <string name="pref_password">Password</string>
     <string name="pref_recording_category">Recording</string>
-    <string name="pref_recording_retention">Keep Recordings For</string>
     <string name="pref_recording_storage">Recording Storage Location</string>
     <string name="pref_recording_storage_summary">Recordings are saved to Movies/AndroidIPCamera on the internal storage. Tap to pick a different folder, for example on an SD card.</string>
     <string name="pref_register">Register</string>
@@ -134,26 +113,6 @@
     <string name="pref_view_only_enabled_summary">Allow a second login that can watch the stream but cannot change server settings</string>
     <string name="pref_view_only_password">View-only password</string>
     <string name="pref_view_only_username">View-only username</string>
-    <string-array name="recording_retention_entries">
-        <item>Forever</item>
-        <item>1 day</item>
-        <item>3 days</item>
-        <item>7 days</item>
-        <item>14 days</item>
-        <item>30 days</item>
-        <item>60 days</item>
-        <item>90 days</item>
-    </string-array>
-    <string-array name="recording_retention_values" translatable="false">
-        <item>0</item>
-        <item>1</item>
-        <item>3</item>
-        <item>7</item>
-        <item>14</item>
-        <item>30</item>
-        <item>60</item>
-        <item>90</item>
-    </string-array>
     <string name="settings">Settings</string>
     <string name="settings_all_interfaces">All interfaces</string>
     <string name="settings_cancel">Cancel</string>
