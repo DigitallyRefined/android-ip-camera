@@ -544,9 +544,10 @@ class StreamingService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         // Once per process: AppLog outlives a recreated service, so a second onCreate keeps the
-        // history and writer it already has.
+        // history and writer it already has. The files live in the cache, so Android or the user
+        // clearing the app cache also clears the saved log.
         if (!AppLog.isStarted) {
-            AppLog.start(File(noBackupFilesDir, AppLog.DIRECTORY_NAME))
+            AppLog.start(File(cacheDir, AppLog.DIRECTORY_NAME))
             recordLog(
                 AppLogSource.APP,
                 "App started: version ${appVersionName()}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
