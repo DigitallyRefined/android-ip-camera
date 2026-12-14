@@ -802,15 +802,17 @@
             <label for="focusDistance"><span data-i18n="camera.focus"></span> <span class='val-badge' id='focusVal' data-i18n="camera.focusAuto"></span></label>
             <input id="focusDistance" type='range' min='-0.05' max='1.0' step='0.05' value='-1'
               data-control='focus_distance' data-badge='focusVal' data-fmt='focus' style='margin-bottom:10px'>
-            <label id="focusLockRow"
-              style="display:flex; align-items:center; gap:6px; margin:0 0 8px; font-size:13px; color:#ccc; cursor:pointer;">
-              <input type="checkbox" id="focusLockCheckbox"
-                style="margin:0; accent-color:#007AFF;"
-                onchange="setFocusLock(this.checked)">
-              <span data-i18n="camera.lockFocus"></span>
-            </label>
-            <button id="refocusBtn" class="btn btn-action" style="width:100%; margin:0 0 8px;"
-              onclick="refocusNow()" data-i18n="camera.refocusNow"></button>
+            <div id="focusActionsRow" style="display:flex; align-items:center; gap:8px; margin:0 0 8px;">
+              <label id="focusLockRow"
+                style="flex:1 1 0; min-width:0; display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:#ccc; cursor:pointer;">
+                <input type="checkbox" id="focusLockCheckbox"
+                  style="margin:0; accent-color:#007AFF;"
+                  onchange="setFocusLock(this.checked)">
+                <span data-i18n="camera.lockFocus"></span>
+              </label>
+              <button id="refocusBtn" class="btn btn-action" style="flex:1 1 0; width:0; min-width:0; margin:0;"
+                onclick="refocusNow()" data-i18n="camera.refocusNow"></button>
+            </div>
             <div id="focusHint" class="hint" style="display:none; margin:0 0 18px; font-size:12px; color:#ccc"></div>
 
             <label for="exposure"><span data-i18n="camera.exposure"></span> <span class='val-badge' id='exposureVal'>0</span></label>
@@ -4165,13 +4167,17 @@
       const manual = focusManualSelected();
       const cb = getElById('focusLockCheckbox');
       const row = getElById('focusLockRow');
+      const actions = getElById('focusActionsRow');
+      const refocus = getElById('refocusBtn');
+      if (actions) actions.style.display = focusLockSupported ? 'flex' : 'none';
+      // Re-focus is only useful to recover a lock whose restore scan failed. Continuous AF is
+      // already running when unlocked, and a manual distance is already fixed; showing it there
+      // would either duplicate AF or clear the backend override while the slider still says manual.
+      if (refocus) refocus.style.display = (focusLockSupported && focusLocked && !manual) ? '' : 'none';
       if (row) {
-        row.style.display = focusLockSupported ? '' : 'none';
         row.style.opacity = '1';
         row.style.cursor = 'pointer';
       }
-      const refocus = getElById('refocusBtn');
-      if (refocus) refocus.style.display = focusLockSupported ? '' : 'none';
       if (cb) {
         cb.checked = !!focusLocked || manual;
         // A manual distance shows as checked (focus is effectively locked), and unchecking it

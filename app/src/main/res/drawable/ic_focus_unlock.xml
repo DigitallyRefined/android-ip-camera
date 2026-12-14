@@ -5,7 +5,7 @@
     android:viewportHeight="24">
     <!-- Open shackle: the left leg ends well above the lock body instead of entering it. -->
     <path
-        android:pathData="M17,10V5.5a4.5,4.5 0 0 0 -9,0V8"
+        android:pathData="M17,10V5.5a4.5,4.5 0 0 0 -9,0V6"
         android:strokeColor="#FFFFFFFF"
         android:strokeWidth="2.4"
         android:strokeLineCap="round"

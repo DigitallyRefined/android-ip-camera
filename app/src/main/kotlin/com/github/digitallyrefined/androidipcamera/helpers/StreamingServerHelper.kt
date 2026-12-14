@@ -1983,7 +1983,6 @@ class StreamingServerHelper(
     ) {
         fun toJsonString(): String = JSONObject().apply {
             put("viewOnly", viewOnly)
-            put("focusState", runtimeFocus ?: JSONObject.NULL)
             put("cameras", JSONArray().apply {
                 cameras.forEach { camera ->
                     put(JSONObject().apply {
@@ -2039,7 +2038,13 @@ class StreamingServerHelper(
                     })
                 }
             })
-            put("status", deviceStatusJson(recordStatus, batteryPercent, wifiStrength, temperatureC))
+            put("status", deviceStatusJson(
+                recordStatus,
+                batteryPercent,
+                wifiStrength,
+                temperatureC,
+                runtimeFocus,
+            ))
             put("settings", JSONObject().apply {
                 // Keep global stream-level settings here; per-camera lens settings are exposed
                 // under `cameras[].lensSettings` and should be used by the UI.

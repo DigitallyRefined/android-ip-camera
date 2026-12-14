@@ -879,7 +879,6 @@ class MainActivity : AppCompatActivity() {
             ipAddressText.visibility = View.VISIBLE
             urlBar.visibility = View.VISIBLE
             settingsButton.visibility = View.VISIBLE
-            focusLockButton.visibility = View.VISIBLE
             hidePreviewButton.visibility = View.VISIBLE
             helpButton.visibility = View.VISIBLE
             exitButton.visibility = View.VISIBLE
@@ -888,6 +887,7 @@ class MainActivity : AppCompatActivity() {
             val hasClients = streamingService?.hasActiveClients() == true
 
             switchCameraButton.visibility = if (hasClients) View.GONE else View.VISIBLE
+            focusLockButton.visibility = if (hasClients) View.GONE else View.VISIBLE
             viewFinder.visibility = if (hasClients) View.INVISIBLE else View.VISIBLE
             noClientMessage.visibility = if (hasClients) View.VISIBLE else View.GONE
             noClientMessage.text = if (hasClients) getString(R.string.streaming_active) else ""
@@ -914,10 +914,12 @@ class MainActivity : AppCompatActivity() {
     private fun showNoClientMessage(show: Boolean) {
         val rootView = viewBinding.root
         val switchCameraButton = findViewById<ImageButton>(R.id.switchCameraButton)
+        val focusLockButton = findViewById<ImageButton>(R.id.focusLockButton)
         if (show) {
             noClientMessage.visibility = View.GONE
             if (!userHiddenPreview) {
                 switchCameraButton.visibility = View.VISIBLE
+                focusLockButton.visibility = View.VISIBLE
                 viewBinding.viewFinder.visibility = View.VISIBLE
                 rootView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
             }
@@ -929,6 +931,8 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             switchCameraButton.visibility = View.GONE
+            // Like lens selection, locking focus only applies to the idle phone preview.
+            focusLockButton.visibility = View.GONE
             noClientMessage.text = getString(R.string.streaming_active)
             noClientMessage.compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
             noClientMessage.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_streaming_dot, 0, 0, 0)
