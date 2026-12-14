@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -71,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private var openTunnelPollJob: Job? = null
     private lateinit var backGestureCallback: OnBackPressedCallback
     private lateinit var sponsorButton: ImageButton
+    private lateinit var focusLockButton: ImageButton
     private var isFullscreen = false
     private var hideZoomIndicatorJob: Job? = null
     private var pinchZoomRatio = 1.0f
@@ -121,6 +124,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             showNoClientMessage(!hasClients)
+            updateFocusLockButton()
             updateOpenTunnelText()
             maybePromptFullScreenIntentPermission()
         }
@@ -129,6 +133,7 @@ class MainActivity : AppCompatActivity() {
             clearServiceCallbacks()
             isBound = false
             streamingService = null
+            updateFocusLockButton()
         }
     }
 
@@ -228,6 +233,10 @@ class MainActivity : AppCompatActivity() {
         }
         updateSponsorButtonVisibility()
 
+        focusLockButton = findViewById(R.id.focusLockButton)
+        focusLockButton.setOnClickListener { toggleFocusLock() }
+        updateFocusLockButton()
+
         findViewById<ImageButton>(R.id.switchCameraButton).setOnClickListener { anchor ->
             showCameraPickerMenu(anchor)
         }
@@ -316,6 +325,7 @@ class MainActivity : AppCompatActivity() {
         menu.setOnMenuItemClickListener { item ->
             val selected = options.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
             service.selectCameraById(selected.first)
+            updateFocusLockButton()
             true
         }
         menu.show()
@@ -440,6 +450,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Refresh the IP address text in case the port was changed in settings
         updateIpAddressText()
+        updateFocusLockButton()
         updateOpenTunnelText()
         startOpenTunnelPolling()
         checkNotificationChannelEnabled()
@@ -802,6 +813,29 @@ class MainActivity : AppCompatActivity() {
         return "unknown"
     }
 
+    /** Toggle the current camera's focus lock from the on-phone preview. */
+    private fun toggleFocusLock() {
+        val service = streamingService ?: return
+        val next = !service.isFocusLocked()
+        service.setFocusLock(next)
+        updateFocusLockButton()
+        Toast.makeText(
+            applicationContext,
+            getString(if (next) R.string.focus_locked else R.string.focus_unlocked),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    /** Show whether the current camera's focus is locked, matching the web UI's checkbox. */
+    private fun updateFocusLockButton() {
+        if (!::focusLockButton.isInitialized) return
+        val locked = streamingService?.isFocusLocked() == true
+        focusLockButton.alpha = if (locked) 1f else 0.6f
+        focusLockButton.imageTintList = ColorStateList.valueOf(
+            if (locked) 0xFF459EFF.toInt() else Color.WHITE
+        )
+    }
+
     private fun hideShowPreview() {
         val viewFinder = viewBinding.viewFinder
         val rootView = viewBinding.root
@@ -825,6 +859,7 @@ class MainActivity : AppCompatActivity() {
             switchCameraButton.visibility = View.GONE
             settingsButton.visibility = View.GONE
             noClientMessage.visibility = View.GONE
+            focusLockButton.visibility = View.GONE
             hidePreviewButton.visibility = View.GONE
             helpButton.visibility = View.GONE
             exitButton.visibility = View.GONE
@@ -847,6 +882,7 @@ class MainActivity : AppCompatActivity() {
             ipAddressText.visibility = View.VISIBLE
             urlBar.visibility = View.VISIBLE
             settingsButton.visibility = View.VISIBLE
+            focusLockButton.visibility = View.VISIBLE
             hidePreviewButton.visibility = View.VISIBLE
             helpButton.visibility = View.VISIBLE
             exitButton.visibility = View.VISIBLE

@@ -12,6 +12,9 @@
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>
+    <string name="focus_lock">Lock focus</string>
+    <string name="focus_locked">Focus locked</string>
+    <string name="focus_unlocked">Focus unlocked</string>
     <string name="help">Help</string>
     <string name="location_permission_denied">Location permission denied GPS night mode cannot get a position</string>
     <string name="microphone_permission_denied">Microphone permission denied audio streaming disabled</string>

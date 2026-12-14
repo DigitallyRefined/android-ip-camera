@@ -1205,6 +1205,26 @@ class StreamingService : LifecycleService() {
     fun isCameraRunning() = captureRunning
     fun hasActiveClients() = encoders.any { it.hasClients() } || localRecorder?.isRecording == true || cameraAlwaysOn()
 
+    /** Current camera's saved focus-lock state, for the on-phone lock button. */
+    fun isFocusLocked(): Boolean {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val id = prefs.getString(PREF_CAMERA_ID, null) ?: camId()
+        val phys = id.substringAfter(':', id)
+        return when {
+            prefs.contains("focus_lock_$id") -> prefs.getString("focus_lock_$id", "false") == "true"
+            prefs.contains("focus_lock_$phys") -> prefs.getString("focus_lock_$phys", "false") == "true"
+            else -> false
+        }
+    }
+
+    /**
+     * On-phone focus lock toggle. It uses the same control path as the web UI, so the saved lock
+     * and the current backend state stay in sync, and a snapshot or stream restart can restore it.
+     */
+    fun setFocusLock(enabled: Boolean) {
+        handleRemoteControl("focus_lock", if (enabled) "true" else "false")
+    }
+
     /** Returns `(currentZoom, minZoom, maxZoom)` for the active camera. */
     fun getZoomState(): Triple<Float, Float, Float> {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
