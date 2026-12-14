@@ -364,6 +364,24 @@ class StreamingService : LifecycleService() {
     var onClientDisconnected: (() -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
 
+    /** Claims the one-time MP4 finalization shared by shutdown and onDestroy(). */
+    private val shutdownFinalizer = ShutdownFinalizer()
+
+    /**
+     * Power off and restart kill the process without destroying the service, which would leave
+     * the open MP4 without its index. Android announces the shutdown first, so finish the clip
+     * here. The saved recording mode is untouched, so recording resumes after the next boot.
+     */
+    private val shutdownReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SHUTDOWN) return
+            if (shutdownFinalizer.isClaimed) return
+            Log.i(TAG, "Phone is shutting down; saving the current recording")
+            recordLog(AppLogSource.SERVICE, "Shutdown: saving the current recording")
+            finalizeRecordingOnce()
+        }
+    }
+
     private val notificationChannelReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
@@ -626,6 +644,10 @@ class StreamingService : LifecycleService() {
         startCameraWatchdog()
         startProcessPauseCheck()
         startEcoIdleLoop()
+        // ACTION_SHUTDOWN is a protected system broadcast, so no permission is needed and
+        // NOT_EXPORTED keeps other apps from sending it to this receiver.
+        ContextCompat.registerReceiver(this, shutdownReceiver,
+            IntentFilter(Intent.ACTION_SHUTDOWN), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             registerReceiver(notificationChannelReceiver,
                 IntentFilter(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
@@ -665,10 +687,12 @@ class StreamingService : LifecycleService() {
     override fun onDestroy() {
         super.onDestroy()
         recordLog(AppLogSource.SERVICE, "Service destroyed")
+        try { unregisterReceiver(shutdownReceiver) } catch (_: Exception) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
             try { unregisterReceiver(notificationChannelReceiver) } catch (_: Exception) {}
-        stopContinuousRecording()
-        safeStopRecording()
+        // Same claim as the shutdown broadcast: whichever path runs first closes the clip, the
+        // other one only finds the recorder already detached.
+        finalizeRecordingOnce()
         // The service is going away, so the torch has nothing left to keep the camera open for;
         // clearing this first stops the guard in stopCamera() from leaking the session.
         cameraHeldForTorch = false
@@ -5533,6 +5557,9 @@ class StreamingService : LifecycleService() {
 
     fun startRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.MANUAL): RecordingResponse {
         synchronized(recordingLock) {
+            if (shutdownFinalizer.isClaimed) return Triple(false, "503 Service Unavailable",
+                """{"error":"shutting_down","message":"The device is shutting down; recording cannot start"}"""
+            )
             if (overheatPaused) return Triple(false, "503 Service Unavailable",
                 """{"error":"overheated","message":"Recording is paused while the battery is too hot"}"""
             )
@@ -5584,6 +5611,16 @@ class StreamingService : LifecycleService() {
                 recorder.start()
                 enc.requestKeyFrame()
                 synchronized(motionTagLock) {
+                    // Shutdown may have claimed finalization while the encoder was starting.
+                    // Do not attach a fresh recorder after it; close this one instead.
+                    if (shutdownFinalizer.isClaimed) {
+                        try { recorder.stop() } catch (_: Exception) {}
+                        recordingNeeded = false
+                        restoreNoViewerCameraState()
+                        return Triple(false, "503 Service Unavailable",
+                            """{"error":"shutting_down","message":"The device is shutting down; recording cannot start"}"""
+                        )
+                    }
                     if (trigger == LocalRecorder.Trigger.MOTION && pendingEventTags.isNotEmpty()) {
                         recorder.addDetectionTags(pendingEventTags)
                         pendingEventTags = emptyList()
@@ -5783,7 +5820,7 @@ class StreamingService : LifecycleService() {
 
     /** Runs the camera continuously, closing and reopening a new file every segment. */
     private fun startContinuousRecording(trigger: LocalRecorder.Trigger = LocalRecorder.Trigger.CONTINUOUS) {
-        if (overheatPaused) return
+        if (overheatPaused || shutdownFinalizer.isClaimed) return
         if (continuousRecordingJob?.isActive == true) return
         val stillWanted = {
             if (trigger == LocalRecorder.Trigger.SCHEDULED) motionMonitor?.scheduledRecording == true
@@ -5791,7 +5828,9 @@ class StreamingService : LifecycleService() {
         }
         continuousRecordingJob = lifecycleScope.launch(Dispatchers.IO) {
             val self = coroutineContext[kotlinx.coroutines.Job]
-            while (isActive && continuousRecordingJob === self && stillWanted()) {
+            while (isActive && continuousRecordingJob === self && stillWanted() &&
+                !shutdownFinalizer.isClaimed
+            ) {
                 try {
                     if (overheatPaused) {
                         delay(5_000)
@@ -5929,6 +5968,19 @@ class StreamingService : LifecycleService() {
     private fun stopContinuousRecording() {
         continuousRecordingJob?.cancel()
         continuousRecordingJob = null
+    }
+
+    /**
+     * Finalizes the active clip once, for either the shutdown broadcast or onDestroy(). The
+     * recorder detach inside [safeStopRecording] is atomic, so an explicit stop that wins the
+     * race leaves this a no-op; the claim prevents a repeated shutdown broadcast from running
+     * MediaMuxer.stop() on the same recorder again. Waits only as long as the process is likely
+     * to survive during power-off.
+     */
+    private fun finalizeRecordingOnce() {
+        if (!shutdownFinalizer.claim()) return
+        stopContinuousRecording()
+        shutdownFinalizer.runClaimed { safeStopRecording() }
     }
 
     /** Surfaces a recording failure in logcat, the app log, a notification and /record/status. */
