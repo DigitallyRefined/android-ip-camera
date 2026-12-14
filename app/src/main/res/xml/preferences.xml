@@ -128,6 +128,19 @@
     </PreferenceCategory>
 
     <PreferenceCategory
+        android:title="@string/pref_low_light_category"
+        app:iconSpaceReserved="false">
+        <ListPreference
+            android:key="stream_fps_min"
+            android:title="@string/pref_fps_min"
+            android:summary="@string/pref_fps_min_summary"
+            android:defaultValue="5"
+            android:entries="@array/fps_min_entries"
+            android:entryValues="@array/fps_min_values"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
         android:title="@string/pref_recording_category"
         app:iconSpaceReserved="false">
         <Preference

@@ -70,4 +70,78 @@ class CaptureFpsTest {
         assertNull(CaptureFps.select(emptyList(), 30))
         assertNull(CaptureFps.select(listOf(range(0, 0), range(30, 15)), 30))
     }
+
+    @Test
+    fun `a floor at the target keeps the fixed range`() {
+        val ranges = listOf(range(15, 30), range(24, 30), range(30, 30))
+        assertEquals(range(30, 30), CaptureFps.select(ranges, 30, 30))
+        // A floor above the target is nonsense, but it must not widen the range either.
+        assertEquals(range(30, 30), CaptureFps.select(ranges, 30, 60))
+        assertEquals(range(30, 30), CaptureFps.select(ranges, 30, 0))
+    }
+
+    @Test
+    fun `a lower floor picks the slowest advertised range under the same ceiling`() {
+        val ranges = listOf(range(15, 30), range(24, 30), range(30, 30))
+        // A floor of 5 cannot be honoured by this advert, so the lowest floor it does offer wins:
+        // that is the most exposure time the sensor can give without breaking the ceiling.
+        assertEquals(range(15, 30), CaptureFps.select(ranges, 30, 5))
+        assertEquals(range(15, 30), CaptureFps.select(ranges, 30, 15))
+        assertEquals(range(24, 30), CaptureFps.select(ranges, 30, 20))
+    }
+
+    @Test
+    fun `a low floor uses a wide range the camera advertises`() {
+        val ranges = listOf(range(7, 30), range(15, 30), range(30, 30), range(60, 60))
+        assertEquals(range(7, 30), CaptureFps.select(ranges, 30, 5))
+        // The user asked for at least 10 fps, so [7,30] is out of the question.
+        assertEquals(range(15, 30), CaptureFps.select(ranges, 30, 10))
+        // The ceiling still wins: a 60 fps request never drops to a 30 fps ceiling.
+        assertEquals(range(60, 60), CaptureFps.select(ranges, 60, 5))
+    }
+
+    @Test
+    fun `a single wide range is used when it is all the camera offers`() {
+        // Some HALs advertise one range only; the floor then cannot be honoured, but the stream
+        // still gets the exposure headroom instead of a fixed rate.
+        assertEquals(range(7, 30), CaptureFps.select(listOf(range(7, 30)), 30, 15))
+    }
+
+    @Test
+    fun `without an exact ceiling the containing range with the highest floor is used`() {
+        // No range has the requested 24 fps ceiling, so the floor from step 1 cannot be matched
+        // exactly; the containing range that violates the floor the least wins.
+        val ranges = listOf(range(5, 30), range(15, 30), range(30, 30))
+        assertEquals(range(15, 30), CaptureFps.select(ranges, 24, 20))
+        assertEquals(range(15, 30), CaptureFps.select(ranges, 24, 5))
+    }
+
+    @Test
+    fun `a floor never invents a range the camera does not advertise`() {
+        assertEquals(range(60, 60), CaptureFps.select(listOf(range(60, 60)), 30, 5))
+        assertNull(CaptureFps.select(emptyList(), 30, 5))
+        assertNull(CaptureFps.select(listOf(range(0, 0), range(30, 15)), 30, 5))
+    }
+
+    @Test
+    fun `floor selection does not depend on advertisement order`() {
+        val ranges = listOf(range(30, 30), range(7, 30), range(15, 30), range(24, 30))
+        for (permutation in listOf(ranges, ranges.reversed(), listOf(ranges[2], ranges[0], ranges[3], ranges[1]))) {
+            assertEquals(range(7, 30), CaptureFps.select(permutation, 30, 5))
+        }
+    }
+
+    @Test
+    fun `advertised ranges are deduplicated and sorted by ceiling then floor`() {
+        // The pairs a Moto G06 (lagos) reports, in the order the HAL prints them, plus junk.
+        val raw = listOf(
+            range(10, 10), range(15, 15), range(15, 20), range(20, 20), range(5, 30), range(30, 30),
+            range(30, 30), range(0, 0), range(30, 15),
+        )
+        assertEquals(
+            listOf(range(10, 10), range(15, 15), range(15, 20), range(20, 20), range(5, 30), range(30, 30)),
+            CaptureFps.sanitize(raw),
+        )
+        assertEquals(emptyList<FpsRange>(), CaptureFps.sanitize(emptyList()))
+    }
 }

@@ -206,6 +206,22 @@ class SettingsActivity : AppCompatActivity() {
             }
             refreshFullScreenNotificationPreference()
 
+            // Low-light video: the frame rate floor is baked into the camera session when it
+            // binds, so a change has to restart the service. It is also settable from the web
+            // panel (fps_min=), which writes the same preference.
+            findPreference<androidx.preference.ListPreference>("stream_fps_min")?.apply {
+                summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
+                setOnPreferenceChangeListener { _, newValue ->
+                    // Persist before the restart so the service reads the new floor; the
+                    // preference framework only writes it after this listener returns.
+                    PreferenceManager.getDefaultSharedPreferences(requireContext()).edit {
+                        putString("stream_fps_min", newValue.toString())
+                    }
+                    restartStreamingServer()
+                    true
+                }
+            }
+
             // Set up certificate selection preference
             findPreference<Preference>("certificate_path")?.apply {
                 setOnPreferenceClickListener {

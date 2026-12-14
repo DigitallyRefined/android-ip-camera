@@ -1648,6 +1648,7 @@ class StreamingServerHelper(
                     "contrast" to "0",
                     "mirror" to "false",
                     "fps" to "30",
+                    "fps_min" to "5",
                     StreamEncoding.PREF_BITRATE to StreamEncoding.AUTO,
                     StreamEncoding.PREF_BITRATE_MODE to StreamEncoding.MODE_VBR,
                     StreamEncoding.PREF_KEYFRAME_INTERVAL to StreamEncoding.DEFAULT_KEYFRAME_INTERVAL_SEC.toString(),
@@ -1832,6 +1833,12 @@ class StreamingServerHelper(
         /** Backend actually running, or null while the camera is idle. */
         val activeCaptureApi: String?,
         val fps: String,
+        /** Lowest FPS auto-exposure may fall to in low light ("fps" stays the ceiling). */
+        val fpsMin: String,
+        /** Advertised CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES of the selected camera (lower..upper). */
+        val fpsRanges: List<FpsRange>,
+        /** Exposure compensation range of the selected camera; null when it has none. */
+        val exposureCompensation: ExposureCompensation?,
         val torch: String,
         val deviceHasFlash: Boolean,
         val audioGain: String,
@@ -2054,6 +2061,24 @@ class StreamingServerHelper(
                 put("captureApi", settings.captureApi)
                 put("activeCaptureApi", settings.activeCaptureApi ?: JSONObject.NULL)
                 put("fps", settings.fps)
+                // Low-light behaviour: the FPS floor of the AE target range.
+                put("fpsMin", settings.fpsMin)
+                // AE frame-rate ranges the camera advertises, as [lower, upper] pairs, so the
+                // panel lists only what the device can actually be asked for.
+                put("fpsRanges", JSONArray().apply {
+                    settings.fpsRanges.forEach { r ->
+                        put(JSONArray().apply { put(r.lower); put(r.upper) })
+                    }
+                })
+                // Exposure compensation (EV steps), so the panel can bound its slider to what the
+                // sensor accepts instead of a hard-coded ±10 steps.
+                put("exposureCompensation", JSONObject().apply {
+                    val ec = settings.exposureCompensation
+                    put("supported", ec != null)
+                    put("min", ec?.minIndex ?: JSONObject.NULL)
+                    put("max", ec?.maxIndex ?: JSONObject.NULL)
+                    put("stepEv", ec?.stepEv ?: JSONObject.NULL)
+                })
                 put("torch", settings.torch)
                 // Whether ANY rear lens can drive the flash — the torch is a device-level unit,
                 // so the UI may offer it even when the selected camera reports none.
@@ -2426,6 +2451,11 @@ class StreamingServerHelper(
             captureApi = captureApiPref,
             activeCaptureApi = activeCaptureApi(),
             fps = fps,
+            fpsMin = (prefs.getString("stream_fps_min", "5")?.toIntOrNull() ?: 5)
+                .coerceIn(1, fpsInt)
+                .toString(),
+            fpsRanges = CaptureFps.advertised(context, cameraId),
+            exposureCompensation = ExposureCompensation.forCamera(context, cameraId),
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),
             audioGain = prefs.getString("audio_gain", "1.0") ?: "1.0",

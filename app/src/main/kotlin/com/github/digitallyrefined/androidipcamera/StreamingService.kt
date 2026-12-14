@@ -417,6 +417,10 @@ class StreamingService : LifecycleService() {
         private const val PREF_SIREN_DURATION = "siren_duration_seconds"
         private const val PREF_TORCH_STRENGTH = "torch_strength"
         private const val PREF_ECO_IDLE = "eco_idle_enabled"
+        /** Lowest FPS auto-exposure may drop to in low light ("stream_fps" stays the ceiling). */
+        private const val PREF_STREAM_FPS_MIN = "stream_fps_min"
+        /** Default low-light FPS floor: lets a dark scene stretch the exposure to 1/5 s. */
+        private const val DEFAULT_STREAM_FPS_MIN = 5
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -2197,6 +2201,19 @@ class StreamingService : LifecycleService() {
     private fun streamFps(): Int =
         (PreferenceManager.getDefaultSharedPreferences(this).getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
 
+    /**
+     * Lowest frame rate auto-exposure may fall to in low light. A floor equal to [streamFps] pins
+     * the AE range to a single rate (the old behaviour, 1/30 s exposure cap); a lower floor lets
+     * the driver trade frame rate for exposure time in a dark scene, which is what makes a dim
+     * room readable instead of black. Kept at or below the main FPS so the range is always sane.
+     */
+    private fun streamFpsMin(): Int {
+        val stored = PreferenceManager.getDefaultSharedPreferences(this)
+            .getString(PREF_STREAM_FPS_MIN, DEFAULT_STREAM_FPS_MIN.toString())
+            ?.toIntOrNull() ?: DEFAULT_STREAM_FPS_MIN
+        return stored.coerceIn(1, streamFps())
+    }
+
     private fun parseClockMinutes(value: String): Int? {
         val match = Regex("^(\\d{1,2}):(\\d{2})$").find(value.trim()) ?: return null
         val hour = match.groupValues[1].toIntOrNull() ?: return null
@@ -2701,7 +2718,7 @@ class StreamingService : LifecycleService() {
         }.takeIf { demand.nv21 }
         try {
             val pipe = newPipe(Size(cap.chosenW, cap.chosenH))
-            cap.start(pipe.surfaceTexture, streamFps(), onFrame = onFrame)
+            cap.start(pipe.surfaceTexture, streamFps(), minFps = streamFpsMin(), onFrame = onFrame)
         } catch (e: Exception) {
             // Not the backend yet, so stopCamera() cannot release it. Its pipe and encoder go once the
             // preview stops.
@@ -2812,6 +2829,7 @@ class StreamingService : LifecycleService() {
                 h264?.setEncoder(null)
             },
             onFocusEvent = { message -> recordLog(AppLogSource.CAMERA, message) },
+            minFps = streamFpsMin()
         ) { img ->
             try {
                 // Motion detection reads the luma plane without disturbing the encoders' buffers.
@@ -4801,10 +4819,26 @@ class StreamingService : LifecycleService() {
                 if (siren.isRunning() && seconds > 0) armSirenAutoStop(seconds)
             }
             "exposure" -> {
-                val ev = value.toIntOrNull() ?: return
+                // Clamp to the sensor's advertised steps: an index the device does not accept is
+                // dropped asynchronously by CameraX/Camera1, so the panel would show a shift that
+                // never happened.
+                val requested = value.toIntOrNull() ?: return
+                val info = ExposureCompensation.forCamera(this, id)
+                val ev = info?.clamp(requested) ?: requested
+                if (info != null && ev != requested) {
+                    Log.w(TAG, "exposure $requested clamped to $ev (range ${info.range})")
+                }
                 prefs.edit { putString("exposure_$id", ev.toString()) }
                 if (physicalId.isNotBlank() && physicalId != id) prefs.edit { putString("exposure_$physicalId", ev.toString()) }
                 launchMain { backend?.setExposure(ev) }
+            }
+            "fps_min" -> {
+                // The AE target range is baked into the use cases when the camera binds, so a new
+                // floor needs a rebind. It is a coarse control (5/10/15/30), so a restart is cheap.
+                val fps = value.trim().toIntOrNull()?.coerceIn(1, 60) ?: return
+                prefs.edit { putString(PREF_STREAM_FPS_MIN, fps.toString()) }
+                Log.i(TAG, "low-light FPS floor=$fps (ceiling ${streamFps()})")
+                if (captureRunning) debouncedStartCamera(force = true)
             }
             "zoom" -> {
                 val z = value.toFloatOrNull() ?: return

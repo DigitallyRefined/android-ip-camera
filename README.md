@@ -87,7 +87,8 @@ Choose the lens and adjust the picture, night mode and framing.
 * **Quick controls:** switch camera, torch, mute audio, push-to-talk, start a recording and take a snapshot.
 * **Siren:** trigger a web-controlled two-tone siren, optionally with an auto-stop duration.
 * **Torch brightness:** API 33+ multi-level flash brightness, with a binary fallback on older devices.
-* **Lens:** zoom, focus, exposure and contrast.
+* **Lens:** zoom, focus, exposure compensation (with the slider bounded to the sensor's own EV range) and contrast.
+* **Low light:** a frame rate floor that lets auto-exposure lengthen the exposure in the dark.
 * **Night Vision:** night-sight stills, night exposure/ISO and grayscale.
 * **Automatic night mode:** switch night-sight, grayscale, the lens and the torch automatically from GPS, ambient light, a schedule or the camera's own exposure.
 * **Framing & orientation:** rotation, mirror, output scale and crop.
@@ -122,6 +123,7 @@ See **Web control panel settings** for defaults and the full technical behaviour
 
 ### Camera tab
 
+* **Low-light FPS floor** sits next to the exposure control: in a dark scene auto-exposure may slow the camera down to this rate so it can lengthen the exposure and brighten the picture. It is the floor of the camera's `CONTROL_AE_TARGET_FPS_RANGE`, not an encoder setting; the stream frame rate itself is in the **Stream** tab. The list shows only the ranges the camera actually advertises as max/min pairs (e.g. `30/5` = up to 30 fps, may drop to 5 in the dark; equal numbers keep the rate fixed); a stored floor the camera cannot offer is displayed as the range the server picks for it.
 * **Night-sight mode** replaces live video with night-sight stills. Expect a much lower frame rate and a pause while each photo is captured.
 * Cameras without manual night exposure can produce slow stills without getting brighter; normal video with grayscale may look better.
 * If the still pipeline keeps timing out (some legacy HALs hang on `takePicture` while preview runs), Night-sight mode stays selected but the stream automatically falls back to normal live video, keeping grayscale and the automatic night decision active.
@@ -145,6 +147,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 
 ### Stream tab
 
+* **Frame Rate (fps):** the output frame rate of the stream (and the ceiling for the AE target range picked when the camera starts). Encoder pacing follows it immediately; the camera session picks the new range up on its next restart.
 * **Browser Playback:** H.264 needs HTTPS/TLS and a browser with WebCodecs; MJPEG works everywhere. The choice is per browser.
 * **Target bitrate:** Auto scales about 0.2 bits per pixel per frame with resolution and frame rate. A manual value stays fixed and is clamped to what the device encoder supports.
 * **Bitrate mode:** VBR favours quality; CBR favours steadier bandwidth. CBR falls back to VBR when unsupported. Android 12+ applies a VBR quality floor, so a low target can still produce a higher average bitrate.
@@ -505,7 +508,7 @@ When the streaming server is running (default port `4444`, via `https://` or `ht
 
 * **Web Control Panel (`/`, GET)**
   * **Usage:** Open `https://[ip_address]:[port]/` (or `http://...`) in any web browser.
-  * **Description:** Serves the built-in control panel, which plays the rear or front camera video stream and allows muting/unmuting audio. Remote controls include: camera selection, image rotation, manual video recording, audio/video sync, flashlight toggle, resolution, zoom, exposure, contrast and optional GPU noise reduction.
+  * **Description:** Serves the built-in control panel, which plays the rear or front camera video stream and allows muting/unmuting audio. Remote controls include: camera selection, image rotation, manual video recording, audio/video sync, flashlight toggle, resolution, frame rate and low-light frame-rate floor, zoom, exposure compensation, contrast and optional GPU noise reduction.
 * **Motion JPEG Video Stream (`/video/mjpeg`, GET)**
   * **Usage:** Open directly in a web browser or configure in external home automation tools (e.g. Home Assistant MJPEG IP Camera).
   * **Format:** `multipart/x-mixed-replace; boundary=frame`
@@ -619,13 +622,14 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `camera=<id|front|back|toggle>`: Switches the active camera sensor (supports logical:physical ids).
   * `resolution=<low|medium|high|auto|max|WxH>`: Change capture/stream resolution. Use `low|medium|high` for presets; `auto`/`max` or explicit `WxH` may be used to control the negotiated stream size.
   * `fps=<1..60>`: Main stream frame rate.
+  * `fps_min=<1..60>`: Lowest frame rate auto-exposure may fall to in a dark scene (the "low-light FPS floor"; default 5, clamped to `fps`). The camera requests that range as `CONTROL_AE_TARGET_FPS_RANGE`, so a lower floor lets the driver lengthen the exposure instead of holding a fixed 1/`fps` s ceiling — this is what makes a dim room readable rather than nearly black. Setting it equal to `fps` restores the fixed-rate behaviour. Only ranges the camera advertises are used, and the camera is rebuilt when the value changes. The current value is reported as `settings.fpsMin` in `/info.json`, and the camera's advertised `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` as `settings.fpsRanges` (`[[lower, upper], …]`), which the web panel uses to list only the ranges the device can actually provide (as max/min pairs, e.g. 30/5).
   * `stream_bitrate=<auto|500..8000>`: Main stream target bitrate in kbps. `auto` scales ~0.2 bits per pixel per frame with resolution and frame rate.
   * `stream_bitrate_mode=<vbr|cbr>`: Main stream rate control mode (falls back to VBR when unsupported). Android 12+ enforces a minimum quality floor in VBR, so a low `stream_bitrate` can still produce a higher average bitrate; CBR bypasses that floor and stays closer to the target.
   * `stream_keyframe_interval=<1..120>`: Seconds between main stream keyframes.
   * `stream_denoise=<0..100>`: **Noise Reduction** slider. Spatial noise reduction runs on the phone's GPU before H.264 encoding; `0` disables it and the GPU load scales with the slider: levels 1–25 sample a 5-tap cross, 26–50 a full 3×3, 51–75 add one wider ring, and 76–100 add the second ring. It applies live only to the back camera's GPU H.264 path, so MJPEG, front-camera and software YUV streams are not filtered. When the web panel's preview is MJPEG, switch to H.264 to see the effect live; RTSP and recordings still use it. The current value is reported as `streamDenoise` in `/info.json`.
   * `zoom=<value>`: Adjusts digital zoom (e.g., `1.0`, `2.5`).
   * `scale=<value>`: Adjusts preview stream scale (per-camera; e.g., `0.5`, `1.0`).
-  * `exposure=<value>`: Adjusts exposure value (per-camera).
+  * `exposure=<value>`: Adjusts exposure compensation for the selected camera, as a step index in the range the sensor reports (usually ±12 steps of 1/3 EV, i.e. ±4 EV). The range, step size and support are reported as `settings.exposureCompensation` (`supported`, `min`, `max`, `stepEv`) in `/info.json`, and the web panel bounds its slider to them and shows the resulting EV shift. An out-of-range value is clamped. Applied live; no camera restart.
   * `contrast=<value>`: Adjusts contrast (software; per-camera, integer).
   * `torch=<on|off|toggle>`: Controls the flashlight.
   * `audio_gain=<value>`: Changes microphone gain multiplier (e.g., `1.0`, `2.0`).
