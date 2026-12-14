@@ -251,7 +251,6 @@
   "recordings.retention": "Keep recordings for",
   "recordings.retentionDays": "{{days}} days",
   "recordings.retentionForever": "Forever",
-  "recordings.retentionHint": "Older recordings are deleted automatically. Other files are kept.",
   "recordings.retentionOneDay": "1 day",
   "recordings.scheduled": "Scheduled recording",
   "recordings.scheduledActive": "Recording window active",

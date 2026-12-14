@@ -251,7 +251,6 @@
   "recordings.retention": "录像保留时间",
   "recordings.retentionDays": "{{days}} 天",
   "recordings.retentionForever": "永久保留",
-  "recordings.retentionHint": "超过保留时间的录像会自动删除，其他文件会保留。",
   "recordings.retentionOneDay": "1 天",
   "recordings.scheduled": "定时录像",
   "recordings.scheduledActive": "录像窗口已激活",
