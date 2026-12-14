@@ -72,6 +72,7 @@ class StreamingStatusTest {
         val status = deviceStatusJson(
             record = record,
             batteryPercent = 82,
+            charging = true,
             wifiStrength = -1,
             temperatureC = 41.5,
             focusState = "af=auto locked=false",
@@ -80,6 +81,7 @@ class StreamingStatusTest {
         assertEquals(true, status.getJSONObject("record").getBoolean("recording"))
         assertEquals("motion", status.getJSONObject("record").getString("mode"))
         assertEquals(82, status.getInt("batteryPercent"))
+        assertTrue(status.getBoolean("charging"))
         assertEquals(-1, status.getInt("wifiStrength"))
         assertEquals(41.5, status.getDouble("temperatureC"), 0.0)
         assertEquals("af=auto locked=false", status.getString("focusState"))

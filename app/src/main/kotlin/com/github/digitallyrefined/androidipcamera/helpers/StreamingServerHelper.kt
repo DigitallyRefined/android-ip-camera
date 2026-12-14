@@ -1976,6 +1976,8 @@ class StreamingServerHelper(
         val context: Context,
         val cameras: List<InfoCamera>,
         val batteryPercent: Int,
+        /** True while the phone is on external power (charging or full). */
+        val charging: Boolean,
         val wifiStrength: Int,
         /** Battery temperature in degrees Celsius, or null when the device does not report it. */
         val temperatureC: Double?,
@@ -2048,6 +2050,7 @@ class StreamingServerHelper(
             put("status", deviceStatusJson(
                 recordStatus,
                 batteryPercent,
+                charging,
                 wifiStrength,
                 temperatureC,
                 runtimeFocus,
@@ -2332,6 +2335,7 @@ class StreamingServerHelper(
             context = context,
             cameras = cameraList,
             batteryPercent = getBatteryPercent(),
+            charging = getCharging(),
             wifiStrength = getWifiStrength(),
             temperatureC = getTemperatureC(),
             settings = getStreamSettings(cameraList),
@@ -2963,6 +2967,8 @@ class StreamingServerHelper(
     }
 
     private fun getBatteryPercent(): Int = DeviceStatus.batteryPercent(context)
+
+    private fun getCharging(): Boolean = DeviceStatus.isCharging(context)
 
     private fun getTemperatureC(): Double? = DeviceStatus.temperatureC(context)
 
