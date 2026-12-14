@@ -158,6 +158,7 @@
     <string name="settings_rtsp_port_differs_onvif">RTSP 端口不能与 ONVIF 端口相同</string>
     <string name="settings_rtsp_port_differs_streaming">RTSP 端口不能与推流端口相同</string>
     <string name="settings_save">保存</string>
+    <string name="settings_secure_storage_unavailable">此设备的安全存储不可用，无法保存或读取凭据。在安全存储恢复前，服务器将拒绝连接。</string>
     <string name="settings_select_recording_folder">选择录像文件夹</string>
     <string name="settings_select_tls_certificate">选择 TLS 证书</string>
     <string name="settings_server_restarting">服务正在重启…</string>

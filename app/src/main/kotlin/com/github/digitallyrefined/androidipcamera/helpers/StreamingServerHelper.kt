@@ -746,7 +746,14 @@ class StreamingServerHelper(
                                 "Configure username and password in app settings.\r\n"
                     )
                     socket.close()
-                    onLog("SECURITY: Connection rejected - authentication credentials not configured")
+                    onLog(
+                        if (!secureStorage.isAvailable) {
+                            "SECURITY: Connection rejected - secure storage unavailable, " +
+                                "authentication credentials cannot be read; refusing access"
+                        } else {
+                            "SECURITY: Connection rejected - authentication credentials not configured"
+                        }
+                    )
                     return
                 }
             }
