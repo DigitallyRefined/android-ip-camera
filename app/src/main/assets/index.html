@@ -809,6 +809,8 @@
                 onchange="setFocusLock(this.checked)">
               <span data-i18n="camera.lockFocus"></span>
             </label>
+            <button id="refocusBtn" class="btn btn-action" style="width:100%; margin:0 0 8px;"
+              onclick="refocusNow()" data-i18n="camera.refocusNow"></button>
             <div id="focusHint" class="hint" style="display:none; margin:0 0 18px; font-size:12px; color:#ccc"></div>
 
             <label for="exposure"><span data-i18n="camera.exposure"></span> <span class='val-badge' id='exposureVal'>0</span></label>
@@ -4168,6 +4170,8 @@
         row.style.opacity = '1';
         row.style.cursor = 'pointer';
       }
+      const refocus = getElById('refocusBtn');
+      if (refocus) refocus.style.display = focusLockSupported ? '' : 'none';
       if (cb) {
         cb.checked = !!focusLocked || manual;
         // A manual distance shows as checked (focus is effectively locked), and unchecking it
@@ -4207,6 +4211,13 @@
       sendControl('focus_lock', 'true');
       // Refresh so the server-confirmed lock state (and cleared distance) is shown.
       scheduleDeviceInfoRefresh(600);
+    }
+
+    function refocusNow() {
+      // On legacy cameras a restore scan can fail once while the same hardware can focus with
+      // continuous AF. This asks the server for one fresh scan without toggling Lock Focus off/on.
+      sendControl('focus_refocus', '1');
+      scheduleDeviceInfoRefresh(1500);
     }
 
     function bindControl(el) {
@@ -5997,13 +6008,46 @@
     }
 
     let snapTimerId = null;
-    let snapWin = null;
+    let snapshotUrl = null;
+
+    function showSnapshot() {
+      const viewer = getElById('snapshotViewer');
+      const img = getElById('snapshotImage');
+      // Keep the stream tab active: opening /video/snapshot in a new tab pauses this stream,
+      // which used to restart the camera (and lose focus) just to show a still.
+      if (!viewer || !img) {
+        window.open('/video/snapshot', '_blank');
+        return;
+      }
+      fetch('/video/snapshot', { cache: 'no-store' })
+        .then(r => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.blob();
+        })
+        .then(blob => {
+          if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
+          snapshotUrl = URL.createObjectURL(blob);
+          img.src = snapshotUrl;
+          const download = getElById('snapshotDownload');
+          if (download) download.href = snapshotUrl;
+          viewer.style.display = 'flex';
+        })
+        .catch(err => alert(t('snapshot.error', { error: err.message || err })));
+    }
+
+    function closeSnapshotViewer() {
+      const viewer = getElById('snapshotViewer');
+      if (viewer) viewer.style.display = 'none';
+    }
+
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closeSnapshotViewer();
+    });
 
     function takeSnapshot() {
       if (snapTimerId) {
         clearInterval(snapTimerId);
         snapTimerId = null;
-        snapWin = null;
         resetSnapButton();
         return;
       }
@@ -6016,25 +6060,19 @@
         setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
         btn.style.background = '#d32f2f';
         btn.style.borderColor = '#b71c1c';
-        snapWin = window.open('', '_blank');
         snapTimerId = setInterval(() => {
           remaining--;
           if (remaining <= 0) {
             clearInterval(snapTimerId);
             snapTimerId = null;
-            if (snapWin) {
-              try { snapWin.location.href = '/video/snapshot'; } catch (_) { window.open('/video/snapshot', '_blank'); }
-              snapWin = null;
-            } else {
-              window.open('/video/snapshot', '_blank');
-            }
+            showSnapshot();
             resetSnapButton();
           } else {
             setTranslatedIcon(btn, 'snapshot.countdown', { seconds: remaining });
           }
         }, 1000);
       } else {
-        window.open('/video/snapshot', '_blank');
+        showSnapshot();
       }
     }
 
@@ -6245,6 +6283,22 @@
 
     applyViewOnlyMode();
   </script>
+  <div id="snapshotViewer" role="dialog" aria-modal="true"
+    style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(0,0,0,.88);
+           align-items:center; justify-content:center; padding:20px; box-sizing:border-box;"
+    onclick="closeSnapshotViewer()">
+    <div style="display:flex; flex-direction:column; align-items:center; gap:12px; max-width:100%; max-height:100%;"
+      onclick="event.stopPropagation()">
+      <img id="snapshotImage" alt=""
+        style="max-width:100%; max-height:calc(100vh - 100px); object-fit:contain; box-shadow:0 6px 28px rgba(0,0,0,.8);">
+      <div style="display:flex; gap:12px; align-items:center;">
+        <a id="snapshotDownload" class="btn btn-action" style="margin:0; text-decoration:none;"
+          download="snapshot.jpg" data-i18n="camera.downloadSnapshot"></a>
+        <button class="btn btn-action" style="margin:0;" onclick="closeSnapshotViewer()"
+          data-i18n="camera.closeSnapshot"></button>
+      </div>
+    </div>
+  </div>
 </body>
 
 </html>
