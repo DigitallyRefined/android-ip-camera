@@ -96,6 +96,51 @@ class SecureStorageTest {
     }
 
     @Test
+    fun `transient open failures retry and preserve the existing store`() {
+        val store = FakeStore()
+        val sleeps = mutableListOf<Long>()
+        val reported = mutableListOf<String>()
+        var attempts = 0
+        val opener = SecureStoreOpener(
+            openStorage = {
+                attempts++
+                if (attempts < 3) throw IllegalStateException("keystore busy")
+                store
+            },
+            sleep = { sleeps += it },
+            warn = { _, _ -> },
+            report = { message, _ -> reported += message },
+        )
+
+        assertTrue(opener.open() === store)
+        assertEquals(3, attempts)
+        assertEquals(listOf(100L, 200L), sleeps)
+        assertTrue(reported.isEmpty())
+    }
+
+    @Test
+    fun `persistent open failure fails closed without wiping credentials`() {
+        val sleeps = mutableListOf<Long>()
+        val reported = mutableListOf<String>()
+        var attempts = 0
+        val opener = SecureStoreOpener(
+            openStorage = {
+                attempts++
+                throw IllegalStateException("keystore unavailable")
+            },
+            sleep = { sleeps += it },
+            warn = { _, _ -> },
+            report = { message, _ -> reported += message },
+        )
+
+        assertNull(opener.open())
+        assertEquals(SecureStoreOpener.RETRY_DELAYS_MS.size, attempts)
+        assertEquals(listOf(100L, 200L, 300L), sleeps)
+        assertEquals(1, reported.size)
+        assertTrue(reported.single().contains("left untouched"))
+    }
+
+    @Test
     fun `a working store round trips encrypted values`() {
         val store = FakeStore()
         val storage = SecureStorage(store) { _, _ -> }

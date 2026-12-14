@@ -251,7 +251,7 @@
   "recordings.retention": "录像保留时间",
   "recordings.retentionDays": "{{days}} 天",
   "recordings.retentionForever": "永久保留",
-  "recordings.retentionHint": "超过保留时间的手动和移动侦测录像会自动从手机删除。摄像头运行期间每小时检查一次。",
+  "recordings.retentionHint": "超过保留时间的录像会自动从手机删除。文件夹中的其他文件不受影响。摄像头运行期间每小时检查一次。",
   "recordings.retentionOneDay": "1 天",
   "recordings.scheduled": "定时录像",
   "recordings.scheduledActive": "录像窗口已激活",

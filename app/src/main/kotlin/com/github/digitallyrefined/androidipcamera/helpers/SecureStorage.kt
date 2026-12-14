@@ -15,12 +15,6 @@ import android.util.Log
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import java.io.File
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Narrow view of the encrypted preference file.
@@ -60,12 +54,62 @@ private fun reportSecureStorageFailure(message: String, error: Throwable?) {
 }
 
 /**
+ * Retries opening encrypted storage without clearing the existing encrypted file or keystore key.
+ * A transient keystore failure must not destroy credentials; only the final fail-closed result is
+ * reported through [report].
+ */
+internal class SecureStoreOpener(
+    private val openStorage: () -> SecureStore,
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
+    private val warn: (String, Exception) -> Unit = { message, error ->
+        Log.w("SecureStorage", message, error)
+    },
+    private val report: (String, Throwable?) -> Unit = ::reportSecureStorageFailure,
+) {
+    fun open(): SecureStore? {
+        var lastException: Exception? = null
+        for ((attempt, delayMs) in RETRY_DELAYS_MS.withIndex()) {
+            if (delayMs > 0L) {
+                try {
+                    sleep(delayMs)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    lastException = e
+                    break
+                }
+            }
+            try {
+                return openStorage()
+            } catch (e: Exception) {
+                lastException = e
+                warn(
+                    "Failed to open encrypted preferences (attempt ${attempt + 1}/${RETRY_DELAYS_MS.size})",
+                    e,
+                )
+            }
+        }
+        report(
+            "Secure storage unavailable: existing credentials were left untouched; " +
+                "authentication stays enforced and rejects connections until it recovers",
+            lastException,
+        )
+        return null
+    }
+
+    companion object {
+        /** Initial attempt followed by short backoffs for a busy keystore. */
+        val RETRY_DELAYS_MS: List<Long> = listOf(0L, 100L, 200L, 300L)
+    }
+}
+
+/**
  * Credential storage that fails closed.
  *
  * When the encrypted preference file cannot be opened, or a read/write throws because the keystore
  * key is gone or invalid, this class reports the failure and behaves as if no credential is
- * configured. It never falls back to plaintext SharedPreferences: credentials are either stored
- * encrypted or not stored at all.
+ * configured. It never falls back to plaintext SharedPreferences and never deletes the encrypted
+ * preferences or keystore key on a transient failure: credentials are either stored encrypted or
+ * not stored at all.
  */
 class SecureStorage internal constructor(
     private val store: SecureStore?,
@@ -108,54 +152,11 @@ class SecureStorage internal constructor(
         }
 
         private fun createEncryptedStore(context: Context): SecureStore? = synchronized(initializationLock) {
-            try {
-                SharedPreferencesStore(openEncryptedPreferences(context))
-            } catch (e: Exception) {
-                // Handle corrupted encrypted preferences from previous installations
-                Log.w(TAG, "Failed to open encrypted preferences, attempting to clear corrupted data", e)
-
-                // Delete the corrupted encrypted preferences file
-                val prefsFile = File(context.filesDir.parent, "shared_prefs/secure_prefs.xml")
-                if (prefsFile.exists()) {
-                    prefsFile.delete()
-                    Log.i(TAG, "Deleted corrupted encrypted preferences file")
-                }
-
-                // Delete the master key if it exists
-                try {
-                    val keyStore = KeyStore.getInstance("AndroidKeyStore")
-                    keyStore.load(null)
-                    keyStore.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
-                    Log.i(TAG, "Deleted master key")
-                } catch (keyDeleteException: Exception) {
-                    Log.w(TAG, "Could not delete master key", keyDeleteException)
-                }
-
-                // Retry creating encrypted preferences with fresh data after a delay
-                // Try multiple times with increasing delays to handle Keystore initialization
-                var lastException: Exception? = null
-                val delays = listOf(100L, 200L, 300L) // Increasing delays: 100ms, 200ms, 300ms
-
-                for (delay in delays) {
-                    try {
-                        Thread.sleep(delay)
-                        return@synchronized SharedPreferencesStore(openEncryptedPreferences(context))
-                    } catch (retryException: Exception) {
-                        lastException = retryException
-                        Log.w(TAG, "Retry attempt failed after ${delay}ms delay", retryException)
-                    }
-                }
-
-                // Fail closed: let callers report a failed save rather than writing secrets in
-                // plaintext, and treat credentials as not configured when they cannot be read.
-                Log.e(TAG, "Failed to create encrypted preferences after multiple retries", lastException)
-                AppLog.record(
-                    AppLogSource.APP,
-                    "Secure storage unavailable: credentials are neither read nor written; " +
-                        "authentication stays enforced and rejects connections until it works again"
-                )
-                null
-            }
+            // Never delete secure_prefs.xml or the master key here: an unavailable/locked keystore
+            // can fail transiently, and wiping it would permanently destroy saved credentials.
+            SecureStoreOpener(
+                openStorage = { SharedPreferencesStore(openEncryptedPreferences(context)) },
+            ).open()
         }
     }
 

@@ -139,6 +139,53 @@ class RecordingsHelperTest {
     }
 
     @Test
+    fun `retention only matches app-created recording names`() {
+        assertTrue(RecordingsHelper.isRetentionRecording("2026-11-17-101500-manual.mp4"))
+        assertTrue(RecordingsHelper.isRetentionRecording("2026-11-17-101500-motion-person-dog.mp4"))
+        assertTrue(RecordingsHelper.isRetentionRecording("2026-11-17-101500-continuous.mp4"))
+        assertTrue(RecordingsHelper.isRetentionRecording("2026-11-17-101500-scheduled.mp4"))
+        assertTrue(RecordingsHelper.isRetentionRecording("2026-11-17-101500-manual (1).mp4"))
+        assertTrue(RecordingsHelper.isRetentionRecording("ipcam_20261117_101500.mp4"))
+        assertTrue(RecordingsHelper.isRetentionRecording("IPCAM_20261117_101500.MP4"))
+
+        // User files, foreign videos and malformed names must never be auto-deleted.
+        assertFalse(RecordingsHelper.isRetentionRecording("clip.mp4"))
+        assertFalse(RecordingsHelper.isRetentionRecording("holiday-2026-11-17-101500-manual.mp4"))
+        assertFalse(RecordingsHelper.isRetentionRecording("2026-11-17-101500-other.mp4"))
+        assertFalse(RecordingsHelper.isRetentionRecording("2026-11-17-101500-manual.txt"))
+        assertFalse(RecordingsHelper.isRetentionRecording("2026-11-17-101500-manual.mp4.bak"))
+        assertFalse(RecordingsHelper.isRetentionRecording("notes.txt"))
+        assertFalse(RecordingsHelper.isRetentionRecording("../2026-11-17-101500-manual.mp4"))
+    }
+
+    @Test
+    fun `retention selection skips directories, user files, active and pending clips`() {
+        val entries = listOf(
+            RecordingsHelper.RecordingEntry("2026-11-17-101500-manual.mp4", 10, 0, false),
+            RecordingsHelper.RecordingEntry("2026-11-17-101501-motion.mp4", 10, 0, false),
+            RecordingsHelper.RecordingEntry("2026-11-17-101502-continuous.mp4", 10, 0, false),
+            RecordingsHelper.RecordingEntry("my-photo.jpg", 10, 0, false),
+            RecordingsHelper.RecordingEntry("clip.mp4", 10, 0, false),
+            RecordingsHelper.RecordingEntry("2026-11-17-101503-manual.mp4", 0, 0, true),
+            RecordingsHelper.RecordingEntry("nested-dir", 0, 0, true),
+        )
+        val selection = RecordingsHelper.selectRetentionClips(
+            entries = entries,
+            dayPath = "2026/11/17",
+            activePath = "2026/11/17/2026-11-17-101501-motion.mp4",
+            isPendingUpload = { it == "2026/11/17/2026-11-17-101502-continuous.mp4" },
+        )
+        assertEquals(listOf("2026/11/17/2026-11-17-101500-manual.mp4"), selection.delete)
+        assertEquals(
+            listOf(
+                "2026/11/17/2026-11-17-101501-motion.mp4",
+                "2026/11/17/2026-11-17-101502-continuous.mp4",
+            ),
+            selection.kept,
+        )
+    }
+
+    @Test
     fun `expired day folders ignore names that are not dates`() {
         val tree = mapOf(
             "2026" to mapOf(
