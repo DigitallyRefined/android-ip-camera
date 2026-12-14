@@ -27,6 +27,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
 
 data class OnvifDeviceInfo(
     val manufacturer: String,
@@ -137,6 +138,9 @@ class OnvifServer(
         /** One "credentials not configured" warning per this window: a LAN peer must not fill the log. */
         private const val AUTH_REJECT_WARNING_INTERVAL_NS = 30_000_000_000L
 
+        /** One TLS handshake warning per client per this window: a retrying client must not fill the log. */
+        private const val TLS_HANDSHAKE_LOG_INTERVAL_MS = 30_000L
+
         /** Operations ONVIF allows without credentials (plus GetCapabilities for Protect probing). */
         private val UNAUTHENTICATED = setOf(
             "GetSystemDateAndTime", "GetServices", "GetServiceCapabilities", "GetCapabilities",
@@ -171,6 +175,7 @@ class OnvifServer(
     private var pool: ThreadPoolExecutor? = null
     private var discovery: OnvifDiscovery? = null
     private val subscriptions = ConcurrentHashMap<String, Subscription>()
+    private val tlsHandshakeLog = RepeatedFailureLogThrottle(TLS_HANDSHAKE_LOG_INTERVAL_MS)
     private val issuedNonces = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 256
     }
@@ -496,6 +501,8 @@ class OnvifServer(
                 writeResponse(out, resp, keepAlive, headRequest = req.method == "HEAD")
                 if (!keepAlive) break
             }
+        } catch (e: SSLException) {
+            logTlsHandshakeFailure(remoteHost.get() ?: "?", e)
         } catch (_: Exception) {
         } finally {
             // Pooled threads outlive the connection: a stale address must not leak into the next.
@@ -503,6 +510,21 @@ class OnvifServer(
             openSockets -= sock
             try { sock.close() } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * A cleartext client against an HTTPS listener fails during the handshake. Without this the
+     * failure is invisible: the connection is dropped and nothing is logged, and the NVR usually
+     * reports it as a credentials problem. Throttled per client so one noisy device cannot fill
+     * the app log or hide every other client's failure.
+     */
+    private fun logTlsHandshakeFailure(remote: String, e: SSLException) {
+        if (!tlsHandshakeLog.shouldLog(remote)) return
+        val reason = e.message ?: e.javaClass.simpleName
+        onLog(
+            "TLS handshake failed from $remote ($reason). A client speaking plain HTTP to an " +
+                "HTTPS port fails this way; most NVRs need ONVIF and RTSP served without TLS."
+        )
     }
 
     private class Req(val method: String, val path: String, val version: String, val headers: Map<String, String>, val body: ByteArray)
