@@ -271,6 +271,20 @@ object RecordingsHelper {
     }
 
     /**
+     * True when an expired day folder may be removed after its recordings were deleted: it must
+     * still be readable and empty, and the active clip must not live inside it.
+     */
+    internal fun canRemoveEmptyDayFolder(
+        remaining: List<RecordingEntry>?,
+        dayPath: String,
+        activePath: String?,
+    ): Boolean {
+        if (remaining == null || remaining.isNotEmpty()) return false
+        val active = activePath?.let { normalizeRelativePath(it) }?.takeIf { it.isNotEmpty() }
+        return active == null || (active != dayPath && !active.startsWith("$dayPath/"))
+    }
+
+    /**
      * Picks the `YYYY/MM/DD` day folders older than [cutoff]. [tree] maps year -> month -> day
      * folder names, as returned by [list]. Only folders named like dates are considered, and
      * [keepPath] (a clip or folder being written right now) is never selected. Pure so the
@@ -303,10 +317,10 @@ object RecordingsHelper {
 
     /**
      * Deletes app-created recordings in `YYYY/MM/DD` folders older than the retention setting,
-     * then any date-named month/year folders left empty. Other files and subdirectories in the
-     * recordings root are never touched, even if they live in a date-shaped folder or a custom
-     * user-selected folder. A clip being written ([keepPath]) and clips still queued for upload
-     * ([isPendingUpload]) are skipped.
+     * then removes expired day folders that became empty and any empty date-named month/year
+     * parents. Other files and subdirectories in the recordings root are never touched, even if
+     * they live in a date-shaped folder or a custom user-selected folder. A clip being written
+     * ([keepPath]) and clips still queued for upload ([isPendingUpload]) are skipped.
      * Returns the number of clips deleted. Blocking: call off the main thread.
      */
     fun purgeExpired(
@@ -350,6 +364,9 @@ object RecordingsHelper {
                     DeleteResult.FAILED -> failed++
                     DeleteResult.NOT_FOUND -> {}
                 }
+            }
+            if (canRemoveEmptyDayFolder(listOrNull(context, dayPath), dayPath, keepPath())) {
+                deleteRetentionEmptyFolder(context, dayPath)
             }
         }
         removeEmptyDateParents(context, cutoff, keepPath)

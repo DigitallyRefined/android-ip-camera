@@ -186,6 +186,30 @@ class RecordingsHelperTest {
     }
 
     @Test
+    fun `empty expired day folder is removable only when empty and inactive`() {
+        assertTrue(RecordingsHelper.canRemoveEmptyDayFolder(emptyList(), "2026/11/10", null))
+        assertTrue(
+            RecordingsHelper.canRemoveEmptyDayFolder(
+                emptyList(), "2026/11/10", "2026/11/11/2026-11-11-101500-manual.mp4"
+            )
+        )
+        assertFalse(
+            RecordingsHelper.canRemoveEmptyDayFolder(
+                emptyList(), "2026/11/10", "2026/11/10/2026-11-10-101500-manual.mp4"
+            )
+        )
+        assertFalse(RecordingsHelper.canRemoveEmptyDayFolder(emptyList(), "2026/11/10", "2026/11/10"))
+        assertFalse(
+            RecordingsHelper.canRemoveEmptyDayFolder(
+                listOf(RecordingsHelper.RecordingEntry("photo.jpg", 1, 0, false)),
+                "2026/11/10",
+                null,
+            )
+        )
+        assertFalse(RecordingsHelper.canRemoveEmptyDayFolder(null, "2026/11/10", null))
+    }
+
+    @Test
     fun `expired day folders ignore names that are not dates`() {
         val tree = mapOf(
             "2026" to mapOf(
