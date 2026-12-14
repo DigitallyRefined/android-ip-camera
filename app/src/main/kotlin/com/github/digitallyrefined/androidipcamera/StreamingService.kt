@@ -417,6 +417,8 @@ class StreamingService : LifecycleService() {
         private const val PREF_SIREN_DURATION = "siren_duration_seconds"
         private const val PREF_TORCH_STRENGTH = "torch_strength"
         private const val PREF_ECO_IDLE = "eco_idle_enabled"
+        /** Lowest FPS auto-exposure may drop to in low light ("stream_fps" stays the ceiling). */
+        private const val PREF_STREAM_FPS_MIN = "stream_fps_min"
         /** Hard cap for a single /video/snapshot pipeline run (switch + capture). */
         private const val SNAPSHOT_DEADLINE_MS = 12_000L
         /** A cached capture older than this is treated as stale and never served. */
@@ -470,6 +472,7 @@ class StreamingService : LifecycleService() {
         const val ACTION_STOP_SERVICE = "com.github.digitallyrefined.androidipcamera.STOP_SERVICE"
         const val ACTION_RESTART_NOTIFICATION = "com.github.digitallyrefined.androidipcamera.RESTART_NOTIFICATION"
         const val ACTION_RESTART_SERVER = "com.github.digitallyrefined.androidipcamera.RESTART_SERVER"
+        const val ACTION_RESTART_CAMERA = "com.github.digitallyrefined.androidipcamera.RESTART_CAMERA"
         const val ACTION_START_SERVER = "com.github.digitallyrefined.androidipcamera.START_SERVER"
         const val ACTION_OPEN_TUNNEL_REGISTER = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_REGISTER"
         const val ACTION_OPEN_TUNNEL_CONNECT = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_CONNECT"
@@ -498,6 +501,10 @@ class StreamingService : LifecycleService() {
                     return START_NOT_STICKY
                 }
             ACTION_RESTART_SERVER -> if (ensureForegroundTypes()) restartServer()
+            ACTION_RESTART_CAMERA -> if (ensureForegroundTypes() && captureRunning) {
+                // Session-scoped camera settings (the AE floor) are baked in when it binds.
+                debouncedStartCamera(force = true)
+            }
             ACTION_OPEN_TUNNEL_REGISTER -> { registerOpenTunnel(); return START_STICKY }
             ACTION_OPEN_TUNNEL_CONNECT -> { connectOpenTunnel(); return START_STICKY }
             ACTION_OPEN_TUNNEL_DISCONNECT -> { disconnectOpenTunnel(); return START_STICKY }
@@ -2197,6 +2204,20 @@ class StreamingService : LifecycleService() {
     private fun streamFps(): Int =
         (PreferenceManager.getDefaultSharedPreferences(this).getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
 
+    /**
+     * Lowest frame rate auto-exposure may fall to in low light. Unset means "follow [streamFps]",
+     * which pins the AE range to the same single rate the app always requested; only an explicit
+     * choice lets the driver trade frame rate for exposure time in a dark scene. Kept at or below
+     * the main FPS so the advertised range is always sane.
+     */
+    private fun streamFpsMin(): Int {
+        val ceiling = streamFps()
+        val stored = PreferenceManager.getDefaultSharedPreferences(this)
+            .getString(PREF_STREAM_FPS_MIN, null)
+            ?.toIntOrNull() ?: return ceiling
+        return stored.coerceIn(1, ceiling)
+    }
+
     private fun parseClockMinutes(value: String): Int? {
         val match = Regex("^(\\d{1,2}):(\\d{2})$").find(value.trim()) ?: return null
         val hour = match.groupValues[1].toIntOrNull() ?: return null
@@ -2701,7 +2722,7 @@ class StreamingService : LifecycleService() {
         }.takeIf { demand.nv21 }
         try {
             val pipe = newPipe(Size(cap.chosenW, cap.chosenH))
-            cap.start(pipe.surfaceTexture, streamFps(), onFrame = onFrame)
+            cap.start(pipe.surfaceTexture, streamFps(), minFps = streamFpsMin(), onFrame = onFrame)
         } catch (e: Exception) {
             // Not the backend yet, so stopCamera() cannot release it. Its pipe and encoder go once the
             // preview stops.
@@ -2812,6 +2833,7 @@ class StreamingService : LifecycleService() {
                 h264?.setEncoder(null)
             },
             onFocusEvent = { message -> recordLog(AppLogSource.CAMERA, message) },
+            minFps = streamFpsMin(),
         ) { img ->
             try {
                 // Motion detection reads the luma plane without disturbing the encoders' buffers.
@@ -4801,10 +4823,29 @@ class StreamingService : LifecycleService() {
                 if (siren.isRunning() && seconds > 0) armSirenAutoStop(seconds)
             }
             "exposure" -> {
-                val ev = value.toIntOrNull() ?: return
+                // Clamp to the sensor's advertised steps: an index the device does not accept is
+                // dropped asynchronously by CameraX/Camera1, so the panel would show a shift that
+                // never happened.
+                val requested = value.toIntOrNull() ?: return
+                val info = ExposureCompensation.forCamera(this, id)
+                val ev = info?.clamp(requested) ?: requested
+                if (info != null && ev != requested) {
+                    Log.w(TAG, "exposure $requested clamped to $ev (range ${info.range})")
+                }
                 prefs.edit { putString("exposure_$id", ev.toString()) }
                 if (physicalId.isNotBlank() && physicalId != id) prefs.edit { putString("exposure_$physicalId", ev.toString()) }
                 launchMain { backend?.setExposure(ev) }
+            }
+            "fps_min" -> {
+                // The AE target range is baked into the use cases when the camera binds, so a new
+                // floor needs a rebind. Stored clamped to the current ceiling; the value is coarse,
+                // so a restart is cheap.
+                val ceiling = streamFps()
+                val requested = value.trim().toIntOrNull()?.coerceIn(1, 60) ?: return
+                val fps = requested.coerceAtMost(ceiling)
+                prefs.edit { putString(PREF_STREAM_FPS_MIN, fps.toString()) }
+                Log.i(TAG, "low-light FPS floor=$fps (ceiling $ceiling)")
+                if (captureRunning) debouncedStartCamera(force = true)
             }
             "zoom" -> {
                 val z = value.toFloatOrNull() ?: return

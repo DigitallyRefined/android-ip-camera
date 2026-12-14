@@ -817,7 +817,7 @@
 
             <label for="exposure"><span data-i18n="camera.exposure"></span> <span class='val-badge' id='exposureVal'>0</span></label>
             <input id="exposure" type='range' min='-10' max='10' step='1' value='0' data-control='exposure'
-              data-badge='exposureVal'>
+              data-badge='exposureVal' data-fmt='ev'>
 
             <div id="nightVisionSection" style="display:none;">
               <p class="group-title" style="margin-top:0;" data-i18n="camera.nightVision"></p>
@@ -1069,6 +1069,12 @@
               <option value="30" data-i18n="stream.fps30"></option>
             </select>
             <div class="hint" id="streamSummary" style="margin: 0 0 16px; font-size: 12px; color: #ccc"></div>
+
+            <label for="fpsMin"><span data-i18n="stream.minFrameRate"></span> <span class='val-badge' id='fpsMinVal'></span></label>
+            <select id="fpsMin" data-control="fps_min" data-fmt="suffix" data-suffix=" fps" data-badge="fpsMinVal"
+              style="margin-bottom: 6px"></select>
+            <div class="hint" id="fpsMinHint" style="margin: 0 0 16px; font-size: 12px; color: #ccc"
+              data-i18n="stream.minFrameRateHint"></div>
 
             <details id="advancedStreamSection" class="advanced-stream">
               <summary data-i18n="stream.advanced"></summary>
@@ -1727,6 +1733,8 @@
       try { updatePttUi(pttActive); } catch (_) { }
       try { updateCameraAeAvailability(); } catch (_) { }
       try { updateTorchHint(); } catch (_) { }
+      // The low-light FPS floor select is built from localised labels, so it follows the language.
+      try { populateFpsMinOptions(); } catch (_) { }
       try {
         if (avDelay && avDelayVal) {
           avDelayVal.textContent = t('unit.secondsShort', { value: avDelay.value });
@@ -4044,9 +4052,15 @@
       'night_', 'auto_night_', 'osd_', 'stream_', 'onvif_',
     ];
     const GLOBAL_CONTROL_PARAMS = new Set([
-      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'notify_on_motion',
+      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'fps_min', 'notify_on_motion',
       'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
     ]);
+
+    // Exposure compensation arrives as a step index; the slider badge shows the EV shift, and its
+    // bounds follow the range the sensor reports (`settings.exposureCompensation`). Defaults keep
+    // the panel usable against a server that does not report a range.
+    let exposureStepEv = 1 / 3;
+    let exposureCompensationSupported = true;
 
     function toLensKey(param) {
       if (!param) return null;
@@ -4125,6 +4139,13 @@
           return v + '%';
         case 'exposureMs':
           return formatNightExposure(v);
+        case 'ev': {
+          // Raw step index → human EV shift, e.g. 6 × 1/3 EV = "+2.0 EV".
+          const idx = parseInt(v, 10);
+          if (!Number.isFinite(idx)) return v;
+          const ev = idx * exposureStepEv;
+          return (ev > 0 ? '+' : '') + ev.toFixed(1) + ' EV';
+        }
         case 'iso':
           return formatNightIso(v);
         default:
@@ -4313,6 +4334,55 @@
       if (badge) badge.innerText = formatControlValue(el);
     }
 
+    // ---- Low light: exposure compensation range + the FPS floor ----
+
+    // The device decides how far the EV slider reaches and what one step is worth. `info` is
+    // `settings.exposureCompensation` from /info.json; a partial or older payload keeps the
+    // current bounds so a per-camera lensSettings update cannot reset them.
+    function applyExposureCapabilities(info) {
+      if (!info || typeof info !== 'object') return;
+      const el = getElById('exposure');
+      const badge = getElById('exposureVal');
+      const min = Number(info.min);
+      const max = Number(info.max);
+      const supported = info.supported !== false && Number.isFinite(min) && Number.isFinite(max) && max > min;
+      exposureCompensationSupported = supported;
+      const step = Number(info.stepEv);
+      if (Number.isFinite(step) && step > 0) exposureStepEv = step;
+      if (!el) return;
+      el.disabled = !supported;
+      el.title = supported ? '' : t('camera.exposureUnavailable');
+      if (supported) {
+        el.min = String(min);
+        el.max = String(max);
+        // A stored index from a camera with a wider range is clipped by the browser; show the
+        // value the server will clamp to rather than a stale badge.
+        if (badge) badge.textContent = formatControlValue(el);
+      } else if (badge) {
+        badge.textContent = '--';
+      }
+    }
+
+    // Lowest frame rate the stream may fall to in low light. The options are built here because
+    // their labels are localised ("5 fps"), which a static option list cannot express; they are
+    // rebuilt whenever a translation arrives or the language changes, keeping an appended
+    // non-standard value (e.g. a 24 fps frame rate) selected.
+    function populateFpsMinOptions() {
+      const sel = getElById('fpsMin');
+      if (!sel) return;
+      const current = sel.value;
+      const values = [5, 10, 15, 20, 30];
+      sel.textContent = '';
+      values.forEach(value => {
+        const opt = document.createElement('option');
+        opt.value = String(value);
+        opt.textContent = t('unit.fps', { value });
+        sel.appendChild(opt);
+      });
+      if (current) ensureSelectOption(sel, current, v => t('unit.fps', { value: v }));
+    }
+
+    populateFpsMinOptions();
     document.querySelectorAll('[data-control]').forEach(bindControl);
 
     // ---- Burned-in text overlay (OSD) ----
@@ -5653,8 +5723,14 @@
       // carry night-mode exposure fields inside the `nightMode` object.
       if (exposure && settings.exposure != null && typeof settings.exposure !== 'object') {
         exposure.value = settings.exposure;
-        if (exposureVal) exposureVal.textContent = settings.exposure;
       }
+      // Range/step of the compensation slider for the selected camera. It is a global setting, so
+      // a per-camera lensSettings pass leaves it alone.
+      applyExposureCapabilities(settings.exposureCompensation);
+      if (exposure && exposureVal && exposureCompensationSupported) {
+        exposureVal.textContent = formatControlValue(exposure);
+      }
+      ensureSelectOption(getElById('fpsMin'), settings.fpsMin, v => t('unit.fps', { value: v }));
       // Focus lock is per camera and only present in cameras[].lensSettings. A locked camera has
       // its manual distance cleared server-side, so the slider falls back to Auto underneath.
       if (settings.focusLock !== undefined && settings.focusLock !== null) {
