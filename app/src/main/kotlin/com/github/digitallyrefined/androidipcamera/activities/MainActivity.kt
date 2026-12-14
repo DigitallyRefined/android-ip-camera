@@ -10,8 +10,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -830,9 +828,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateFocusLockButton() {
         if (!::focusLockButton.isInitialized) return
         val locked = streamingService?.isFocusLocked() == true
-        focusLockButton.alpha = if (locked) 1f else 0.6f
-        focusLockButton.imageTintList = ColorStateList.valueOf(
-            if (locked) 0xFF459EFF.toInt() else Color.WHITE
+        focusLockButton.setImageResource(
+            if (locked) R.drawable.ic_focus_lock else R.drawable.ic_focus_unlock
         )
     }
 

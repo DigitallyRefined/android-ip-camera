@@ -92,7 +92,7 @@
             android:contentDescription="@string/focus_lock"
             android:padding="11dp"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_focus_lock" />
+            android:src="@drawable/ic_focus_unlock" />
 
         <ImageButton
             android:id="@+id/settingsButton"
