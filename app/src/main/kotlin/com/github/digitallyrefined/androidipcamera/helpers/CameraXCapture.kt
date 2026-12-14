@@ -243,7 +243,11 @@ class CameraXCapture(
                         hasProducedFrame = true
                         lastFrameAtMs = SystemClock.elapsedRealtime()
                         CameraLightMeter.reportYuvLuma(img)
-                        try {
+                        // The NV21 copy only feeds the snapshot fallback, which accepts frames up to
+                        // FRAME_FALLBACK_MAX_AGE_MS old. Converting every frame cost about 40% of the
+                        // analyzer thread on a byte-buffer H.264 stream, so refresh it once a second.
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - latestNv21AtMs >= FRAME_CACHE_INTERVAL_MS) try {
                             val crop = img.cropRect
                             val nv21 = synchronized(nv21Lock) {
                                 convertYUV420toNV21(img, nv21Buffer, nv21RowBuffer).also {
@@ -255,7 +259,7 @@ class CameraXCapture(
                             }
                             latestNv21 = nv21
                             latestNv21W = crop.width(); latestNv21H = crop.height()
-                            latestNv21AtMs = System.currentTimeMillis()
+                            latestNv21AtMs = nowMs
                         } catch (e: Exception) { Log.e(TAG, "frame cache: ${e.message}") }
                         onFrame(img)
                     } }
@@ -919,6 +923,8 @@ class CameraXCapture(
         private const val CAPTURE_TIMEOUT_MS = 6_000L
         /** Analysis-frame fallback is only served if the cached frame is at most this old. */
         private const val FRAME_FALLBACK_MAX_AGE_MS = 6_000L
+        /** How often the analyzer refreshes the NV21 frame kept for the snapshot fallback. */
+        private const val FRAME_CACHE_INTERVAL_MS = 1_000L
         /** Wait this long after a restore for the fresh session to deliver its first frame. */
         private const val FOCUS_RESTORE_FRAME_WAIT_MS = 2_000L
         /** A LEGACY one-shot AF scan must complete within this window. */

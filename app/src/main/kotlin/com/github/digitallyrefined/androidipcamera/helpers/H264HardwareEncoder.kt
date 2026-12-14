@@ -539,10 +539,37 @@ class H264HardwareEncoder(
         if (grayscale) {
             fillPlane(dstPlanes[1], uvW, uvH)
             fillPlane(dstPlanes[2], uvW, uvH)
-        } else {
+        } else if (!copyChromaFast(srcPlanes, dstPlanes, uvW, uvH)) {
             copyPlane(srcPlanes[1], dstPlanes[1], uvW, uvH)
             copyPlane(srcPlanes[2], dstPlanes[2], uvW, uvH)
         }
+    }
+
+    /** NV12 layout of this codec's input image, probed once (null = not checked yet). */
+    private var inputIsNv12: Boolean? = null
+    private val chromaScratch = ChromaInterleave.Scratch()
+
+    /**
+     * Chroma copy for an NV12 input image: one assembled row per bulk write instead of the
+     * pixel-by-pixel [copyPlane] (which was most of the feed thread's CPU at 720p). Returns false
+     * when the layout is not NV12, so the caller uses the general path.
+     */
+    private fun copyChromaFast(src: Array<ImageProxy.PlaneProxy>, dst: Array<Image.Plane>, w: Int, h: Int): Boolean {
+        val du = dst[1]
+        val dv = dst[2]
+        if (du.pixelStride != 2 || dv.pixelStride != 2 || du.rowStride != dv.rowStride) return false
+        val su = src[1]
+        val sv = src[2]
+        if (su.pixelStride != sv.pixelStride) return false
+        val nv12 = inputIsNv12 ?: ChromaInterleave.isNv12(du.buffer, dv.buffer).also {
+            inputIsNv12 = it
+            Log.i(TAG, "encoder input chroma ${if (it) "NV12: fast copy" else "not NV12: per-pixel copy"}")
+        }
+        if (!nv12) return false
+        return ChromaInterleave.copyToNv12(
+            su.buffer, su.rowStride, sv.buffer, sv.rowStride, su.pixelStride,
+            du.buffer, dv.buffer, du.rowStride, w, h, chromaScratch,
+        )
     }
 
     /**
