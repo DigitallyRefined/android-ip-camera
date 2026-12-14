@@ -9,6 +9,22 @@
         <item>en</item>
         <item>zh-Hans</item>
     </string-array>
+    <!-- Lowest frame rate auto-exposure may fall to in low light; the frame rate itself stays
+         the ceiling. Kept coarse: these are the ranges phone cameras actually advertise. -->
+    <string-array name="fps_min_entries">
+        <item>5 fps</item>
+        <item>10 fps</item>
+        <item>15 fps</item>
+        <item>20 fps</item>
+        <item>30 fps</item>
+    </string-array>
+    <string-array name="fps_min_values" translatable="false">
+        <item>5</item>
+        <item>10</item>
+        <item>15</item>
+        <item>20</item>
+        <item>30</item>
+    </string-array>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>
@@ -66,6 +82,9 @@
     <string name="pref_enable_rtsp">Enable RTSP</string>
     <string name="pref_enable_tls">Enable TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Use the same certificate for the web server, RTSPS, and ONVIF endpoints</string>
+    <string name="pref_fps_min">Low-light FPS floor</string>
+    <string name="pref_fps_min_summary">Lowest frame rate in a dark scene, so the exposure can be lengthened. The current frame rate is the ceiling.</string>
+    <string name="pref_fps_min_summary_value">%1$d fps</string>
     <string name="pref_full_screen_notifications">Full-screen notifications</string>
     <string name="pref_full_screen_notifications_summary">Allow to reopen the app and restore the camera after a background update</string>
     <string name="pref_hide_sponsor">Hide Sponsor</string>
@@ -75,6 +94,7 @@
     <string name="pref_language_summary">App and web control panel language</string>
     <string name="pref_listen_interface">Listen Interface</string>
     <string name="pref_listen_interface_summary">Interface all servers listen on (default: all interfaces)</string>
+    <string name="pref_low_light_category">Low-light video</string>
     <string name="pref_not_set">Not set</string>
     <string name="pref_onvif_name">ONVIF Camera Name</string>
     <string name="pref_onvif_name_summary">Name shown to ONVIF clients (default: device model)</string>

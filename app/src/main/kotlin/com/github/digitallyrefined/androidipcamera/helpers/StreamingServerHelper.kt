@@ -1799,6 +1799,10 @@ class StreamingServerHelper(
         /** Backend actually running, or null while the camera is idle. */
         val activeCaptureApi: String?,
         val fps: String,
+        /** Lowest FPS auto-exposure may fall to in low light ("fps" stays the ceiling). */
+        val fpsMin: String,
+        /** Exposure compensation range of the selected camera; null when it has none. */
+        val exposureCompensation: ExposureCompensation?,
         val torch: String,
         val deviceHasFlash: Boolean,
         val audioGain: String,
@@ -2024,6 +2028,18 @@ class StreamingServerHelper(
                 put("captureApi", settings.captureApi)
                 put("activeCaptureApi", settings.activeCaptureApi ?: JSONObject.NULL)
                 put("fps", settings.fps)
+                // Low-light behaviour: the floor of the AE target range. Without an explicit
+                // preference it equals the frame rate, i.e. the fixed-rate session of older builds.
+                put("fpsMin", settings.fpsMin)
+                // Exposure compensation (EV steps), so the panel can bound its slider to what the
+                // sensor accepts instead of a hard-coded ±10 steps.
+                put("exposureCompensation", JSONObject().apply {
+                    val ec = settings.exposureCompensation
+                    put("supported", ec != null)
+                    put("min", ec?.minIndex ?: JSONObject.NULL)
+                    put("max", ec?.maxIndex ?: JSONObject.NULL)
+                    put("stepEv", ec?.stepEv ?: JSONObject.NULL)
+                })
                 put("torch", settings.torch)
                 // Whether ANY rear lens can drive the flash — the torch is a device-level unit,
                 // so the UI may offer it even when the selected camera reports none.
@@ -2397,6 +2413,12 @@ class StreamingServerHelper(
             captureApi = captureApiPref,
             activeCaptureApi = activeCaptureApi(),
             fps = fps,
+            // Unset follows the frame rate: the default must keep the fixed-rate session that
+            // existing installs already run, so only an explicit choice may slow the stream down.
+            fpsMin = (prefs.getString("stream_fps_min", null)?.toIntOrNull() ?: fpsInt)
+                .coerceIn(1, fpsInt)
+                .toString(),
+            exposureCompensation = ExposureCompensation.forCamera(context, cameraId),
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),
             audioGain = prefs.getString("audio_gain", "1.0") ?: "1.0",

@@ -206,6 +206,26 @@ class SettingsActivity : AppCompatActivity() {
             }
             refreshFullScreenNotificationPreference()
 
+            // Low-light video: the frame rate floor is baked into the camera session when it
+            // binds, so a change has to rebuild the running camera. Unset means "follow the frame
+            // rate", which keeps the fixed-rate session older builds always used.
+            findPreference<androidx.preference.ListPreference>("stream_fps_min")?.apply {
+                summaryProvider = Preference.SummaryProvider<androidx.preference.ListPreference> { pref ->
+                    val fps = streamFrameRate()
+                    val floor = (pref.value?.toIntOrNull() ?: fps).coerceIn(1, fps)
+                    getString(R.string.pref_fps_min_summary_value, floor)
+                }
+                setOnPreferenceChangeListener { _, newValue ->
+                    // Persist before the restart so the service reads the new floor; the
+                    // preference framework only writes it after this listener returns.
+                    PreferenceManager.getDefaultSharedPreferences(requireContext()).edit {
+                        putString("stream_fps_min", newValue.toString())
+                    }
+                    restartCamera()
+                    true
+                }
+            }
+
             // Set up certificate selection preference
             findPreference<Preference>("certificate_path")?.apply {
                 setOnPreferenceClickListener {
@@ -1235,5 +1255,18 @@ class SettingsActivity : AppCompatActivity() {
             requireContext().startService(intent)
             Toast.makeText(requireContext().applicationContext, getString(R.string.settings_server_restarting), Toast.LENGTH_SHORT).show()
         }
+
+        /** Rebuilds the live camera session, e.g. after a setting that is fixed when it binds. */
+        private fun restartCamera() {
+            val intent = Intent(requireContext(), StreamingService::class.java).apply {
+                action = StreamingService.ACTION_RESTART_CAMERA
+            }
+            requireContext().startService(intent)
+        }
+
+        /** The frame rate the stream is configured for; the low-light floor never exceeds it. */
+        private fun streamFrameRate(): Int =
+            (PreferenceManager.getDefaultSharedPreferences(requireContext())
+                .getString("stream_fps", "30")?.toIntOrNull() ?: 30).coerceIn(1, 60)
     }
 }

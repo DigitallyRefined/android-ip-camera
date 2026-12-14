@@ -65,6 +65,10 @@ class CameraXCapture(
     private val onEncoderSurfaceFallback: (() -> Unit)? = null,
     /** Receives focus-state transitions for the in-app diagnostic log. */
     private val onFocusEvent: ((String) -> Unit)? = null,
+    /** Lowest frame rate the AE target range may fall to in low light; 0 keeps the stream at
+     *  [requestedFps] (the previous behaviour). A lower floor lets the driver lengthen the
+     *  exposure in a dark scene instead of holding a fixed 1/[requestedFps] s ceiling. */
+    private val minFps: Int = 0,
     private val onFrame: (ImageProxy) -> Unit
 ) : CaptureBackend {
     @Volatile override var width = desired.width; private set
@@ -110,6 +114,9 @@ class CameraXCapture(
     // Cached camera controls, re-applied after a rebind (which replaces the camera control).
     @Volatile private var zoomRatio: Float? = null
     @Volatile private var exposureIndex: Int? = null
+    /** Exposure compensation the sensor advertises; null when it has none (index 0..0 means no
+     *  support, so a request would be silently ignored and the stream stays dark). */
+    @Volatile private var deviceExposure: ExposureCompensation? = null
     // Cached manual focus (0f..1f) so it can be re-applied after an async (re)bind; null = autofocus.
     @Volatile private var manualFocus: Float? = null
     /** True while the lens is frozen at its current position by the focus-lock control. */
@@ -226,15 +233,17 @@ class CameraXCapture(
                         )
                     }
                 })
-                // Request the tightest advertised range around the configured FPS. The previous
-                // "widest range" choice let auto-exposure fall to the lower bound (often 7–15 FPS)
-                // in low light, so a 30 FPS recording could run far below its target. The range is
-                // still driven by auto-exposure; this is not a fixed high-speed session.
+                // Request the tightest advertised range around the configured FPS, unless the user
+                // allowed a lower floor: a fixed [30,30] range caps every frame at 1/30 s, so a
+                // dark scene cannot be brightened however far auto-exposure raises the gain.
+                // The floor lets the driver lengthen the exposure (and the frame) instead.
                 val fpsRange = targetFpsRange()
                 fpsRange?.let {
                     analysisInterop.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
-                    Log.i(TAG, "AE fps range $it (requested $requestedFps)")
+                    Log.i(TAG, "AE fps range $it (requested $requestedFps, floor ${minFps.coerceAtLeast(1)})")
                 }
+                deviceExposure = ExposureCompensation.forCamera(ctx, cameraId)
+                Log.i(TAG, "exposure compensation ${deviceExposure?.let { "${it.range} step ${it.stepEv} EV" } ?: "not supported"}")
                 analysisUseCase = aBuilder.build()
                     .also { a -> a.setAnalyzer(analysisExec) { img ->
                         if (img.width != width || img.height != height) {
@@ -379,11 +388,27 @@ class CameraXCapture(
             imageCapture = null
         }
         Log.i(TAG, "bound use cases: display=${bound.display} encoder=${bound.encoder} still=${bound.still}; analysis=true")
+        // The bound camera is the authority on exposure compensation: it can narrow the range the
+        // sensor advertises. Refresh the cached range so a stored EV index is clamped to what this
+        // session actually accepts.
+        camera?.cameraInfo?.exposureState?.let { state ->
+            val range = state.exposureCompensationRange
+            val step = state.exposureCompensationStep
+            if (state.isExposureCompensationSupported) {
+                ExposureCompensation.of(range.lower, range.upper, step.numerator, step.denominator)
+                    ?.let { deviceExposure = it }
+            }
+            Log.i(TAG, "exposure state supported=${state.isExposureCompensationSupported} range=$range step=$step")
+        }
         // Re-apply cached controls, since rebinding replaces the camera control.
         val cc = camera?.cameraControl
         if (torchEnabled && hasFlashUnit) setTorch(true)
         zoomRatio?.let { applyZoomWithRetry(it) }
-        exposureIndex?.let { try { cc?.setExposureCompensationIndex(it) } catch (_: Exception) {} }
+        exposureIndex?.let { requested ->
+            val index = deviceExposure?.clamp(requested) ?: requested
+            exposureIndex = index
+            try { cc?.setExposureCompensationIndex(index) } catch (_: Exception) {}
+        }
         if (focusLocked) applyFocusLock(fromRestore = true)
         else manualFocus?.let { setManualFocus(it) }
     }
@@ -544,7 +569,21 @@ class CameraXCapture(
             if (on) torchEnabled = false
         }
     }
-    override fun setExposure(ev: Int) { exposureIndex = ev; try { camera?.cameraControl?.setExposureCompensationIndex(ev) } catch (_: Exception) {} }
+    override fun setExposure(ev: Int) {
+        // Clamp to the sensor's advertised steps before CameraX sees the value: an out-of-range
+        // index is rejected asynchronously and the stream silently keeps its old brightness.
+        val info = deviceExposure ?: ExposureCompensation.forCamera(ctx, cameraId)
+        val index = info?.clamp(ev) ?: ev
+        if (info == null) {
+            Log.i(TAG, "exposure compensation not supported by this camera; ignoring $ev")
+        } else if (index != ev) {
+            Log.w(TAG, "exposure index $ev clamped to $index (range ${info.range})")
+        }
+        exposureIndex = index
+        try { camera?.cameraControl?.setExposureCompensationIndex(index) } catch (e: Exception) {
+            Log.w(TAG, "exposure: ${e.message}")
+        }
+    }
     override fun setZoom(ratio: Float) { zoomRatio = ratio; applyZoomWithRetry(ratio) }
     override fun zoomRange(): ZoomRange? = try {
         camera?.cameraInfo?.zoomState?.value?.let { ZoomRange.from(it.minZoomRatio, it.maxZoomRatio) }
@@ -881,7 +920,8 @@ class CameraXCapture(
     }
 
     /** The advertised AE range that best matches the configured stream FPS. Preferring the tightest
-     *  containing range keeps auto-exposure from dropping to single-digit frame rates in low light. */
+     *  containing range keeps auto-exposure from dropping to single-digit frame rates in low light;
+     *  [minFps] widens that range downwards only as far as the user allowed. */
     private fun targetFpsRange(): Range<Int>? = try {
         val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val want = if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
@@ -892,7 +932,12 @@ class CameraXCapture(
             .get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.map { FpsRange(it.lower, it.upper) }
             .orEmpty()
-        CaptureFps.select(advertised, requestedFps)?.let { Range(it.lower, it.upper) }
+        if (advertised.isEmpty()) {
+            // No advertised ranges: let the HAL choose rather than guessing a range it may reject.
+            null
+        } else {
+            CaptureFps.select(advertised, requestedFps, minFps)?.let { Range(it.lower, it.upper) }
+        }
     } catch (e: Exception) { Log.e(TAG, "fpsRange: ${e.message}"); null }
 
     override fun stop() {
