@@ -164,6 +164,21 @@ class OnvifServerTest {
         assertEquals(200, call(s, "<tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities>", header = "").status)
     }
 
+    @Test fun `an empty digest probe gets an auth challenge instead of a malformed request`() {
+        val s = newServer()
+        val probe = s.handle("POST", "/onvif/device_service", emptyMap(), ByteArray(0))
+        assertEquals(401, probe.status)
+        assertTrue(probe.headers.any { it.first == "WWW-Authenticate" && it.second.startsWith("Digest") })
+        assertTrue("an empty request must not produce a SOAP fault: ${probe.text}", probe.body.isEmpty())
+    }
+
+    @Test fun `an empty probe with credentials not configured is refused`() {
+        val s = newServer(credentials = OnvifCredentials.NotConfigured)
+        val probe = s.handle("POST", "/onvif/device_service", emptyMap(), ByteArray(0))
+        assertEquals(403, probe.status)
+        assertTrue(probe.body.isEmpty())
+    }
+
     @Test fun `http digest auth is accepted`() {
         val s = newServer()
         val challenge = call(s, "<tds:GetDeviceInformation/>", header = "").headers.first { it.second.startsWith("Digest") }.second
