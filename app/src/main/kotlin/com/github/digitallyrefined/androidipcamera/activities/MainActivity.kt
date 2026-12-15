@@ -38,6 +38,7 @@ import com.github.digitallyrefined.androidipcamera.RelaunchReceiver
 import com.github.digitallyrefined.androidipcamera.StreamingService
 import com.github.digitallyrefined.androidipcamera.databinding.ActivityMainBinding
 import com.github.digitallyrefined.androidipcamera.helpers.AutoNightMode
+import com.github.digitallyrefined.androidipcamera.helpers.BatteryOptimization
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 import com.github.digitallyrefined.androidipcamera.helpers.OnvifConfig
@@ -61,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var streamingService: StreamingService? = null
     private var isBound = false
     private var hasRequestedPermissions = false
+    private var batteryOptimizationChecked = false
     private var locationPermissionRequested = false
     private var pendingLocationPermissionRequest = false
     private var userHiddenPreview = false
@@ -124,7 +126,9 @@ class MainActivity : AppCompatActivity() {
             showNoClientMessage(!hasClients)
             updateFocusLockButton()
             updateOpenTunnelText()
-            maybePromptFullScreenIntentPermission()
+            if (!maybePromptFullScreenIntentPermission()) {
+                maybePromptBatteryOptimization()
+            }
         }
 
         override fun onServiceDisconnected(arg0: ComponentName) {
@@ -360,12 +364,12 @@ class MainActivity : AppCompatActivity() {
      * Some installers reset the grant on update, so also prompt when the
      * user had to open the app from the post-update notification.
      */
-    private fun maybePromptFullScreenIntentPermission() {
+    private fun maybePromptFullScreenIntentPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
             !allPermissionsGranted() || isFinishing || isDestroyed ||
             RelaunchReceiver.canUseFullScreenIntent(this)
         ) {
-            return
+            return false
         }
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         val openedAfterUpdate = intent.getBooleanExtra(
@@ -374,7 +378,7 @@ class MainActivity : AppCompatActivity() {
         if (!openedAfterUpdate &&
             prefs.getBoolean(PREF_ASKED_FULL_SCREEN_INTENT, false)
         ) {
-            return
+            return false
         }
         val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.settings_full_screen_permission_title)
@@ -388,11 +392,59 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.settings_cancel, null)
             .create()
-        try {
+        return try {
             dialog.show()
             prefs.edit { putBoolean(PREF_ASKED_FULL_SCREEN_INTENT, true) }
+            true
         } catch (e: Exception) {
             Log.w(TAG, "Could not show full-screen notification rationale", e)
+            false
+        }
+    }
+
+    /**
+     * Android can kill the long-running background service after several days of inactivity even
+     * while charging unless the app is exempt from battery optimization. Prompt once per launch
+     * until the user either disables it or chooses "Don't ask me again".
+     */
+    private fun maybePromptBatteryOptimization() {
+        if (batteryOptimizationChecked || !allPermissionsGranted() || isFinishing || isDestroyed) {
+            return
+        }
+        batteryOptimizationChecked = true
+        if (!BatteryOptimization.shouldPrompt(this)) {
+            return
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.battery_optimization_title)
+            .setMessage(R.string.battery_optimization_message)
+            .setPositiveButton(R.string.battery_optimization_disable) { _, _ ->
+                openBatteryOptimizationSettings()
+            }
+            .setNegativeButton(R.string.battery_optimization_dont_ask_again) { _, _ ->
+                BatteryOptimization.markDontAskAgain(this)
+            }
+            .create()
+        try {
+            dialog.show()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not show battery optimization prompt", e)
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val intents = listOf(
+            BatteryOptimization.appBatteryUsageIntent(this),
+            BatteryOptimization.appDetailsIntent(this),
+            BatteryOptimization.settingsIntent(),
+        )
+        for ((index, intent) in intents.withIndex()) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not open battery settings fallback ${index + 1}", e)
+            }
         }
     }
 
@@ -432,7 +484,9 @@ class MainActivity : AppCompatActivity() {
         activityResumed = true
         RelaunchReceiver.cancelRelaunchNotification(this)
         streamingService?.ensureForegroundTypes(force = true)
-        maybePromptFullScreenIntentPermission()
+        if (!maybePromptFullScreenIntentPermission()) {
+            maybePromptBatteryOptimization()
+        }
         if (pendingLocationPermissionRequest) {
             requestLocationPermissionIfNeeded(force = true)
         } else {

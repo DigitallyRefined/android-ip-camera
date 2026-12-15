@@ -1,0 +1,67 @@
+package com.github.digitallyrefined.androidipcamera.helpers
+
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.preference.PreferenceManager
+
+/**
+ * Prompt policy for the battery-optimization exemption that keeps the background camera alive.
+ *
+ * Android can kill the foreground streaming service after several days of phone inactivity even
+ * when the device is charging, unless the app is exempt from battery optimization.
+ */
+object BatteryOptimization {
+    const val PREF_DONT_ASK_AGAIN = "battery_optimization_dont_ask_again"
+
+    // Hidden Settings action served by AOSP's AdvancedPowerUsageDetailActivity. It opens the
+    // app-specific battery usage page (Unrestricted / Optimized / Restricted), unlike
+    // ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS which opens the list of all installed apps.
+    private const val ACTION_VIEW_ADVANCED_POWER_USAGE_DETAIL =
+        "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL"
+    private const val EXTRA_REQUEST_IGNORE_BACKGROUND_RESTRICTION =
+        "request_ignore_background_restriction"
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(context.packageName) == true
+
+    /** Pure form of [shouldPrompt] for callers and tests that already know the inputs. */
+    fun shouldPrompt(ignoringBatteryOptimizations: Boolean, dontAskAgain: Boolean): Boolean =
+        !ignoringBatteryOptimizations && !dontAskAgain
+
+    fun shouldPrompt(context: Context): Boolean =
+        shouldPrompt(
+            ignoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
+            dontAskAgain = PreferenceManager.getDefaultSharedPreferences(context)
+                .getBoolean(PREF_DONT_ASK_AGAIN, false),
+        )
+
+    fun markDontAskAgain(context: Context) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit {
+            putBoolean(PREF_DONT_ASK_AGAIN, true)
+        }
+    }
+
+    /** App-specific battery usage page where background usage can be set to unrestricted. */
+    fun appBatteryUsageIntent(context: Context): Intent =
+        Intent(
+            ACTION_VIEW_ADVANCED_POWER_USAGE_DETAIL,
+            "package:${context.packageName}".toUri(),
+        ).apply {
+            putExtra(EXTRA_REQUEST_IGNORE_BACKGROUND_RESTRICTION, true)
+        }
+
+    /** Fallback: this app's details page, whose Battery entry opens the app's battery usage. */
+    fun appDetailsIntent(context: Context): Intent =
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            "package:${context.packageName}".toUri(),
+        )
+
+    /** Last-resort fallback: the system list of apps that can ignore battery optimizations. */
+    fun settingsIntent(): Intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+}
