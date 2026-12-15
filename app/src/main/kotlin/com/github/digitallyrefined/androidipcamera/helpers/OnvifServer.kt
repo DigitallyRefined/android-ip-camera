@@ -650,6 +650,17 @@ class OnvifServer(
         if (method != "POST") {
             return HttpResponse(if (path.startsWith("/onvif")) 405 else 404, ByteArray(0), "text/plain")
         }
+        // Digest clients such as curl --digest send an unauthenticated POST with no body first
+        // to learn a nonce. ONVIF Core 5.9.1 requires a 401 RFC 2617 challenge when no
+        // credentials are supplied, and 5.8.2.4 says a request with no SOAP message gets an
+        // HTTP error rather than a SOAP fault. Handle it before parsing so no Fault is emitted.
+        if (body.isEmpty()) {
+            return when (checkAuth(null, method, rawPath, headers)) {
+                AuthResult.OK, AuthResult.BAD -> HttpResponse(400, ByteArray(0), "text/plain")
+                AuthResult.MISSING -> unauthorized("text/plain", ByteArray(0))
+                AuthResult.UNAVAILABLE -> credentialsNotConfigured("text/plain", ByteArray(0))
+            }
+        }
         val doc = OnvifXml.parse(String(body, Charsets.UTF_8))
             ?: return soapFault("ter:WellFormed", "Malformed SOAP request", 400)
         val env = doc.documentElement
