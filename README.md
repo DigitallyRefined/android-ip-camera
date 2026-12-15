@@ -1,7 +1,9 @@
 # Android IP Camera
 
+[![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/DigitallyRefined/android-ip-camera/reproducible-build.yml)](https://github.com/DigitallyRefined/android-ip-camera/actions/workflows/reproducible-build.yml)
 [![downloads](https://img.shields.io/github/downloads/DigitallyRefined/android-ip-camera/total.svg)](https://github.com/DigitallyRefined/android-ip-camera/releases)
 [![downloads](https://img.shields.io/github/downloads/DigitallyRefined/android-ip-camera/latest/total.svg)](https://github.com/DigitallyRefined/android-ip-camera/releases)
+[![Sponsor](https://img.shields.io/badge/Sponsor-gray?logo=githubsponsors&logoColor=FF69B4)](https://github.com/sponsors/DigitallyRefined)
 
 Turn your Android device into a remote security IP camera
 
