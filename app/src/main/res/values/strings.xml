@@ -9,6 +9,10 @@
         <item>en</item>
         <item>zh-Hans</item>
     </string-array>
+    <string name="battery_optimization_disable">Disable battery optimization</string>
+    <string name="battery_optimization_dont_ask_again">Don\'t ask me again</string>
+    <string name="battery_optimization_message">Android may stop the background camera service after the phone has been idle for a while, even while plugged in. Disable battery optimization for this app so it can keep running.</string>
+    <string name="battery_optimization_title">Disable battery optimization?</string>
     <string name="black_screen_hint">Black screen, swipe back to exit</string>
     <string name="could_not_share_url">Could not share %1$s</string>
     <string name="exit_app">Exit App</string>

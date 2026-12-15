@@ -5,6 +5,10 @@
         <item>English</item>
         <item>简体中文</item>
     </string-array>
+    <string name="battery_optimization_disable">关闭电池优化</string>
+    <string name="battery_optimization_dont_ask_again">不再询问</string>
+    <string name="battery_optimization_message">手机闲置一段时间后，即使已连接电源，Android 也可能停止后台摄像头服务。请关闭此应用的电池优化，以便摄像头持续运行。</string>
+    <string name="battery_optimization_title">关闭电池优化？</string>
     <string name="black_screen_hint">黑屏模式，侧滑返回退出</string>
     <string name="could_not_share_url">无法分享 %1$s</string>
     <string name="exit_app">退出应用</string>
