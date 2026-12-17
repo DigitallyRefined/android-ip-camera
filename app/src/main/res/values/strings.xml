@@ -4,10 +4,12 @@
     <string-array name="app_language_entries">
         <item>English</item>
         <item>简体中文</item>
+        <item>繁體中文</item>
     </string-array>
     <string-array name="app_language_values" translatable="false">
         <item>en</item>
         <item>zh-Hans</item>
+        <item>zh-Hant</item>
     </string-array>
     <string name="battery_optimization_disable">Disable battery optimization</string>
     <string name="battery_optimization_dont_ask_again">Don\'t ask me again</string>

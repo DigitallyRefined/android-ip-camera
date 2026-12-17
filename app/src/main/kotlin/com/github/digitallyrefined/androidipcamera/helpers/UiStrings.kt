@@ -11,7 +11,8 @@ import java.util.Locale
  * The language comes from the app's resources, so it follows the Android language settings
  * (including a per-app language when one is selected). Translation files use BCP 47 tags,
  * for example `strings.en.json` or `strings.pt-BR.json`; the bare language file is used
- * when a regional variant is not available, and English is the final fallback.
+ * when a regional variant is not available, and English is the final fallback. Traditional
+ * Chinese locales without a script (`zh-TW`, `zh-HK`, `zh-MO`) also try `strings.zh-Hant.json`.
  */
 object UiStrings {
     private const val ASSET_PREFIX = "ui/strings."
@@ -34,6 +35,8 @@ object UiStrings {
         val tag = locale.toLanguageTag().replace(Regex("[^A-Za-z0-9-]"), "")
         return buildList {
             if (tag.isNotEmpty()) add("$ASSET_PREFIX$tag.json")
+            // zh-TW/zh-HK/zh-MO carry no script tag but use the Traditional file.
+            if (LocaleFallback.isTraditionalChinese(locale)) add("${ASSET_PREFIX}zh-Hant.json")
             if (language.isNotEmpty()) add("$ASSET_PREFIX$language.json")
             add("$ASSET_PREFIX$FALLBACK_LANGUAGE.json")
         }.distinct()
