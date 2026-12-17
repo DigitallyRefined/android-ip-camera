@@ -63,7 +63,7 @@
     <string name="pref_enable_auth">啟用身分驗證</string>
     <string name="pref_enable_auth_summary">存取影片串流時需要輸入使用者名稱和密碼</string>
     <string name="pref_enable_onvif">啟用 ONVIF</string>
-    <string name="pref_enable_onvif_summary">透過 ONVIF 探索廣播本攝影機並回應 ONVIF 控制請求，適用於 UniFi Protect、Home Assistant 等 NVR</string>
+    <string name="pref_enable_onvif_summary">透過 ONVIF 探索向網路廣播本攝影機並回應 ONVIF 控制請求，適用於 UniFi Protect、Home Assistant 等 NVR</string>
     <string name="pref_enable_rtsp">啟用 RTSP</string>
     <string name="pref_enable_tls">啟用 TLS/HTTPS</string>
     <string name="pref_enable_tls_summary">Web 服務、RTSPS 和 ONVIF 共用同一份憑證</string>
@@ -89,7 +89,7 @@
     <string name="pref_password">密碼</string>
     <string name="pref_recording_category">錄影</string>
     <string name="pref_recording_storage">錄影儲存位置</string>
-    <string name="pref_recording_storage_summary">錄影預設儲存在內部儲存空間的 Movies/AndroidIPCamera。點選選用擇其他目錄（例如 SD 卡）。</string>
+    <string name="pref_recording_storage_summary">錄影預設儲存在內部儲存空間的 Movies/AndroidIPCamera。點選可選擇其他目錄（例如 SD 卡）。</string>
     <string name="pref_register">註冊</string>
     <string name="pref_register_summary">建立公用網路通道並連線</string>
     <string name="pref_reset_recording_storage">恢復預設位置</string>
