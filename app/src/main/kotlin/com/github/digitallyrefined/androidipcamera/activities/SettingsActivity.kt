@@ -162,7 +162,7 @@ class SettingsActivity : AppCompatActivity() {
                 // LocaleFallback maps every zh-* context to zh-Hant (Traditional: Hant script
                 // or TW/HK/MO) or zh-Hans, so report Chinese locales the same way.
                 val isChinese = effectiveLocale?.language == "zh"
-                val currentValue = if (isChinese) LocaleFallback.chineseTag(effectiveLocale!!) else "en"
+                val currentValue = if (isChinese) LocaleFallback.chineseTag(effectiveLocale) else "en"
                 if (value != currentValue) {
                     value = currentValue
                 }
