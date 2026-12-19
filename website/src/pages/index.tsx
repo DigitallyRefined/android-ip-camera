@@ -9,7 +9,7 @@ import {homeContent} from './_index.en';
 import styles from './index.module.css';
 
 const repoUrl = 'https://github.com/DigitallyRefined/android-ip-camera';
-const releasesUrl = `${repoUrl}/releases`;
+const latestReleaseUrl = `${repoUrl}/releases/latest`;
 const fDroidUrl =
   'https://f-droid.org/en/packages/com.github.digitallyrefined.androidipcamera/';
 
@@ -45,7 +45,7 @@ function Hero(): ReactNode {
             </Link>
             <Link
               className={clsx('button button--lg', styles.secondaryButton)}
-              href={releasesUrl}>
+              href={latestReleaseUrl}>
               {hero.download}
             </Link>
             <Link

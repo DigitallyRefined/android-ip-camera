@@ -14,6 +14,8 @@ const obtainiumUrl =
 const fDroidUrl =
   'https://f-droid.org/en/packages/com.github.digitallyrefined.androidipcamera/';
 
+const sponsorUrl = 'https://github.com/sponsors/DigitallyRefined';
+
 // Only show the locale picker when there is more than one language to choose.
 const i18nLocales: [string, ...string[]] = ['en'];
 const showLocaleDropdown = i18nLocales.length > 1;
@@ -41,6 +43,10 @@ const config: Config = {
 
   organizationName: 'DigitallyRefined',
   projectName: 'android-ip-camera',
+
+  customFields: {
+    sponsorUrl,
+  },
 
   onBrokenLinks: 'throw',
 
@@ -161,22 +167,19 @@ const config: Config = {
           title: 'Project',
           items: [
             {label: 'GitHub', href: repoUrl},
-            {label: 'Releases', href: `${repoUrl}/releases`},
             {label: 'Issues', href: `${repoUrl}/issues`},
             {
               label: 'Reproducible Builds',
               to: '/docs/reproducible-builds',
             },
+            {label: 'Sponsor', href: sponsorUrl},
           ],
         },
         {
           title: 'Get the app',
           items: [
             {label: 'Obtainium', href: obtainiumUrl},
-            {
-              label: 'GitHub Releases',
-              href: `${repoUrl}/releases`,
-            },
+            {label: 'GitHub', href: `${repoUrl}/releases/latest`},
             {label: 'F-Droid', href: fDroidUrl},
           ],
         },
