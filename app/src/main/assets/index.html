@@ -1862,12 +1862,28 @@
     const avDelay = getElById('avDelay');
     const avDelayVal = getElById('avDelayVal');
     const STREAM_SRC = '/video/mjpeg';
+    // Reconnect if the stream connection ends or stops producing frames (for example after
+    // the phone app restarts). Night stills can legitimately take up to ~20 s per frame, so
+    // they get a longer watchdog window than live video.
+    const STREAM_STALL_TIMEOUT_MS = 15_000;
+    const STREAM_START_TIMEOUT_MS = 30_000;
+    const STREAM_NIGHT_STILLS_TIMEOUT_MS = 45_000;
+    const STREAM_WATCHDOG_INTERVAL_MS = 1_000;
+    const STREAM_RECONNECT_MIN_DELAY_MS = 1_000;
+    const STREAM_RECONNECT_MAX_DELAY_MS = 10_000;
     let videoDelayMs = 2500;
     let mjpegAbort = null;
     let mjpegRunning = false;
+    let drawGeneration = 0;
     let frameQueue = [];
     let lastDrawn = null;
     let drawing = false;
+    let streamActive = false;
+    let streamHasFrame = false;
+    let streamLastFrameAt = 0;
+    let streamRetryDelayMs = STREAM_RECONNECT_MIN_DELAY_MS;
+    let streamReconnectTimer = null;
+    let streamNightStillsActive = false;
     let viewMode = 'fit';
     let torchState = 'off';
     let sirenActive = false;
@@ -3446,6 +3462,7 @@
       if (!settings) return;
       const night = settings.nightMode;
       if (!night || typeof night !== 'object') return;
+      streamNightStillsActive = nightModeTruthy(night.active) && !nightModeTruthy(night.liveVideo);
       const nightDesired = night.nightSightDesired !== undefined
         ? night.nightSightDesired
         : night.enabled;
@@ -4773,9 +4790,71 @@
       } catch (_) { /* ignore */ }
     });
 
+    function beginStreamAttempt() {
+      streamActive = true;
+      streamHasFrame = false;
+      streamLastFrameAt = performance.now();
+    }
+
+    function markStreamFrame() {
+      streamHasFrame = true;
+      streamLastFrameAt = performance.now();
+      streamRetryDelayMs = STREAM_RECONNECT_MIN_DELAY_MS;
+      hideStreamLoading();
+    }
+
+    function clearStreamReconnect() {
+      if (streamReconnectTimer) {
+        clearTimeout(streamReconnectTimer);
+        streamReconnectTimer = null;
+      }
+    }
+
+    function scheduleStreamReconnect(controller, mode) {
+      if (!controller || controller.signal.aborted || document.hidden) return;
+      if (mode === 'h264' && controller !== h264Abort) return;
+      if (mode === 'mjpeg' && controller !== mjpegAbort) return;
+      if (streamReconnectTimer) return;
+      streamActive = true;
+      showStreamLoading();
+      const delay = streamRetryDelayMs;
+      streamRetryDelayMs = Math.min(streamRetryDelayMs * 2, STREAM_RECONNECT_MAX_DELAY_MS);
+      streamReconnectTimer = setTimeout(() => {
+        streamReconnectTimer = null;
+        if (document.hidden) return;
+        restartActiveStream();
+      }, delay);
+    }
+
+    function restartActiveStream() {
+      clearStreamReconnect();
+      showStreamLoading();
+      if (streamMode === 'h264') {
+        startH264Stream();
+      } else {
+        stopMjpegStream();
+        startMjpegStream();
+      }
+    }
+
+    function streamWatchdogTimeoutMs() {
+      if (streamNightStillsActive) return STREAM_NIGHT_STILLS_TIMEOUT_MS;
+      return streamHasFrame ? STREAM_STALL_TIMEOUT_MS : STREAM_START_TIMEOUT_MS;
+    }
+
+    function checkStreamWatchdog() {
+      if (document.hidden || !streamActive || streamReconnectTimer) return;
+      if (performance.now() - streamLastFrameAt <= streamWatchdogTimeoutMs()) return;
+      console.warn('Video stream stalled; reconnecting');
+      restartActiveStream();
+    }
+    setInterval(checkStreamWatchdog, STREAM_WATCHDOG_INTERVAL_MS);
+
     function startMjpegDrawLoop(ctx) {
+      drawing = true;
+      const generation = ++drawGeneration;
       function drawLoop() {
-        if (!drawing)
+        if (!drawing || generation !== drawGeneration)
           return;
         const now = performance.now();
         const effDelay = audioOn
@@ -4810,23 +4889,36 @@
           ctx.drawImage(candidate.bmp, dx, dy, dw, dh);
           lastImageRect = { x: dx, y: dy, w: dw, h: dh };
           lastDrawn = candidate.bmp;
-          hideStreamLoading();
+          markStreamFrame();
         }
         requestAnimationFrame(drawLoop);
       }
-      if (!drawing) {
-        drawing = true;
-        requestAnimationFrame(drawLoop);
-      }
+      requestAnimationFrame(drawLoop);
     }
 
     function startMjpegImgFallback(controller, ctx) {
       mjpegRunning = true;
+      streamActive = true;
+      streamLastFrameAt = performance.now();
       const img = new Image();
-      img.src = STREAM_SRC;
-      const timer = setInterval(() => {
-        if (controller.signal.aborted) {
+      let timer = null;
+      img.onerror = () => {
+        if (timer) {
           clearInterval(timer);
+          timer = null;
+        }
+        img.onerror = null;
+        img.src = '';
+        if (controller.signal.aborted || controller !== mjpegAbort)
+          return;
+        mjpegRunning = false;
+        scheduleStreamReconnect(controller, 'mjpeg');
+      };
+      timer = setInterval(() => {
+        if (controller.signal.aborted || controller !== mjpegAbort) {
+          clearInterval(timer);
+          timer = null;
+          img.onerror = null;
           img.src = '';
           return;
         }
@@ -4834,12 +4926,17 @@
           return;
         createImageBitmap(img)
           .then(bitmap => {
+            if (controller.signal.aborted || controller !== mjpegAbort) {
+              bitmap.close();
+              return;
+            }
             frameQueue.push({ ts: performance.now(), bmp: bitmap });
             if (frameQueue.length > 180)
               frameQueue.shift();
           })
           .catch(() => { });
       }, 50);
+      img.src = STREAM_SRC;
       startMjpegDrawLoop(ctx);
     }
 
@@ -4849,11 +4946,13 @@
       if (mjpegRunning && mjpegAbort) {
         return;
       }
+      clearStreamReconnect();
       if (mjpegAbort)
         mjpegAbort.abort();
       const controller = new AbortController();
       mjpegAbort = controller;
       mjpegRunning = true;
+      beginStreamAttempt();
       frameQueue = [];
       lastDrawn = null;
       showStreamLoading();
@@ -4864,6 +4963,13 @@
         signal: controller.signal
       })
         .then(res => {
+          if (controller.signal.aborted || controller !== mjpegAbort)
+            return;
+          if (!res.ok || !res.body) {
+            mjpegRunning = false;
+            scheduleStreamReconnect(controller, 'mjpeg');
+            return;
+          }
           const reader = res
             .body
             .getReader();
@@ -4896,6 +5002,10 @@
               const blob = new Blob([frameBytes], { type: 'image/jpeg' });
               createImageBitmap(blob)
                 .then(bitmap => {
+                  if (controller.signal.aborted || controller !== mjpegAbort) {
+                    bitmap.close();
+                    return;
+                  }
                   frameQueue.push({ ts: performance.now(), bmp: bitmap });
                   if (frameQueue.length > 180)
                     frameQueue.shift();
@@ -4908,7 +5018,14 @@
             return reader
               .read()
               .then(({ done, value }) => {
-                if (done)
+                if (done) {
+                  if (!controller.signal.aborted && controller === mjpegAbort) {
+                    mjpegRunning = false;
+                    scheduleStreamReconnect(controller, 'mjpeg');
+                  }
+                  return;
+                }
+                if (controller.signal.aborted || controller !== mjpegAbort)
                   return;
                 if (value?.length) {
                   buffer = concat(buffer, value);
@@ -4918,16 +5035,18 @@
               });
           }
           pump().catch(() => {
+            if (controller.signal.aborted || controller !== mjpegAbort)
+              return;
             mjpegRunning = false;
-            if (!controller.signal.aborted)
-              startMjpegImgFallback(controller, ctx);
+            startMjpegImgFallback(controller, ctx);
           });
           startMjpegDrawLoop(ctx);
         })
         .catch(() => {
+          if (controller.signal.aborted || controller !== mjpegAbort)
+            return;
           mjpegRunning = false;
-          if (!controller.signal.aborted)
-            startMjpegImgFallback(controller, ctx);
+          startMjpegImgFallback(controller, ctx);
         });
     }
 
@@ -4940,12 +5059,15 @@
     });
 
     function stopMjpegStream() {
+      clearStreamReconnect();
       if (mjpegAbort) {
         try { mjpegAbort.abort(); } catch (_) { }
       }
       mjpegAbort = null;
       mjpegRunning = false;
+      streamActive = false;
       drawing = false;   // let the rAF draw loop exit (esp. when switching to H.264)
+      drawGeneration++;
     }
 
     function showStreamLoading() {
@@ -5009,6 +5131,7 @@
       // If H.264 isn't supported or we're not in a secure context, force MJPEG
       if (mode === 'h264' && (!h264Supported || !window.isSecureContext)) mode = 'mjpeg';
       streamMode = mode;
+      streamRetryDelayMs = STREAM_RECONNECT_MIN_DELAY_MS;
       try { localStorage.setItem('streamMode', mode); } catch (_) { }
       const mj = getElById('modeMjpegBtn'), h = getElById('modeH264Btn');
       if (mj) mj.className = 'btn' + (mode === 'mjpeg' ? ' active' : '');
@@ -5043,13 +5166,17 @@
     let h264Abort = null;
     let h264Decoder = null;
     function stopH264Stream() {
+      clearStreamReconnect();
       if (h264Abort) { try { h264Abort.abort(); } catch (_) { } h264Abort = null; }
       if (h264Decoder) { try { h264Decoder.close(); } catch (_) { } h264Decoder = null; }
+      streamActive = false;
     }
     async function startH264Stream() {
       if (!h264Supported) return;
       stopH264Stream();
+      clearStreamReconnect();
       showStreamLoading();
+      beginStreamAttempt();
       const ctx = streamCanvas.getContext('2d');
       const controller = new AbortController();
       h264Abort = controller;
@@ -5060,6 +5187,8 @@
       const makeDecoder = () => new VideoDecoder({
         output: (frame) => {
           try {
+            if (controller.signal.aborted || controller !== h264Abort)
+              return;
             const fw = frame.displayWidth, fh = frame.displayHeight;
             // The server bakes the rotate= control into the raw stream aligned to the nearest
             // 90° (H.264 rotation is quantized; arbitrary angles are not resampled). Rotate the
@@ -5109,7 +5238,7 @@
               lastImageRect = { x: dx, y: dy, w: fw * s, h: fh * s };
             }
             ctx.filter = 'none';
-            hideStreamLoading();
+            markStreamFrame();
           } finally { frame.close(); }
         },
         error: (e) => console.error('H.264 decode:', e)
@@ -5164,7 +5293,7 @@
         if (isVcl) { auHasVcl = true; if (type === 5) auKey = true; }
       };
       function playLoop() {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || controller !== h264Abort) return;
         const now = performance.now();
         const effDelay = audioOn ? videoDelayMs : 0;
         while (h264Queue.length && h264Queue[0].receiveTime <= now - effDelay) {
@@ -5186,13 +5315,29 @@
       }
       requestAnimationFrame(playLoop);
       let resp;
-      try { resp = await fetch(baseUrl() + '/video/h264', { signal: controller.signal }); } catch (_) { return; }
+      try {
+        resp = await fetch(baseUrl() + '/video/h264', {
+          cache: 'no-store',
+          credentials: 'include',
+          signal: controller.signal
+        });
+      } catch (_) {
+        if (!controller.signal.aborted && controller === h264Abort)
+          scheduleStreamReconnect(controller, 'h264');
+        return;
+      }
+      if (controller.signal.aborted || controller !== h264Abort) return;
+      if (!resp.ok || !resp.body) {
+        scheduleStreamReconnect(controller, 'h264');
+        return;
+      }
       const reader = resp.body.getReader();
       let buf = new Uint8Array(0);
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done || controller.signal.aborted) break;
+          if (controller !== h264Abort) return;
           const merged = new Uint8Array(buf.length + value.length);
           merged.set(buf); merged.set(value, buf.length); buf = merged;
           // Collect start-code positions, emit each complete NAL, keep the trailing partial.
@@ -5211,6 +5356,8 @@
           buf = buf.slice(starts[starts.length - 1][0]);
         }
       } catch (_) { }
+      if (!controller.signal.aborted && controller === h264Abort)
+        scheduleStreamReconnect(controller, 'h264');
     }
 
     document.addEventListener('visibilitychange', () => {
@@ -5220,6 +5367,7 @@
         stopH264Stream();
       } else {
         // Restart the currently selected stream on foreground
+        streamRetryDelayMs = STREAM_RECONNECT_MIN_DELAY_MS;
         if (streamMode === 'h264') startH264Stream(); else startMjpegStream();
       }
     });

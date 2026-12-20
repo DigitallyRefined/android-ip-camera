@@ -150,7 +150,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 ### Stream tab
 
 * **Frame Rate (fps):** the output frame rate of the stream (and the ceiling for the AE target range picked when the camera starts). Encoder pacing follows it immediately; the camera session picks the new range up on its next restart.
-* **Browser Playback:** H.264 needs HTTPS/TLS and a browser with WebCodecs; MJPEG works everywhere. The choice is per browser.
+* **Browser Playback:** H.264 needs HTTPS/TLS and a browser with WebCodecs; MJPEG works everywhere. The choice is per browser. Both players reconnect automatically if the stream ends or stops producing frames, for example after the phone app restarts.
 * **Target bitrate:** Auto scales about 0.2 bits per pixel per frame with resolution and frame rate. A manual value stays fixed and is clamped to what the device encoder supports.
 * **Bitrate mode:** VBR favours quality; CBR favours steadier bandwidth. CBR falls back to VBR when unsupported. Android 12+ applies a VBR quality floor, so a low target can still produce a higher average bitrate.
 * **Keyframe interval:** longer intervals reduce average bandwidth for 24/7 recording; new viewers request a keyframe when they connect.
