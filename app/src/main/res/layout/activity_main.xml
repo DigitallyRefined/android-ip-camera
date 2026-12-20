@@ -106,16 +106,6 @@
             android:src="@drawable/ic_action_visibility" />
 
         <ImageButton
-            android:id="@+id/helpButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:background="@drawable/bg_overlay_circle_button"
-            android:contentDescription="@string/help"
-            android:padding="11dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_action_help" />
-
-        <ImageButton
             android:id="@+id/settingsButton"
             android:layout_width="44dp"
             android:layout_height="44dp"
@@ -125,6 +115,17 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_action_settings" />
+
+        <ImageButton
+            android:id="@+id/helpButton"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/bg_overlay_circle_button"
+            android:contentDescription="@string/help"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_action_help" />
 
         <ImageButton
             android:id="@+id/exitButton"
