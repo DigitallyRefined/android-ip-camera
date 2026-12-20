@@ -620,15 +620,37 @@ class MainActivity : AppCompatActivity() {
     private inner class ShareUrlSpan(
         private val url: String,
         private val linkColor: Int,
+        private val chooserTitleRes: Int = R.string.share_url,
     ) : ClickableSpan() {
         override fun onClick(widget: View) {
-            shareUrl(url)
+            shareUrl(url, chooserTitleRes)
         }
 
         override fun updateDrawState(ds: TextPaint) {
             ds.color = linkColor
             ds.isUnderlineText = false
         }
+    }
+
+    private inner class TapSpan(
+        private val linkColor: Int,
+        private val action: () -> Unit,
+    ) : ClickableSpan() {
+        override fun onClick(widget: View) {
+            action()
+        }
+
+        override fun updateDrawState(ds: TextPaint) {
+            ds.color = linkColor
+            ds.isUnderlineText = false
+        }
+    }
+
+    private fun TextView.setLinkText(text: CharSequence, span: ClickableSpan) {
+        val spannable = SpannableStringBuilder(text)
+        spannable.setSpan(span, 0, spannable.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        this.text = spannable
+        movementMethod = LinkMovementMethod.getInstance()
     }
 
     private fun shareUrl(url: String, chooserTitleRes: Int = R.string.share_url) {
@@ -665,6 +687,7 @@ class MainActivity : AppCompatActivity() {
             openTunnelText.visibility = View.GONE
             openTunnelText.setOnClickListener(null)
             openTunnelText.isClickable = false
+            openTunnelText.movementMethod = null
             return
         }
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
@@ -707,21 +730,27 @@ class MainActivity : AppCompatActivity() {
             openTunnelText.visibility = View.GONE
             openTunnelText.setOnClickListener(null)
             openTunnelText.isClickable = false
+            openTunnelText.movementMethod = null
             return
         }
 
-        openTunnelText.text = text
         openTunnelText.visibility = if (userHiddenPreview) View.GONE else View.VISIBLE
-        val urlToOpen = openUrl
-        if (urlToOpen != null || connect || setup) {
-            openTunnelText.setOnClickListener(
-                if (urlToOpen != null) View.OnClickListener {
-                    shareUrl(urlToOpen, R.string.share_tunnel_url)
-                } else View.OnClickListener { onOpenTunnelTapped() }
+        openTunnelText.setOnClickListener(null)
+        openTunnelText.isClickable = false
+        val linkColor = openTunnelText.currentTextColor
+        when {
+            openUrl != null -> openTunnelText.setLinkText(
+                openUrl,
+                ShareUrlSpan(openUrl, linkColor, R.string.share_tunnel_url)
             )
-        } else {
-            openTunnelText.setOnClickListener(null)
-            openTunnelText.isClickable = false
+            connect || setup -> openTunnelText.setLinkText(
+                text,
+                TapSpan(linkColor) { onOpenTunnelTapped() }
+            )
+            else -> {
+                openTunnelText.movementMethod = null
+                openTunnelText.text = text
+            }
         }
     }
 
