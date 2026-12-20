@@ -480,17 +480,7 @@ class H264HardwareEncoder(
         sh: Int,
         rotation: Int,
         mirror: Boolean
-    ): Pair<Int, Int> {
-        val sx: Int
-        val sy: Int
-        when (rotation % 360) {
-            90 -> { sx = sw - 1 - dy; sy = dx }
-            180 -> { sx = sw - 1 - dx; sy = sh - 1 - dy }
-            270 -> { sx = dy; sy = sh - 1 - dx }
-            else -> { sx = dx; sy = dy }
-        }
-        return if (mirror) (sw - 1 - sx) to sy else sx to sy
-    }
+    ): Pair<Int, Int> = rotatedSourceCoords(dx, dy, sw, sh, rotation, mirror)
 
     private fun mirrorYuvArray(arr: ByteArray, w: Int, h: Int) {
         val rowBuf = ByteArray(w)
@@ -996,6 +986,32 @@ class H264HardwareEncoder(
     }
 
     companion object {
+        /**
+         * Map a destination pixel in a plane of [sw]×[sh] back to its source pixel after rotating
+         * clockwise by a 90° multiple and optionally mirroring the source horizontally first. The
+         * 90°/270° mappings must match the Bitmap (`Matrix.postRotate`) and GL quad rotation used
+         * by the snapshot, MJPEG and surface paths.
+         */
+        internal fun rotatedSourceCoords(
+            dx: Int,
+            dy: Int,
+            sw: Int,
+            sh: Int,
+            rotation: Int,
+            mirror: Boolean,
+        ): Pair<Int, Int> {
+            val sx: Int
+            val sy: Int
+            when (((rotation % 360) + 360) % 360) {
+                // 90° CW: old top-left moves to new top-right, so new(dx, dy) samples old(dy, sh-1-dx).
+                90 -> { sx = dy; sy = sh - 1 - dx }
+                180 -> { sx = sw - 1 - dx; sy = sh - 1 - dy }
+                // 270° CW: old top-left moves to new bottom-left, so new(dx, dy) samples old(sw-1-dy, dx).
+                270 -> { sx = sw - 1 - dy; sy = dx }
+                else -> { sx = dx; sy = dy }
+            }
+            return if (mirror) (sw - 1 - sx) to sy else sx to sy
+        }
         private const val TAG = "H264HardwareEncoder"
 
         /**
