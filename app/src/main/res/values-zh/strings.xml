@@ -172,6 +172,7 @@
     <string name="settings_view_only_credentials_required">请设置只读用户名和密码以启用此账号</string>
     <string name="settings_view_only_username_same">只读用户名不能与主用户名相同</string>
     <string name="share_tunnel_url">分享隧道网址</string>
+    <string name="share_url">分享网址</string>
     <string name="sponsor">赞助</string>
     <string name="streaming_active">推流中</string>
     <string name="switch_camera">切换摄像头</string>

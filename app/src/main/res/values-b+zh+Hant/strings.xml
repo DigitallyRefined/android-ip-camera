@@ -172,6 +172,7 @@
     <string name="settings_view_only_credentials_required">請設定唯讀使用者名稱和密碼以啟用此帳號</string>
     <string name="settings_view_only_username_same">唯讀使用者名稱不能與主使用者名稱相同</string>
     <string name="share_tunnel_url">分享通道網址</string>
+    <string name="share_url">分享網址</string>
     <string name="sponsor">贊助</string>
     <string name="streaming_active">串流中</string>
     <string name="switch_camera">切換攝影機</string>

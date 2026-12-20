@@ -13,6 +13,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.util.Log
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -573,15 +578,69 @@ class MainActivity : AppCompatActivity() {
         val rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false)
         val onvifEnabled = OnvifConfig.isEnabled(this)
         val onvifPort = prefs.getString("onvif_port", null)?.toIntOrNull() ?: 8000
+        val streamUrl = "$protocol://$ipAddress:$port"
+        val rtspUrl = if (rtspEnabled) "$rtspProtocol://$ipAddress:$rtspPort${RtspServer.PATH}" else null
+        val rtspSubUrl = if (rtspEnabled) "$rtspProtocol://$ipAddress:$rtspPort${RtspServer.SUB_PATH}" else null
+        val onvifUrl = if (onvifEnabled) "$protocol://$ipAddress:$onvifPort" else null
         val urls = buildString {
-            if (rtspEnabled) {
-                append("\n$rtspProtocol://$ipAddress:$rtspPort${RtspServer.PATH} (& ${RtspServer.SUB_PATH})")
+            if (rtspUrl != null) {
+                append("\n$rtspUrl (& ${RtspServer.SUB_PATH})")
             }
-            if (onvifEnabled) {
-                append("\nONVIF $protocol://$ipAddress:$onvifPort")
+            if (onvifUrl != null) {
+                append("\nONVIF $onvifUrl")
             }
         }
-        ipAddressText.text = getString(R.string.stream_urls, protocol, ipAddress, port, urls)
+        val displayText = getString(R.string.stream_urls, protocol, ipAddress, port, urls)
+        val spannable = SpannableStringBuilder(displayText)
+        val linkColor = ipAddressText.currentTextColor
+        var searchFrom = 0
+        fun addShareLink(visibleText: String, url: String) {
+            val start = spannable.indexOf(visibleText, searchFrom)
+            if (start < 0) return
+            spannable.setSpan(
+                ShareUrlSpan(url, linkColor),
+                start,
+                start + visibleText.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            searchFrom = start + visibleText.length
+        }
+        addShareLink(streamUrl, streamUrl)
+        if (rtspUrl != null && rtspSubUrl != null) {
+            addShareLink(rtspUrl, rtspUrl)
+            addShareLink(RtspServer.SUB_PATH, rtspSubUrl)
+        }
+        if (onvifUrl != null) {
+            addShareLink(onvifUrl, onvifUrl)
+        }
+        ipAddressText.text = spannable
+        ipAddressText.movementMethod = LinkMovementMethod.getInstance()
+    }
+
+    private inner class ShareUrlSpan(
+        private val url: String,
+        private val linkColor: Int,
+    ) : ClickableSpan() {
+        override fun onClick(widget: View) {
+            shareUrl(url)
+        }
+
+        override fun updateDrawState(ds: TextPaint) {
+            ds.color = linkColor
+            ds.isUnderlineText = false
+        }
+    }
+
+    private fun shareUrl(url: String, chooserTitleRes: Int = R.string.share_url) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+        }
+        try {
+            startActivity(Intent.createChooser(send, getString(chooserTitleRes)))
+        } catch (e: Exception) {
+            Toast.makeText(applicationContext, getString(R.string.could_not_share_url, url), Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun startOpenTunnelPolling() {
@@ -657,15 +716,7 @@ class MainActivity : AppCompatActivity() {
         if (urlToOpen != null || connect || setup) {
             openTunnelText.setOnClickListener(
                 if (urlToOpen != null) View.OnClickListener {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, urlToOpen)
-                    }
-                    try {
-                        startActivity(Intent.createChooser(send, getString(R.string.share_tunnel_url)))
-                    } catch (e: Exception) {
-                        Toast.makeText(applicationContext, getString(R.string.could_not_share_url, urlToOpen), Toast.LENGTH_SHORT).show()
-                    }
+                    shareUrl(urlToOpen, R.string.share_tunnel_url)
                 } else View.OnClickListener { onOpenTunnelTapped() }
             )
         } else {

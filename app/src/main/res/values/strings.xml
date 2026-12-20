@@ -177,6 +177,7 @@
     <string name="settings_view_only_credentials_required">Set a view-only username and password to activate this account</string>
     <string name="settings_view_only_username_same">View-only username must differ from the main username</string>
     <string name="share_tunnel_url">Share tunnel URL</string>
+    <string name="share_url">Share URL</string>
     <string name="sponsor">Sponsor</string>
     <!-- protocol://ip:port followed by any additional RTSP/ONVIF lines -->
     <string name="stream_urls" translatable="false">%1$s://%2$s:%3$d%4$s</string>
