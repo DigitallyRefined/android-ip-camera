@@ -606,13 +606,19 @@ class StreamingService : LifecycleService() {
         // Earlier versions kept "camera2_unusable" forever after one CameraX start without frames, which
         // pinned capable phones to Camera1. Drop it so the next frame-needing start tests CameraX again.
         if (prefs.contains(CameraXFallback.LEGACY_PREF)) prefs.edit { remove(CameraXFallback.LEGACY_PREF) }
-        // Existing continuous-recording installations get the eco frame rate once, unless the user
-        // already chose a value for it. This lowers the encoder load that overheats 24/7 phones.
-        if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_CONTINUOUS && !prefs.contains(PREF_ECO_IDLE)) {
+        // Existing always-on or scheduled camera installations get the eco frame rate once, unless
+        // the user already chose a value for it. This lowers the encoder load that overheats phones.
+        val savedMode = MotionMonitor.modeFor(this)
+        if ((savedMode == MotionMonitor.MODE_ALWAYS_ON ||
+                savedMode == MotionMonitor.MODE_MOTION ||
+                savedMode == MotionMonitor.MODE_CONTINUOUS ||
+                savedMode == MotionMonitor.MODE_SCHEDULED) &&
+            !prefs.contains(PREF_ECO_IDLE)
+        ) {
             prefs.edit { putBoolean(PREF_ECO_IDLE, true) }
             recordLog(
                 AppLogSource.RECORDING,
-                "Continuous recording enabled eco frame rate by default to reduce overheating",
+                "Camera mode enabled eco frame rate by default to reduce overheating",
             )
         }
         val savedCameraId = prefs.getString(PREF_CAMERA_ID, null)
@@ -5426,14 +5432,18 @@ class StreamingService : LifecycleService() {
                     // notification option is enabled.
                     if (notify) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
-                // Continuous recording runs the camera and encoder around the clock; enable the eco
-                // frame rate on selection so a phone that does not handle full-rate encoding avoids
-                // overheating (the web UI explains the change and it stays user-editable).
-                if (mode == MotionMonitor.MODE_CONTINUOUS && !prefs.getBoolean(PREF_ECO_IDLE, false)) {
+                // Always-on and scheduled camera modes keep the camera and encoder running; enable
+                // the eco frame rate on selection so a phone that does not handle full-rate encoding
+                // avoids overheating (it stays user-editable under Stream → Device Safety).
+                val alwaysOnCamera = mode == MotionMonitor.MODE_ALWAYS_ON ||
+                    mode == MotionMonitor.MODE_MOTION ||
+                    mode == MotionMonitor.MODE_CONTINUOUS ||
+                    mode == MotionMonitor.MODE_SCHEDULED
+                if (alwaysOnCamera && !prefs.getBoolean(PREF_ECO_IDLE, false)) {
                     prefs.edit { putBoolean(PREF_ECO_IDLE, true) }
                     recordLog(
                         AppLogSource.RECORDING,
-                        "Continuous recording enabled eco frame rate to reduce overheating",
+                        "Camera mode enabled eco frame rate to reduce overheating",
                     )
                 }
                 motionMonitor?.onSettingsChanged()
