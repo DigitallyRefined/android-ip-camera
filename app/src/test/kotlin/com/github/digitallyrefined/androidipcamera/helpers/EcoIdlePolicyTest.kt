@@ -37,7 +37,7 @@ class EcoIdlePolicyTest {
     }
 
     @Test
-    fun `charging or thermal escalation never drops`() {
+    fun `charging or thermal escalation never drops when idle`() {
         val state = EcoIdlePolicy.State()
         assertEquals(
             EcoIdlePolicy.Verdict.Hold,
@@ -51,5 +51,78 @@ class EcoIdlePolicyTest {
             EcoIdlePolicy.Verdict.Hold,
             EcoIdlePolicy.evaluate(false, false, false, true, 100_000, state).verdict,
         )
+    }
+
+    @Test
+    fun `continuous recording drops even while charging or thermally elevated`() {
+        val state = EcoIdlePolicy.State(idleSinceMs = 0)
+        val charging = EcoIdlePolicy.evaluate(
+            enabled = true,
+            charging = true,
+            hasConsumers = false,
+            thermalNormal = true,
+            nowMs = 20_000,
+            state = state,
+            recordingActive = true,
+        )
+        assertEquals(EcoIdlePolicy.Verdict.Drop, charging.verdict)
+        assertTrue(charging.nextState.active)
+
+        val warm = EcoIdlePolicy.evaluate(
+            enabled = true,
+            charging = false,
+            hasConsumers = false,
+            thermalNormal = false,
+            nowMs = 20_000,
+            state = state,
+            recordingActive = true,
+        )
+        assertEquals(EcoIdlePolicy.Verdict.Drop, warm.verdict)
+        assertTrue(warm.nextState.active)
+    }
+
+    @Test
+    fun `continuous recording keeps full rate when disabled or a viewer is connected`() {
+        val state = EcoIdlePolicy.State(idleSinceMs = 0)
+        assertEquals(
+            EcoIdlePolicy.Verdict.Hold,
+            EcoIdlePolicy.evaluate(
+                enabled = false,
+                charging = true,
+                hasConsumers = false,
+                thermalNormal = false,
+                nowMs = 20_000,
+                state = state,
+                recordingActive = true,
+            ).verdict,
+        )
+        assertEquals(
+            EcoIdlePolicy.Verdict.Hold,
+            EcoIdlePolicy.evaluate(
+                enabled = true,
+                charging = true,
+                hasConsumers = true,
+                thermalNormal = false,
+                nowMs = 20_000,
+                state = state,
+                recordingActive = true,
+            ).verdict,
+        )
+    }
+
+    @Test
+    fun `a viewer restores an active continuous recording eco state`() {
+        val active = EcoIdlePolicy.State(active = true, idleSinceMs = 0, restoreNotBeforeMs = 0)
+        val decision = EcoIdlePolicy.evaluate(
+            enabled = true,
+            charging = true,
+            hasConsumers = true,
+            thermalNormal = false,
+            nowMs = 50_000,
+            state = active,
+            recordingActive = true,
+        )
+        assertEquals(EcoIdlePolicy.Verdict.Restore, decision.verdict)
+        assertTrue(!decision.nextState.active)
     }
 }
