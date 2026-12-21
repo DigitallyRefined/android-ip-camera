@@ -316,14 +316,15 @@ def main():
         # s is expected to be ASCII-cleaned already
         if len(s) <= limit:
             return s[:limit]
-        trunc_index = limit
-        # if truncation happens exactly at a newline boundary, keep the prefix
-        if s[trunc_index-1] == '\n' or (trunc_index < len(s) and s[trunc_index] == '\n'):
-            return s[:trunc_index]
-        # find start of the line that is being truncated
-        last_newline_before = s.rfind('\n', 0, trunc_index)
-        line_start = last_newline_before + 1 if last_newline_before != -1 else 0
-        return s[:line_start] + "..."
+        if limit <= 3:
+            return "." * limit
+        # Reserve room for the ellipsis so truncated notes always fit the limit.
+        content_limit = limit - 3
+        # if truncation happens at a line boundary, keep complete lines
+        last_newline_before = s.rfind('\n', 0, content_limit)
+        if last_newline_before != -1:
+            return s[:last_newline_before + 1] + "..."
+        return s[:content_limit] + "..."
 
     safe_notes = release_notes.encode("ascii", "ignore").decode("ascii")
     write_file(out_dir / "changelogs" / f"{version_code}.txt", _truncate_replace_line(safe_notes, 500))
