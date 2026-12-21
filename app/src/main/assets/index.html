@@ -1855,6 +1855,11 @@
 
     let currentCamera = '';
     let audioOn = false;
+    // Persisted user choice for the Mute/Unmute Audio control; defaults to off.
+    let audioWanted = false;
+    try {
+      audioWanted = localStorage.getItem('audioOn') === 'true';
+    } catch (_) { }
     const muteBtn = getElById('muteBtn');
     const audioControls = getElById('audioControls');
     const streamContainer = getElById('streamContainer');
@@ -2530,6 +2535,14 @@
     let audioCtx = null;
     let audioOut = null;
     let audioAbort = null;
+    let audioConnectAbort = null;
+    let audioConnecting = false;
+    const AUDIO_PREF_KEY = 'audioOn';
+
+    function saveAudioPreference(enabled) {
+      audioWanted = !!enabled;
+      try { localStorage.setItem(AUDIO_PREF_KEY, audioWanted ? 'true' : 'false'); } catch (_) { }
+    }
 
     // Must be called from the click handler: browsers only start audio in a gesture.
     function unlockAudio() {
@@ -2542,11 +2555,16 @@
       } catch (_) {
         return null;
       }
-      audioCtx.resume().catch(() => { });
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
       return audioCtx;
     }
 
     function stopAudio() {
+      if (audioConnectAbort) {
+        try { audioConnectAbort.abort(); } catch (_) { }
+        audioConnectAbort = null;
+      }
+      audioConnecting = false;
       if (audioAbort) {
         try { audioAbort.abort(); } catch (_) { }
       }
@@ -2627,23 +2645,34 @@
       return true;
     }
 
-    muteBtn.addEventListener('click', () => {
-      if (!audioOn) {
-        if (!unlockAudio()) {
-          alert(t('audio.unsupported'));
-          return;
-        }
+    function startAudioPlayback(fromUserGesture) {
+      if (!audioWanted || audioOn || audioConnecting) return;
+      const ctx = unlockAudio();
+      if (!ctx) {
+        if (fromUserGesture) alert(t('audio.unsupported'));
+        return;
+      }
+      const beginFetch = () => {
+        if (!audioWanted || audioOn || audioConnecting) return;
+        audioConnecting = true;
         // The response that proves the microphone is available is the one that
         // gets played, so there is no extra connection.
         const controller = new AbortController();
+        audioConnectAbort = controller;
         fetch('/audio', {
           method: 'GET',
           cache: 'no-store',
           credentials: 'include',
           signal: controller.signal
         }).then(res => {
+          if (audioConnectAbort === controller) audioConnectAbort = null;
+          audioConnecting = false;
+          if (!audioWanted || controller.signal.aborted) {
+            try { controller.abort(); } catch (_) { }
+            return;
+          }
           if (res.status === 403) {
-            alert(t('audio.micDenied'));
+            if (fromUserGesture) alert(t('audio.micDenied'));
             try { controller.abort(); } catch (_) { }
             return;
           }
@@ -2654,12 +2683,48 @@
           audioOn = true;
           updateMuteButton();
         }).catch(() => {
+          if (audioConnectAbort === controller) audioConnectAbort = null;
+          audioConnecting = false;
           // Network or other error: keep muted and do not toggle button
         });
+      };
+      if (ctx.state === 'running') {
+        beginFetch();
+        return;
+      }
+      // Autoplay policies can leave the context suspended after a reload. Resume it
+      // when allowed; otherwise the gesture listener below starts playback on the
+      // first interaction instead of requiring another Mute/Unmute click.
+      ctx.resume().then(() => {
+        if (ctx.state === 'running') beginFetch();
+      }).catch(() => { });
+    }
+
+    // Start audio automatically when the user's saved choice is "on".
+    function restoreAudioPreference() {
+      if (!audioWanted) return;
+      startAudioPlayback(false);
+    }
+
+    muteBtn.addEventListener('click', () => {
+      if (!audioOn) {
+        saveAudioPreference(true);
+        startAudioPlayback(true);
       } else {
+        saveAudioPreference(false);
         stopAudio();
         updateMuteButton();
       }
+    });
+
+    // If autoplay was blocked, the first user interaction unlocks the context and
+    // lets the saved "on" choice start playing without another click on the button.
+    function resumeAudioOnGesture() {
+      if (!audioWanted || audioOn || audioConnecting || !audioCtx || audioCtx.state === 'running') return;
+      startAudioPlayback(false);
+    }
+    ['pointerdown', 'keydown', 'touchstart'].forEach(type => {
+      document.addEventListener(type, resumeAudioOnGesture, { capture: true, passive: true });
     });
 
     if (avDelay && avDelayVal) {
@@ -6606,6 +6671,7 @@
     }
 
     applyViewOnlyMode();
+    if (!viewOnlyMode) restoreAudioPreference();
   </script>
   <div id="snapshotViewer" role="dialog" aria-modal="true"
     style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(0,0,0,.88);
