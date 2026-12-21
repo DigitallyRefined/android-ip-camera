@@ -1,0 +1,9 @@
+## What's Changed
+- Add exposure EV bounds, low-light FPS floor and ultra-wide zoom #268
+- Add recording retention, errors and safer uploads #268
+- Harden auth, secure storage and shutdown recording save #268
+- Fix camera frame callbacks and motion warm-up false positives #268
+- Auto-enable eco frame rate for always-on and scheduled modes #292
+- Reduce continuous recording heat with eco frame rate #290
+- Auto-reconnect stalled video streams #284
+- Fix app log download in web panel #291
