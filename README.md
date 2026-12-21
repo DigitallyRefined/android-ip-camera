@@ -27,31 +27,31 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 
 ## Features
 
-* 🌎 Built-in server that streams MJPEG and H.264 video to any web browser, video app or NVR, including [Frigate](https://github.com/blakeblackshear/frigate), with [Home Assistant](https://www.home-assistant.io/) integration.
-* 🎛️ Remote web interface for live view, camera, image, recording and zoom controls.
-* 🎙️ Live microphone audio and two-way push-to-talk from the web interface.
-* ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access outside your home network (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
-* 🤳 Switch between the main and selfie camera.
-* 🏃 Motion detection with notifications, record on event, continuous recording and automatic cleanup of old recordings.
+* 🌎 Built-in MJPEG/H.264 server for browsers, video apps and NVRs, with [Frigate](https://github.com/blakeblackshear/frigate) and [Home Assistant](https://www.home-assistant.io/) support.
+* 🎛️ Remote web control panel for live view, camera, image, recording and zoom controls.
+* 🎙️ Live microphone audio and two-way push-to-talk in the web interface.
+* ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
+* 🤳 Main and selfie cameras.
+* 🏃 Motion detection, notifications, event and continuous recording, with automatic cleanup.
 * 🎯 Motion zones and recording schedules.
-* 🧠 Optional on-device ML object detection (person/animal/vehicle) motion alerts, with ONVIF object events.
-* 🔊 Optional sound detection with an adaptive noise floor and YAMNet sound classification, with ONVIF sound events.
+* 🧠 Optional on-device person, animal and vehicle detection with ONVIF object events.
+* 🔊 Optional adaptive sound detection and YAMNet classification with ONVIF sound events.
 * 🚨 Web-controlled siren and multi-level torch brightness.
-* 🕶️ Privacy masking zones (blackout or blur) for streams, snapshots and recordings.
-* 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
-* ⏰ Scheduled recording mode with a daily time window and day-of-week.
-* ☁️ Optional FTP/FTPS upload of every finished recording, with background retries.
-* 🔋 Eco frame rate reduces load during continuous recording and idle.
-* 📡 Optional RTSP stream (H.264 + AAC) with a lighter sub stream for players and NVRs.
+* 🕶️ Blackout and blur privacy masks for streams, snapshots and recordings.
+* 💾 Manual recordings with web playback, download and delete.
+* ⏰ Scheduled recording by daily time window and day of week.
+* ☁️ Optional FTP/FTPS upload of finished recordings.
+* 🔋 Eco frame rate reduces load when idle and during continuous recording.
+* 📡 Optional RTSP (H.264 + AAC) with a lighter sub stream.
 * 🛰️ Optional ONVIF camera mode for UniFi Protect, Home Assistant and other NVRs.
-* 🔐 Username and password protection with automatic or custom TLS certificates for HTTPS and RTSPS.
-* 🧩 Provides an HTTP control API for automation and integrations.
-* ⚙️ Configure the streaming, RTSP and ONVIF ports and choose which network interface to listen on.
-* 🖼️ Adjustable image quality and frame rate, plus automatic pause at a configurable battery temperature.
-* 🌙 Night-sight mode that streams long-exposure stills as video.
-* 🌗 Automatically switch night mode by GPS twilight, ambient light, schedule or camera auto-exposure, with optional grayscale, a separate night lens, torch-on when dark and torch-on-motion.
-* 📝 Optional burned-in text overlay for streams and recordings.
-* ✂️ Controls to crop the live stream and snapshots.
+* 🔐 Username and password protection, with automatic or custom TLS certificates for HTTPS and RTSPS.
+* 🧩 HTTP control API for automation and integrations.
+* ⚙️ Configurable streaming, RTSP and ONVIF ports and listen interface.
+* 🖼️ Adjustable quality and frame rate, with automatic pause at a configurable battery temperature.
+* 🌙 Night-sight stills streamed as live video.
+* 🌗 Automatic night mode by GPS, light, schedule or auto-exposure, with grayscale, night lens and torch options.
+* 📝 Optional burned-in text overlay.
+* ✂️ Crop controls for live streams and snapshots.
 * 📴 Turn the display off while streaming.
 * 🥾 Optional start on boot.
 
@@ -86,7 +86,7 @@ Open `https://[ip_address]:4444` (or `http://` when TLS is disabled) and use the
 
 Choose the lens and adjust the picture, night mode and framing.
 
-* **Quick controls:** switch camera, torch, mute audio, push-to-talk, start a recording and take a snapshot.
+* **Quick controls:** switch between the main and selfie camera, torch, mute audio, push-to-talk, start a recording and take a snapshot.
 * **Siren:** trigger a web-controlled two-tone siren, optionally with an auto-stop duration.
 * **Torch brightness:** API 33+ multi-level flash brightness, with a binary fallback on older devices.
 * **Lens:** zoom, focus, exposure compensation (with the slider bounded to the sensor's own EV range) and contrast.
@@ -116,7 +116,7 @@ Choose when the camera runs and how clips are recorded.
 * Motion notifications, sensitivity, zones, schedule, cooldown, stop delay, clip length and automatic cleanup are configured here.
 * **Detection notifications:** independent **Notify on motion**, **People**, **Animals** and **Vehicles** switches. Defaults to motion-only alerts; the class switches are opt-in and also publish ONVIF object events.
 * **Sound detection:** optional RMS trigger, adaptive noise floor, YAMNet classification and ONVIF sound events.
-* **FTP upload:** send each finished clip to an FTP/FTPS server in the background.
+* **FTP upload:** send each finished clip to an FTP/FTPS server in the background, with automatic retries.
 
 See **Web control panel settings** for defaults and the full technical behaviour, and **Server API Reference** for the remote-control API and every parameter.
 
@@ -659,7 +659,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `sound_classification=<true|false>` / `sound_confidence=<0..100>`: YAMNet labels on sound events (annotate-only).
   * `sound_model_download=true`: Download and verify the optional YAMNet model.
   * `eco_idle=<true|false>`: Drop to a low frame rate when unplugged, idle and thermally normal.
-  * `ftp_enabled`, `ftp_host`, `ftp_port`, `ftp_user`, `ftp_password`, `ftp_remote_path`, `ftp_passive`, `ftp_tls`, `ftp_delete_after_upload`: Upload finished recordings to FTP/FTPS. The password is stored in encrypted preferences and never returned by `/info.json`.
+  * `ftp_enabled`, `ftp_host`, `ftp_port`, `ftp_user`, `ftp_password`, `ftp_remote_path`, `ftp_passive`, `ftp_tls`, `ftp_delete_after_upload`: Upload finished recordings to FTP/FTPS in the background with retries. The password is stored in encrypted preferences and never returned by `/info.json`.
   * `ftp_test=true`: Test the FTP connection and report the result in `/info.json` (`ftpStatus`, `ftpLastError`).
   * `motion_sensitivity=<1..10>`: Motion detector sensitivity.
   * `motion_record_stop_delay=<0..300>`: Seconds to keep a motion clip after motion clears.
