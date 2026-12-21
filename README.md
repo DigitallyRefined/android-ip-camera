@@ -41,7 +41,7 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 * 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
 * ⏰ Scheduled recording mode with a daily time window and day-of-week.
 * ☁️ Optional FTP/FTPS upload of every finished recording, with background retries.
-* 🔋 Eco frame rate drops the pipeline rate during continuous recording without viewers and when unplugged and idle; selecting continuous recording enables it by default.
+* 🔋 Eco frame rate reduces load during continuous recording and idle.
 * 📡 Optional RTSP stream (H.264 + AAC) with a lighter sub stream for players and NVRs.
 * 🛰️ Optional ONVIF camera mode for UniFi Protect, Home Assistant and other NVRs.
 * 🔐 Username and password protection with automatic or custom TLS certificates for HTTPS and RTSPS.
