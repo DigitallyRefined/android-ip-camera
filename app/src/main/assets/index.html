@@ -1266,8 +1266,8 @@
               <div class="hint" style="margin:0 0 8px; font-size:12px; color:#ccc" data-i18n="stream.appLogHint"></div>
               <pre id="appLogText" class="app-log" role="log" aria-live="off"></pre>
               <div style="display:flex; gap:8px; align-items:center;">
-                <a id="appLogDownloadBtn" class="btn" href="/log" download="android-ip-camera-log.txt"
-                  style="display:inline-block; text-decoration:none;" data-i18n="stream.appLogDownload"></a>
+                <button id="appLogDownloadBtn" type="button" class="btn" onclick="downloadAppLog()"
+                  data-i18n="stream.appLogDownload"></button>
                 <span id="appLogStatus" class="hint" style="flex:1; font-size:12px; color:#ccc;"></span>
               </div>
             </details>
@@ -5773,7 +5773,7 @@
     let appLogPollTimer = null;
     let appLogSessionId = null;
     let appLogLastSequence = 0;
-    let isAppLogRequestPending = false;
+    let appLogRequestPromise = null;
 
     function isAppLogVisible() {
       const details = getElById('appLogSection');
@@ -5782,42 +5782,85 @@
     }
 
     async function refreshAppLog() {
-      if (!isAppLogVisible() || isAppLogRequestPending) return;
+      if (!isAppLogVisible()) return false;
+      if (appLogRequestPromise) return appLogRequestPromise;
       const logTextElement = getElById('appLogText');
       const statusElement = getElById('appLogStatus');
-      if (!logTextElement || !statusElement) return;
-      isAppLogRequestPending = true;
-      const controller = new AbortController();
-      const abortTimer = setTimeout(() => controller.abort(), APP_LOG_FETCH_TIMEOUT_MS);
+      if (!logTextElement || !statusElement) return false;
+      appLogRequestPromise = (async () => {
+        const controller = new AbortController();
+        const abortTimer = setTimeout(() => controller.abort(), APP_LOG_FETCH_TIMEOUT_MS);
+        try {
+          const isFullRead = appLogSessionId === null;
+          const url = isFullRead ? '/log' : `/log?after=${appLogLastSequence}`;
+          const response = await fetch(url, { cache: 'no-store', credentials: 'include', signal: controller.signal });
+          if (!response.ok) {
+            statusElement.textContent = t('stream.appLogLoadFailed', { status: response.status });
+            return false;
+          }
+          const sessionId = response.headers.get('X-Log-Session');
+          const lastSequence = Number(response.headers.get('X-Log-Last-Sequence'));
+          const text = await response.text();
+          if (!isFullRead && sessionId !== appLogSessionId) {
+            appLogSessionId = null; // the app restarted: reload everything on the next tick
+            return true;
+          }
+          const isScrolledToEnd =
+            logTextElement.scrollTop + logTextElement.clientHeight >= logTextElement.scrollHeight - 4;
+          if (isFullRead) logTextElement.textContent = text;
+          else if (text) logTextElement.append(document.createTextNode(text));
+          appLogSessionId = sessionId;
+          if (Number.isFinite(lastSequence)) appLogLastSequence = lastSequence;
+          if (logTextElement.textContent.length > APP_LOG_MAX_VIEW_CHARS) appLogSessionId = null;
+          if (isFullRead || isScrolledToEnd) logTextElement.scrollTop = logTextElement.scrollHeight;
+          statusElement.textContent = t('stream.appLogUpdated', { time: new Date().toLocaleTimeString() });
+          return true;
+        } catch (_) {
+          statusElement.textContent = t('stream.appLogNoAnswer');
+          return false;
+        } finally {
+          clearTimeout(abortTimer);
+        }
+      })().finally(() => {
+        appLogRequestPromise = null;
+      });
+      return appLogRequestPromise;
+    }
+
+    async function downloadAppLog() {
+      const logTextElement = getElById('appLogText');
+      const button = getElById('appLogDownloadBtn');
+      if (!logTextElement) return;
+      if (button) {
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+      }
       try {
-        const isFullRead = appLogSessionId === null;
-        const url = isFullRead ? '/log' : `/log?after=${appLogLastSequence}`;
-        const response = await fetch(url, { cache: 'no-store', credentials: 'include', signal: controller.signal });
-        if (!response.ok) {
-          statusElement.textContent = t('stream.appLogLoadFailed', { status: response.status });
+        // Refresh through the authenticated fetch path first, then save the same text shown
+        // in the panel. The browser's native <a download> path can drop HTTP Basic Auth
+        // credentials, while this save is a local Blob download and needs no request.
+        let refreshed = await refreshAppLog();
+        if (refreshed && appLogSessionId === null) refreshed = await refreshAppLog();
+        const text = logTextElement.textContent || '';
+        if (!text) {
+          // refreshAppLog already shows any load error; an empty successful read has nothing
+          // to save.
           return;
         }
-        const sessionId = response.headers.get('X-Log-Session');
-        const lastSequence = Number(response.headers.get('X-Log-Last-Sequence'));
-        const text = await response.text();
-        if (!isFullRead && sessionId !== appLogSessionId) {
-          appLogSessionId = null; // the app restarted: reload everything on the next tick
-          return;
-        }
-        const isScrolledToEnd =
-          logTextElement.scrollTop + logTextElement.clientHeight >= logTextElement.scrollHeight - 4;
-        if (isFullRead) logTextElement.textContent = text;
-        else if (text) logTextElement.append(document.createTextNode(text));
-        appLogSessionId = sessionId;
-        if (Number.isFinite(lastSequence)) appLogLastSequence = lastSequence;
-        if (logTextElement.textContent.length > APP_LOG_MAX_VIEW_CHARS) appLogSessionId = null;
-        if (isFullRead || isScrolledToEnd) logTextElement.scrollTop = logTextElement.scrollHeight;
-        statusElement.textContent = t('stream.appLogUpdated', { time: new Date().toLocaleTimeString() });
-      } catch (_) {
-        statusElement.textContent = t('stream.appLogNoAnswer');
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'android-ip-camera-log.txt';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       } finally {
-        clearTimeout(abortTimer);
-        isAppLogRequestPending = false;
+        if (button) {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+        }
       }
     }
 
