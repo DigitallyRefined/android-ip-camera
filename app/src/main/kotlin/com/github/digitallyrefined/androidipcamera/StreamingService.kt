@@ -606,6 +606,15 @@ class StreamingService : LifecycleService() {
         // Earlier versions kept "camera2_unusable" forever after one CameraX start without frames, which
         // pinned capable phones to Camera1. Drop it so the next frame-needing start tests CameraX again.
         if (prefs.contains(CameraXFallback.LEGACY_PREF)) prefs.edit { remove(CameraXFallback.LEGACY_PREF) }
+        // Existing continuous-recording installations get the eco frame rate once, unless the user
+        // already chose a value for it. This lowers the encoder load that overheats 24/7 phones.
+        if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_CONTINUOUS && !prefs.contains(PREF_ECO_IDLE)) {
+            prefs.edit { putBoolean(PREF_ECO_IDLE, true) }
+            recordLog(
+                AppLogSource.RECORDING,
+                "Continuous recording enabled eco frame rate by default to reduce overheating",
+            )
+        }
         val savedCameraId = prefs.getString(PREF_CAMERA_ID, null)
         if (savedCameraId != null) {
             // resolveCamera maps "1:3" → the openable camera ID (e.g. "3") and correct facing
@@ -2975,7 +2984,7 @@ class StreamingService : LifecycleService() {
                 try {
                     evaluateEcoIdle()
                 } catch (e: Exception) {
-                    Log.w(TAG, "Eco idle check failed: ${e.message}")
+                    Log.w(TAG, "Eco frame rate check failed: ${e.message}")
                 }
                 kotlinx.coroutines.delay(EcoIdlePolicy.EVALUATION_INTERVAL_MS)
             }
@@ -2985,9 +2994,20 @@ class StreamingService : LifecycleService() {
     private fun evaluateEcoIdle() {
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         val enabled = prefs.getBoolean(PREF_ECO_IDLE, false)
-        val consumers = hasActiveClients() ||
+        val recorder = localRecorder
+        val continuousRecorder = recorder?.isRecording == true &&
+            (recorder.trigger == LocalRecorder.Trigger.CONTINUOUS ||
+                recorder.trigger == LocalRecorder.Trigger.SCHEDULED)
+        val recordingActive = continuousRecorder ||
+            continuousRecordingJob?.isActive == true ||
+            (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED &&
+                ScheduledRecordingPolicy.isActive(this))
+        // A continuous recorder deliberately runs at the eco rate when nobody is watching; only
+        // live viewers, snapshots, preview and manual/motion clips need the full frame rate.
+        val otherRecorder = recorder?.isRecording == true && !continuousRecorder
+        val consumers = encoders.any { it.hasClients() } ||
             (rtspServer?.videoClientCount() ?: 0) > 0 ||
-            localRecorder?.isRecording == true ||
+            otherRecorder ||
             snapshotInProgress ||
             currentSurfaceProvider != null
         val decision = EcoIdlePolicy.evaluate(
@@ -2997,18 +3017,23 @@ class StreamingService : LifecycleService() {
             thermalNormal = DeviceStatus.thermalNormal(this),
             nowMs = System.currentTimeMillis(),
             state = ecoState,
+            recordingActive = recordingActive,
         )
         ecoState = decision.nextState
         when (decision.verdict) {
             EcoIdlePolicy.Verdict.Drop -> {
                 EcoIdleState.active = true
                 applyEcoFps()
-                Log.i(TAG, "Eco idle: pipeline dropped to ${EcoIdleState.effectiveFps} fps")
+                Log.i(
+                    TAG,
+                    "Eco frame rate: pipeline dropped to ${EcoIdleState.effectiveFps} fps" +
+                        (if (recordingActive) " for continuous recording" else ""),
+                )
             }
             EcoIdlePolicy.Verdict.Restore -> {
                 EcoIdleState.active = false
                 applyEcoFps()
-                Log.i(TAG, "Eco idle: full frame rate restored")
+                Log.i(TAG, "Eco frame rate: full frame rate restored")
             }
             EcoIdlePolicy.Verdict.Hold -> {
                 if (!enabled && EcoIdleState.active) {
@@ -3856,8 +3881,13 @@ class StreamingService : LifecycleService() {
         // unnecessary frame drops/encoding when the driver stretches exposure; day mode restores
         // the user's configured stream rate.
         val targetFps = if (active) backend?.nightProfileMinFps ?: streamFps() else streamFps()
-        glPipe?.setTargetFps(targetFps)
-        cameraXGlPipe?.setTargetFps(targetFps)
+        val effectiveFps = if (EcoIdleState.active) {
+            minOf(targetFps, EcoIdleState.effectiveFps.coerceAtLeast(1))
+        } else {
+            targetFps
+        }
+        glPipe?.setTargetFps(effectiveFps)
+        cameraXGlPipe?.setTargetFps(effectiveFps)
     }
 
     /** Per-camera rotate= knob (token then physical id fallback). Consumers apply their own
@@ -5396,6 +5426,16 @@ class StreamingService : LifecycleService() {
                     // notification option is enabled.
                     if (notify) putBoolean(OnvifConfig.PREF_ENABLED, true)
                 }
+                // Continuous recording runs the camera and encoder around the clock; enable the eco
+                // frame rate on selection so a phone that does not handle full-rate encoding avoids
+                // overheating (the web UI explains the change and it stays user-editable).
+                if (mode == MotionMonitor.MODE_CONTINUOUS && !prefs.getBoolean(PREF_ECO_IDLE, false)) {
+                    prefs.edit { putBoolean(PREF_ECO_IDLE, true) }
+                    recordLog(
+                        AppLogSource.RECORDING,
+                        "Continuous recording enabled eco frame rate to reduce overheating",
+                    )
+                }
                 motionMonitor?.onSettingsChanged()
                 applyRecordingMode(mode)
                 ensureNotificationModels()
@@ -5659,6 +5699,7 @@ class StreamingService : LifecycleService() {
         // Delegate to encoders for codec-specific controls
         encoders.forEach { encoder ->
             if (encoder.handleRemoteControl(key, value)) {
+                if (key == "fps") applyEcoFps()
                 return // Command was handled by an encoder
             }
         }

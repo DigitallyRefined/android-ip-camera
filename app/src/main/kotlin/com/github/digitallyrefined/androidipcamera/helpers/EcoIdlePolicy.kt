@@ -1,6 +1,13 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
-/** Pure decisions for eco idle FPS (battery-powered, no consumers, thermal normal). */
+/**
+ * Pure decisions for eco frame rate. Drops the pipeline to a low frame rate when doing so cuts
+ * heat and power without hurting a live view:
+ *  - while continuous/scheduled recording runs with no live viewer connected, even on a charger
+ *    or when the device is already warm, because 24/7 encoding is the workload that overheats;
+ *  - while idle (unplugged, no consumers and thermal normal).
+ * A connected viewer, manual/motion recording, snapshot or preview restores the full rate.
+ */
 object EcoIdlePolicy {
     const val EVALUATION_INTERVAL_MS = 5_000L
     const val RESTORE_COOLDOWN_MS = 30_000L
@@ -32,9 +39,11 @@ object EcoIdlePolicy {
         thermalNormal: Boolean,
         nowMs: Long,
         state: State,
+        recordingActive: Boolean = false,
     ): Decision {
+        val recordingEco = enabled && recordingActive && !hasConsumers
         val idle = enabled && !charging && !hasConsumers && thermalNormal
-        if (!idle) {
+        if (!recordingEco && !idle) {
             return if (state.active) {
                 Decision(
                     Verdict.Restore,

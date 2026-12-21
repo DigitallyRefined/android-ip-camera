@@ -1255,7 +1255,7 @@
 
             <label style="margin:18px 0 6px;">
               <input type="checkbox" id="ecoIdleCheckbox"
-                onchange="sendControl('eco_idle', this.checked ? 'true' : 'false')"
+                onchange="setEcoIdleEnabled(this.checked)"
                 style="margin:0;vertical-align:middle;">
               <span style="vertical-align:middle;" data-i18n="stream.ecoIdle"></span>
             </label>
@@ -1285,6 +1285,8 @@
               <button class="btn recordings-toolbar-btn" type="button" onclick="refreshRecordings()"
                 data-i18n-title="recordings.refresh" data-i18n-aria-label="recordings.refresh">↻</button>
             </div>
+
+            <div id="recordingErrorNotice" class="heat-warning" role="alert" style="display:none;"></div>
 
             <div id="recordSettingsPanel" class="setting-group" style="display:none;">
               <p class="group-title" style="margin-top:0;" data-i18n="recordings.cameraMode"></p>
@@ -1527,6 +1529,11 @@
 
               <div id="continuousRecordingSection" style="display:none;">
                 <p class="group-title" data-i18n="recordings.continuousRecording"></p>
+
+                <div id="continuousEcoNotice" class="heat-warning" role="status" style="display:none;">
+                  <strong id="continuousEcoNoticeTitle"></strong>
+                  <span id="continuousEcoNoticeBody"></span>
+                </div>
 
                 <label for="segmentMinutes" data-i18n="recordings.clipLength"></label>
                 <input id="segmentMinutes" type="number" min="1" max="120" step="1" value="5" data-control="recording_segment_minutes">
@@ -1903,6 +1910,8 @@
     let recordingEvents = null;
     let notifyOnMotion = false;
     let lastRecordingStatus = null;
+    let ecoIdleEnabled = false;
+    let ecoAutoEnabledNotice = false;
     // When the burned-in OSD is active, the HTML status badge would duplicate the same values.
     let osdEnabled = false;
     let statusOverlayReady = false;
@@ -4074,6 +4083,7 @@
       updateRecordingModeSections();
       updateNotifyScheduleHint();
       updateHeatWarnings();
+      updateEcoIdleNotice();
       updateAutoTorchAvailability();
       updateCameraAeAvailability();
       updateRecordingSummary();
@@ -4141,6 +4151,12 @@
 
     function setRecordingMode(mode) {
       const next = normalizeRecordingMode(mode);
+      if (next === 'continuous' && recordingMode !== 'continuous' && !ecoIdleEnabled) {
+        // Continuous recording is the workload most likely to overheat a 24/7 phone. Turn the
+        // eco frame rate on when the mode is selected and explain it right in the Recordings tab.
+        setEcoIdleEnabled(true, true);
+      }
+      if (next !== 'continuous') ecoAutoEnabledNotice = false;
       if (next === 'off') notifyOnMotion = false;
       setRecordingModeUi(next, notifyOnMotion);
       sendControl('recording_mode', recordingMode);
@@ -4777,8 +4793,45 @@
 
     function applyEcoIdleSettings(settings) {
       if (!settings) return;
+      if (settings.ecoIdleEnabled !== undefined) {
+        ecoIdleEnabled = !!settings.ecoIdleEnabled;
+        const box = getElById('ecoIdleCheckbox');
+        if (box) box.checked = ecoIdleEnabled;
+      }
+      updateEcoIdleNotice();
+    }
+
+    function setEcoIdleEnabled(enabled, auto = false) {
+      ecoIdleEnabled = !!enabled;
+      ecoAutoEnabledNotice = ecoIdleEnabled && !!auto;
       const box = getElById('ecoIdleCheckbox');
-      if (box && settings.ecoIdleEnabled !== undefined) box.checked = !!settings.ecoIdleEnabled;
+      if (box) box.checked = ecoIdleEnabled;
+      sendControl('eco_idle', ecoIdleEnabled ? 'true' : 'false');
+      updateEcoIdleNotice();
+    }
+
+    // Explains the automatic eco frame rate on the continuous-recording screen, and points users
+    // who turned it off back to the Device Safety setting.
+    function updateEcoIdleNotice() {
+      const notice = getElById('continuousEcoNotice');
+      if (!notice) return;
+      if (recordingMode !== 'continuous') {
+        notice.style.display = 'none';
+        return;
+      }
+      const title = getElById('continuousEcoNoticeTitle');
+      const body = getElById('continuousEcoNoticeBody');
+      if (!ecoIdleEnabled) {
+        if (title) title.textContent = t('recordings.continuousEcoRecommendedTitle');
+        if (body) body.textContent = t('recordings.continuousEcoRecommendedBody');
+        notice.style.display = '';
+      } else if (ecoAutoEnabledNotice) {
+        if (title) title.textContent = t('recordings.continuousEcoEnabledTitle');
+        if (body) body.textContent = t('recordings.continuousEcoEnabledBody', { fps: 5 });
+        notice.style.display = '';
+      } else {
+        notice.style.display = 'none';
+      }
     }
 
     function applyOverheatSettings(settings) {
@@ -6301,6 +6354,17 @@
       const toggleBtn = getElById('recordToggleBtn');
       isRecording = !!(statusData?.recording);
       lastRecordingStatus = statusData || null;
+      const errorNotice = getElById('recordingErrorNotice');
+      if (errorNotice) {
+        const error = statusData?.lastError;
+        if (error) {
+          errorNotice.textContent = t('recordings.recordingError', { message: String(error) });
+          errorNotice.style.display = '';
+        } else {
+          errorNotice.textContent = '';
+          errorNotice.style.display = 'none';
+        }
+      }
       if (statusData?.recordingScheduleActive !== undefined) {
         scheduleWindowActive = statusData.recordingScheduleActive === true ||
           statusData.recordingScheduleActive === 'true';

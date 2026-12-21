@@ -41,7 +41,7 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 * 💾 Start manual recordings and browse, play, download or delete them in the web interface, saved to internal storage or an SD card.
 * ⏰ Scheduled recording mode with a daily time window and day-of-week.
 * ☁️ Optional FTP/FTPS upload of every finished recording, with background retries.
-* 🔋 Eco idle FPS drops the pipeline rate when unplugged and no viewer is connected.
+* 🔋 Eco frame rate reduces load during continuous recording and idle.
 * 📡 Optional RTSP stream (H.264 + AAC) with a lighter sub stream for players and NVRs.
 * 🛰️ Optional ONVIF camera mode for UniFi Protect, Home Assistant and other NVRs.
 * 🔐 Username and password protection with automatic or custom TLS certificates for HTTPS and RTSPS.
@@ -63,7 +63,7 @@ Some models include an option to only charge to 80%, make sure this is enabled w
 
 Note: running at a higher image quality may cause some phones to over heat, which can also damage the battery.
 
-Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it. The same guard pauses automatic recording and releases the camera; recording resumes after the battery cools by 3 °C.
+Continuous streaming - whether from an always-on camera mode (**Camera always on**, **Record on event** or **Continuous recording**), a browser or an NVR - can cause some devices to over heat and power off. Use **Pause streaming at battery temperature** under **Stream → Device Safety** to protect the device. It is enabled by default at 45 °C and can be adjusted or set to 0 to disable it. The same guard pauses automatic recording and releases the camera; recording resumes after the battery cools by 3 °C. **Eco frame rate** reduces continuous recording to 5 fps while nobody is watching (also on a charger), and is enabled automatically when **Continuous recording** is selected so lower encoder load can prevent overheating.
 
 ## 🔋 Background Usage
 
@@ -106,7 +106,7 @@ Tune the live video, audio and device safety.
 * **Text overlay:** burn time, date, battery, Wi-Fi, temperature and the camera name into the video.
 * **RTSP substream:** a lighter stream for slow links.
 * **Device Safety:** pause streaming when the battery gets too hot.
-* **Eco idle FPS:** drop to a low frame rate when unplugged and no viewer is connected.
+* **Eco frame rate:** drop to 5 fps during continuous recording without viewers (even on a charger) or when unplugged and idle.
 
 ### Recordings
 
@@ -159,6 +159,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **Text overlay (OSD):** burns time, date, battery, Wi-Fi, temperature and camera name into the video. Leave the camera name blank to use the selected lens.
 * **RTSP substream:** a smaller stream for slow links. Keep its bitrate around half the viewer's connection speed so dips do not stall it. Changes apply the next time an RTSP viewer connects.
 * **Device Safety:** pause streaming and automatic recording at a chosen battery temperature. Defaults to 45 °C when no value has been set; `0` disables the guard. Streaming and recording resume after the battery cools by 3 °C. Continuous streaming from an always-on mode, browser or NVR can overheat some devices.
+* **Eco frame rate:** drops the pipeline to 5 fps while continuous or scheduled recording runs with no live viewer (including while charging, to reduce heat) and while idle on battery. Selecting **Continuous recording** enables it by default and explains the change in the Recordings tab; a connected viewer restores the full frame rate.
 * **App log:** recent server, RTSP, ONVIF and camera messages for the admin login, kept across app restarts (about the last 5,000 lines). The files are stored in the app cache, so clearing the app cache removes them. `Pause` lines show when the phone did not run the app while it was awake, or was in deep sleep. Passwords, tokens and URL credentials are removed before a line is saved. Close the section while waiting for a problem, because reading the log keeps the app active. **Download log** saves it as a text file.
 
 ### Recordings tab
@@ -167,7 +168,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **Scheduled recording** sits beside On demand: it records segmented clips only inside its daily window. Outside the window the camera behaves like On demand, and all detection and notifications, including sound notifications, are paused.
 * **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on event** adds ONVIF motion and object events and phone notifications.
 * **Notify on event** is independent of the camera mode and can be set or cleared while **Scheduled recording** is selected. In Scheduled mode it only delivers inside the configured window.
-* **No automatic recording**, **Record on event** and **Continuous recording** choose whether clips are written. Record on event shows Video/Audio sources with Any motion/sound, Person, Vehicle and Animal types; at least one source and one type stay selected.
+* **No automatic recording**, **Record on event** and **Continuous recording** choose whether clips are written. Record on event shows Video/Audio sources with Any motion/sound, Person, Vehicle and Animal types; at least one source and one type stay selected. Selecting Continuous recording turns on the eco frame rate by default (change it under Stream → Device Safety), and any recording failure reported by `status.record.lastError` is shown above the recordings list.
 * Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
 
 </details>
