@@ -1261,6 +1261,33 @@
             </label>
             <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.ecoIdleHint"></div>
 
+            <details id="streamingScheduleSection" class="advanced-stream" style="margin-top:18px;">
+              <summary data-i18n="stream.schedule"></summary>
+              <label style="margin:0 0 12px;">
+                <input type="checkbox" id="streamingScheduleEnabledCheckbox"
+                  onchange="setStreamingScheduleEnabled(this.checked)"
+                  style="margin:0;vertical-align:middle;">
+                <span style="vertical-align:middle;" data-i18n="stream.scheduleEnable"></span>
+              </label>
+              <div id="streamingScheduleOptions" style="display:none;">
+                <div style="display:flex; gap:8px;">
+                  <div style="flex:1; min-width:0;">
+                    <label for="streamingScheduleStart" data-i18n="stream.scheduleStart"></label>
+                    <input type="time" id="streamingScheduleStart" value="08:00"
+                      onchange="sendControl('streaming_schedule_start', this.value); scheduleDeviceInfoRefresh(600)">
+                  </div>
+                  <div style="flex:1; min-width:0;">
+                    <label for="streamingScheduleEnd" data-i18n="stream.scheduleEnd"></label>
+                    <input type="time" id="streamingScheduleEnd" value="18:00"
+                      onchange="sendControl('streaming_schedule_end', this.value); scheduleDeviceInfoRefresh(600)">
+                  </div>
+                </div>
+                <div id="streamingScheduleDays" style="display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:10px 0;"></div>
+              </div>
+              <div id="streamingScheduleStatus" class="hint" style="font-size:12px; color:#ccc;"></div>
+              <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.scheduleHint"></div>
+            </details>
+
             <details id="appLogSection" class="advanced-stream" style="margin-top:18px;">
               <summary data-i18n="stream.appLog"></summary>
               <div class="hint" style="margin:0 0 8px; font-size:12px; color:#ccc" data-i18n="stream.appLogHint"></div>
@@ -1761,6 +1788,7 @@
       try { updateFocusUi(); } catch (_) { }
       try { updateRecordingSummary(); } catch (_) { }
       try { updateScheduleStatus(); } catch (_) { }
+      try { renderStreamingScheduleDays(); updateStreamingScheduleStatus(); } catch (_) { }
       try { updatePttUi(pttActive); } catch (_) { }
       try { updateCameraAeAvailability(); } catch (_) { }
       try { updateTorchHint(); } catch (_) { }
@@ -3607,6 +3635,9 @@
     let motionArmDaysMask = 127;
     let scheduleDaysMask = 127;
     let scheduleWindowActive = false;
+    let streamingScheduleEnabled = false;
+    let streamingScheduleDaysMask = 127;
+    let streamingScheduleWindowActive = false;
     const MOTION_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     function setMotionArmSchedule(enabled) {
@@ -3685,6 +3716,83 @@
           : t('recordings.scheduledWaiting');
       }
       updateNotifyScheduleHint();
+    }
+
+    // ---- Scheduled streaming: gates the media routes using the same streaming API ----
+    function setStreamingScheduleEnabled(enabled) {
+      streamingScheduleEnabled = !!enabled;
+      const checkbox = getElById('streamingScheduleEnabledCheckbox');
+      if (checkbox) checkbox.checked = streamingScheduleEnabled;
+      const options = getElById('streamingScheduleOptions');
+      if (options) options.style.display = streamingScheduleEnabled ? '' : 'none';
+      sendControl('streaming_schedule_enabled', streamingScheduleEnabled ? 'true' : 'false');
+      scheduleDeviceInfoRefresh(600);
+      updateStreamingScheduleStatus();
+    }
+
+    function renderStreamingScheduleDays() {
+      const host = getElById('streamingScheduleDays');
+      if (!host) return;
+      host.innerHTML = '';
+      MOTION_DAY_LABELS.forEach((label, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn';
+        btn.textContent = t('recordings.day' + label);
+        btn.style.cssText = 'width:100%; min-width:0; padding:6px 2px; font-size:12px;';
+        btn.style.opacity = (streamingScheduleDaysMask & (1 << index)) !== 0 ? '1' : '0.45';
+        btn.onclick = () => {
+          const bit = 1 << index;
+          streamingScheduleDaysMask = (streamingScheduleDaysMask & bit)
+            ? (streamingScheduleDaysMask ^ bit)
+            : (streamingScheduleDaysMask | bit);
+          if (streamingScheduleDaysMask === 0) streamingScheduleDaysMask = 127;
+          sendControl('streaming_schedule_days', String(streamingScheduleDaysMask));
+          renderStreamingScheduleDays();
+          scheduleDeviceInfoRefresh(600);
+        };
+        host.appendChild(btn);
+      });
+    }
+
+    function updateStreamingScheduleStatus() {
+      const status = getElById('streamingScheduleStatus');
+      if (!status) return;
+      if (!streamingScheduleEnabled) {
+        status.textContent = t('stream.scheduleOff');
+      } else {
+        status.textContent = streamingScheduleWindowActive
+          ? t('stream.scheduleActive')
+          : t('stream.scheduleWaiting');
+      }
+    }
+
+    function applyStreamingScheduleSettings(settings) {
+      if (!settings || settings.streamingScheduleEnabled === undefined) return;
+      streamingScheduleEnabled = settings.streamingScheduleEnabled === true ||
+        settings.streamingScheduleEnabled === 'true';
+      const checkbox = getElById('streamingScheduleEnabledCheckbox');
+      if (checkbox) checkbox.checked = streamingScheduleEnabled;
+      const options = getElById('streamingScheduleOptions');
+      if (options) options.style.display = streamingScheduleEnabled ? '' : 'none';
+      const start = getElById('streamingScheduleStart');
+      if (start && document.activeElement !== start && settings.streamingScheduleStart) {
+        start.value = settings.streamingScheduleStart;
+      }
+      const end = getElById('streamingScheduleEnd');
+      if (end && document.activeElement !== end && settings.streamingScheduleEnd) {
+        end.value = settings.streamingScheduleEnd;
+      }
+      if (settings.streamingScheduleDays !== undefined) {
+        const parsed = parseInt(settings.streamingScheduleDays, 10);
+        streamingScheduleDaysMask = Number.isFinite(parsed) && parsed > 0 ? parsed : 127;
+      }
+      if (settings.streamingScheduleActive !== undefined) {
+        streamingScheduleWindowActive = settings.streamingScheduleActive === true ||
+          settings.streamingScheduleActive === 'true';
+      }
+      renderStreamingScheduleDays();
+      updateStreamingScheduleStatus();
     }
 
     // Scheduled recording also limits motion/object/sound notifications to the window. Keep the
@@ -6117,6 +6225,7 @@
       applyEcoIdleSettings(settings);
       applyFtpSettings(settings);
       applyScheduledSettings(settings);
+      applyStreamingScheduleSettings(settings);
       if (settings.crop !== undefined) {
         cropRegion = parseCropValue(String(settings.crop));
         if (cropMode) renderCropOverlay();
@@ -6266,6 +6375,7 @@
       applyEcoIdleSettings(data.settings);
       applyFtpSettings(data.settings);
       applyScheduledSettings(data.settings);
+      applyStreamingScheduleSettings(data.settings);
       applyOverheatSettings(data.settings);
       applySponsorVisibility(data.settings);
       if (applySettings) applyStreamSettings(data.settings);
