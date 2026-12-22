@@ -169,7 +169,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on event** adds ONVIF motion and object events and phone notifications.
 * **Notify on event** is independent of the camera mode and can be set or cleared while **Scheduled recording** is selected. In Scheduled mode it only delivers inside the configured window.
 * **No automatic recording**, **Record on event** and **Continuous recording** choose whether clips are written. Record on event shows Video/Audio sources with Any motion/sound, Person, Vehicle and Animal types; at least one source and one type stay selected. Selecting **Camera always on** or **Scheduled recording** turns on the eco frame rate by default (change it under Stream → Device Safety), and any recording failure reported by `status.record.lastError` is shown above the recordings list.
-* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. **Record audio** (on by default) includes microphone audio in local recordings; uncheck it to save video without sound. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
+* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. **Record video with audio** (on by default) includes microphone audio in local recordings; uncheck it to save video without sound. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
 
 </details>
 
@@ -703,7 +703,7 @@ Notifications to an NVR contain event metadata only (topic and motion state, no 
 
 * **Stop Recording After Motion** (under Sensitivity, default 10 seconds): how long a motion recording keeps running after motion clears; `0` stops immediately.
 * **Continuous Clip Length** (default 5 minutes): how often continuous recording closes the current file. **Delete Oldest Clips at** (default 90%) removes the oldest recordings once that drive usage is reached.
-* **Record audio** (default on): include microphone audio in local recordings. Uncheck it under **Recordings → Settings** in the web panel or **Settings > Recording > Record Audio** on the phone to record video only; the choice applies to new clips and leaves RTSP audio unchanged.
+* **Record video with audio** (default on): include microphone audio in local recordings. Uncheck it under **Recordings → Settings** in the web panel to record video only; the choice applies to new clips and leaves RTSP audio unchanged.
 
 Recordings are saved to `Movies/AndroidIPCamera` by default. Choose another folder, such as one on an SD card, under **Settings > Recording > Recording Storage Location**.
 

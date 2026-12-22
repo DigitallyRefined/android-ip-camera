@@ -87,8 +87,6 @@
     <string name="pref_opentunnel_server">OpenTunnel 伺服器</string>
     <string name="pref_opentunnel_server_summary">通道伺服器位址（預設：https://opentunnel.xyz）</string>
     <string name="pref_password">密碼</string>
-    <string name="pref_record_audio">錄製音訊</string>
-    <string name="pref_record_audio_summary">在新的本機錄影中包含麥克風音訊。取消勾選則僅錄製影片。</string>
     <string name="pref_recording_category">錄影</string>
     <string name="pref_recording_storage">錄影儲存位置</string>
     <string name="pref_recording_storage_summary">錄影預設儲存在內部儲存空間的 Movies/AndroidIPCamera。點選可選擇其他目錄（例如 SD 卡）。</string>

@@ -92,8 +92,6 @@
     <string name="pref_opentunnel_server">OpenTunnel Server</string>
     <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
     <string name="pref_password">Password</string>
-    <string name="pref_record_audio">Record Audio</string>
-    <string name="pref_record_audio_summary">Include microphone audio in new local recordings. Uncheck to record video only.</string>
     <string name="pref_recording_category">Recording</string>
     <string name="pref_recording_storage">Recording Storage Location</string>
     <string name="pref_recording_storage_summary">Recordings are saved to Movies/AndroidIPCamera on the internal storage. Tap to pick a different folder, for example on an SD card.</string>
