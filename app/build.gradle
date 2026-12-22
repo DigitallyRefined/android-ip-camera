@@ -23,8 +23,8 @@ android {
         applicationId = "com.github.digitallyrefined.androidipcamera"
         minSdk = 24
         targetSdk = 36
-        versionCode = 250
-        versionName = "0.25.0"
+        versionCode = 260
+        versionName = "0.26.0-rc1"
 
         // https://f-droid.org/docs/Reproducible_Builds/#pngs-generated-from-vector-drawables
         vectorDrawables.generatedDensities = []
