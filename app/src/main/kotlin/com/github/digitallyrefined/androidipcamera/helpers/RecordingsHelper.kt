@@ -38,6 +38,12 @@ object RecordingsHelper {
     /** SharedPreferences key storing the tree URI of the user-chosen recording folder. */
     const val PREF_RECORDING_STORAGE_URI = "recording_storage_uri"
 
+    /** SharedPreferences key to include microphone audio in local recordings. */
+    const val PREF_RECORD_AUDIO = "record_audio"
+
+    /** Recordings include audio unless the user turns it off. */
+    const val DEFAULT_RECORD_AUDIO = true
+
     /** Top-level public directory used for recordings when no custom folder is configured. */
     const val DEFAULT_PUBLIC_DIR = "Movies"
 
@@ -115,6 +121,11 @@ object RecordingsHelper {
         }
         return deleted
     }
+
+    /** True when local recordings should include microphone audio (default on). */
+    fun recordAudioEnabled(context: Context): Boolean =
+        PreferenceManager.getDefaultSharedPreferences(context)
+            .getBoolean(PREF_RECORD_AUDIO, DEFAULT_RECORD_AUDIO)
 
     /** Returns the user-chosen folder tree URI, or null when the default location is used. */
     fun customStorageUri(context: Context): Uri? {

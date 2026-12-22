@@ -134,6 +134,12 @@
     <PreferenceCategory
         android:title="@string/pref_recording_category"
         app:iconSpaceReserved="false">
+        <CheckBoxPreference
+            android:key="record_audio"
+            android:title="@string/pref_record_audio"
+            android:summary="@string/pref_record_audio_summary"
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="recording_storage_uri"
             android:title="@string/pref_recording_storage"

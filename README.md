@@ -169,7 +169,7 @@ Choose `Schedule`, `GPS`, `LUX`, `GPS or LUX` or `Camera AE`.
 * **Camera always on** keeps the camera ready for fast connections and continuous Camera AE. **Notify on event** adds ONVIF motion and object events and phone notifications.
 * **Notify on event** is independent of the camera mode and can be set or cleared while **Scheduled recording** is selected. In Scheduled mode it only delivers inside the configured window.
 * **No automatic recording**, **Record on event** and **Continuous recording** choose whether clips are written. Record on event shows Video/Audio sources with Any motion/sound, Person, Vehicle and Animal types; at least one source and one type stay selected. Selecting **Camera always on** or **Scheduled recording** turns on the eco frame rate by default (change it under Stream → Device Safety), and any recording failure reported by `status.record.lastError` is shown above the recordings list.
-* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
+* Motion sensitivity, stop delay, continuous clip length and storage cleanup are configured here. Motion zones are drawn on the live preview, like crop and privacy-mask regions. **Record audio** (on by default) includes microphone audio in local recordings; uncheck it to save video without sound. Event delivery, clip timing defaults and storage paths are described in **Server API Reference**.
 
 </details>
 
@@ -645,6 +645,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `notify_on_motion=<true|false>`: Enable ONVIF motion events and phone motion notifications. It is forced off for `off` and otherwise independent of the recording mode. In `scheduled` mode it can be changed at any time but only delivers inside the scheduled window. Motion events travel over ONVIF, so enabling this switch also turns the ONVIF switch on, while turning ONVIF off clears it. When off for `always_on` or `continuous`, the detector does not run and no motion events are sent; continuous recording still records. `motion` (Record on event) keeps motion detection running for event clips even when this is off.
   * `recording_segment_minutes=<1..120>`: Length of each continuous-recording clip (default 5).
   * `recording_storage_limit_percent=<50..99>`: Delete the oldest recordings once the drive reaches this usage (default 90).
+  * `record_audio=<true|false>`: Include microphone audio in local recordings (default `true`). Applies to the next clip; RTSP audio is controlled separately by `rtsp_audio`. The current value is reported as `settings.recordAudio` in `/info.json`.
   * `recording_schedule_start=<HH:mm>` / `recording_schedule_end=<HH:mm>` / `recording_schedule_days=<0..127>`: Daily window for the `scheduled` recording mode. Days use bit 0 = Monday … bit 6 = Sunday (127 = every day); the window may cross midnight. Outside the window the camera behaves like On demand and scheduled recording, motion/object detection, sound notifications and ONVIF events are paused.
   * `masking_enabled=<true|false>`: Master switch for privacy masks.
   * `masking_zones=<url-encoded JSON>`: Up to 8 zones with `type` (`blackout` or `blur`), normalised `x`, `y`, `width`, `height` and `blurRadius`. Sent as one JSON array by the web UI.
@@ -702,6 +703,7 @@ Notifications to an NVR contain event metadata only (topic and motion state, no 
 
 * **Stop Recording After Motion** (under Sensitivity, default 10 seconds): how long a motion recording keeps running after motion clears; `0` stops immediately.
 * **Continuous Clip Length** (default 5 minutes): how often continuous recording closes the current file. **Delete Oldest Clips at** (default 90%) removes the oldest recordings once that drive usage is reached.
+* **Record audio** (default on): include microphone audio in local recordings. Uncheck it under **Recordings → Settings** in the web panel or **Settings > Recording > Record Audio** on the phone to record video only; the choice applies to new clips and leaves RTSP audio unchanged.
 
 Recordings are saved to `Movies/AndroidIPCamera` by default. Choose another folder, such as one on an SD card, under **Settings > Recording > Recording Storage Location**.
 

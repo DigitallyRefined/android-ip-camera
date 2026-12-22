@@ -248,6 +248,8 @@
   "recordings.onDemand": "On demand",
   "recordings.onDemandDesc": "Camera off until a viewer connects",
   "recordings.onvif": "ONVIF",
+  "recordings.recordAudio": "Record audio",
+  "recordings.recordAudioHint": "Include microphone audio in new local recordings. Uncheck to save video without sound.",
   "recordings.recordOnEvent": "Record on event",
   "recordings.recordOnEventDesc": "Clips when selected video or audio events occur",
   "recordings.recordingError": "Recording problem: {{message}}",
