@@ -244,6 +244,8 @@ class StreamingService : LifecycleService() {
     private var scheduledRecordingJob: kotlinx.coroutines.Job? = null
     /** Last evaluated state of the scheduled recording window. */
     @Volatile private var scheduledWindowActive = false
+    /** Re-evaluates the Scheduled streaming window. */
+    private var scheduledStreamingJob: kotlinx.coroutines.Job? = null
     /** Smaller encoder feeding the RTSP sub stream (/live/sub) while it has viewers. */
     @Volatile private var subEncoder: H264HardwareEncoder? = null
     /** Sub stream settings the running sub encoder was built with. */
@@ -1670,6 +1672,10 @@ class StreamingService : LifecycleService() {
             startScheduledRecordingLoop()
             updateScheduledRecording()
         }
+        if (ScheduledStreamingPolicy.isEnabled(this)) {
+            updateScheduledStreaming()
+            startScheduledStreamingLoop()
+        }
         if (cameraAlwaysOn()) {
             acquireStreamingWakeLock()
             when {
@@ -3072,7 +3078,9 @@ class StreamingService : LifecycleService() {
                         if (autoPaused) {
                             autoPaused = false
                             overheatPaused = false
-                            if (pausedStreaming) streamingServerHelper?.setStreamingEnabled(true)
+                            if (pausedStreaming && scheduleAllowsStreaming()) {
+                                streamingServerHelper?.setStreamingEnabled(true)
+                            }
                             pausedStreaming = false
                             resumeAutomaticRecording()
                             recordLog(AppLogSource.SERVICE, "Overheat protection disabled; streaming and recording resumed")
@@ -3102,7 +3110,9 @@ class StreamingService : LifecycleService() {
                     ) {
                         autoPaused = false
                         overheatPaused = false
-                        if (pausedStreaming) streamingServerHelper?.setStreamingEnabled(true)
+                        if (pausedStreaming && scheduleAllowsStreaming()) {
+                            streamingServerHelper?.setStreamingEnabled(true)
+                        }
                         pausedStreaming = false
                         resumeAutomaticRecording()
                         recordLog(
@@ -5532,6 +5542,28 @@ class StreamingService : LifecycleService() {
                 prefs.edit { putInt(ScheduledRecordingPolicy.PREF_DAYS, mask) }
                 if (MotionMonitor.modeFor(this) == MotionMonitor.MODE_SCHEDULED) updateScheduledRecording()
             }
+            ScheduledStreamingPolicy.PREF_ENABLED -> {
+                val enabled = CameraOsd.parseBoolean(value) ?: return
+                setScheduledStreamingEnabled(enabled)
+            }
+            ScheduledStreamingPolicy.PREF_START -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(ScheduledStreamingPolicy.PREF_START, MotionArmingPolicy.formatClock(minutes)) }
+                if (ScheduledStreamingPolicy.isEnabled(this)) updateScheduledStreaming()
+            }
+            ScheduledStreamingPolicy.PREF_END -> {
+                val minutes = MotionArmingPolicy.parseClock(value, -1)
+                if (minutes < 0) return
+                prefs.edit { putString(ScheduledStreamingPolicy.PREF_END, MotionArmingPolicy.formatClock(minutes)) }
+                if (ScheduledStreamingPolicy.isEnabled(this)) updateScheduledStreaming()
+            }
+            ScheduledStreamingPolicy.PREF_DAYS -> {
+                val mask = value.toIntOrNull()?.let { if (it == 0) ScheduledStreamingPolicy.DEFAULT_DAYS else it and 0x7f }
+                    ?: return
+                prefs.edit { putInt(ScheduledStreamingPolicy.PREF_DAYS, mask) }
+                if (ScheduledStreamingPolicy.isEnabled(this)) updateScheduledStreaming()
+            }
             "motion_arm_schedule" -> {
                 val next = CameraOsd.parseBoolean(value) ?: return
                 prefs.edit { putBoolean(MotionMonitor.PREF_ARM_ENABLED, next) }
@@ -6212,6 +6244,69 @@ class StreamingService : LifecycleService() {
                 .notify(RECORDING_NOTIFICATION_ID, notification)
         } catch (e: Exception) {
             Log.w(TAG, "Recording notification: ${e.message}")
+        }
+    }
+
+    /** Re-evaluate the Scheduled streaming window every 15 s. */
+    private fun startScheduledStreamingLoop() {
+        if (!ScheduledStreamingPolicy.isEnabled(this)) return
+        if (scheduledStreamingJob?.isActive == true) return
+        scheduledStreamingJob = lifecycleScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                kotlinx.coroutines.delay(15_000)
+                if (!ScheduledStreamingPolicy.isEnabled(this@StreamingService)) break
+                try {
+                    updateScheduledStreaming()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Scheduled streaming check failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun scheduleAllowsStreaming(): Boolean =
+        !ScheduledStreamingPolicy.isEnabled(this) || ScheduledStreamingPolicy.isWindowActive(this)
+
+    private fun setScheduledStreamingEnabled(enabled: Boolean) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        val wasEnabled = ScheduledStreamingPolicy.isEnabled(prefs)
+        prefs.edit { putBoolean(ScheduledStreamingPolicy.PREF_ENABLED, enabled) }
+        if (enabled) {
+            updateScheduledStreaming()
+            startScheduledStreamingLoop()
+        } else {
+            scheduledStreamingJob?.cancel()
+            scheduledStreamingJob = null
+            // The schedule owned the gate while it was enabled. Re-open it when the schedule is
+            // switched off so turning the schedule off cannot leave the camera unreachable.
+            if (wasEnabled && !overheatPaused && streamingServerHelper?.isStreamingEnabled() == false) {
+                streamingServerHelper?.setStreamingEnabled(true)
+            }
+            if (wasEnabled) recordLog(AppLogSource.SERVICE, "Scheduled streaming disabled; streaming enabled")
+        }
+    }
+
+    private fun updateScheduledStreaming() {
+        if (!ScheduledStreamingPolicy.isEnabled(this)) {
+            scheduledStreamingJob?.cancel()
+            scheduledStreamingJob = null
+            return
+        }
+        val helper = streamingServerHelper ?: return
+        val windowActive = ScheduledStreamingPolicy.isWindowActive(this)
+        // Never override overheat protection: it shares the same streaming gate and resumes after
+        // the battery cools when the schedule still allows streaming.
+        val shouldEnable = windowActive && !overheatPaused
+        if (helper.isStreamingEnabled() != shouldEnable) {
+            helper.setStreamingEnabled(shouldEnable)
+            when {
+                windowActive && overheatPaused ->
+                    recordLog(AppLogSource.SERVICE, "Scheduled streaming window active; held off by overheat protection")
+                windowActive ->
+                    recordLog(AppLogSource.SERVICE, "Scheduled streaming window active; streaming enabled")
+                else ->
+                    recordLog(AppLogSource.SERVICE, "Scheduled streaming window inactive; streaming disabled")
+            }
         }
     }
 

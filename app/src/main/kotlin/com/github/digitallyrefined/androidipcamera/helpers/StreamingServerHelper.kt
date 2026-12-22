@@ -1872,6 +1872,12 @@ class StreamingServerHelper(
         val recordingScheduleEnd: String,
         val recordingScheduleDays: Int,
         val recordingScheduleActive: Boolean,
+        /** Scheduled streaming window (daily, day-masked) gating the media routes. */
+        val streamingScheduleEnabled: Boolean,
+        val streamingScheduleStart: String,
+        val streamingScheduleEnd: String,
+        val streamingScheduleDays: Int,
+        val streamingScheduleActive: Boolean,
         val onvifEnabled: Boolean,
         val rtspEnabled: Boolean,
         val rtspAudio: Boolean,
@@ -2113,6 +2119,11 @@ class StreamingServerHelper(
                 put("recordingScheduleEnd", settings.recordingScheduleEnd)
                 put("recordingScheduleDays", settings.recordingScheduleDays)
                 put("recordingScheduleActive", settings.recordingScheduleActive)
+                put("streamingScheduleEnabled", settings.streamingScheduleEnabled)
+                put("streamingScheduleStart", settings.streamingScheduleStart)
+                put("streamingScheduleEnd", settings.streamingScheduleEnd)
+                put("streamingScheduleDays", settings.streamingScheduleDays)
+                put("streamingScheduleActive", settings.streamingScheduleActive)
                 // Whether RTSP/ONVIF is enabled. Motion detection is always available in the web UI.
                 put("onvifEnabled", settings.onvifEnabled)
                 put("rtspEnabled", settings.rtspEnabled)
@@ -2507,6 +2518,11 @@ class StreamingServerHelper(
             recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
             recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),
             recordingScheduleActive = ScheduledRecordingPolicy.isActive(context),
+            streamingScheduleEnabled = ScheduledStreamingPolicy.isEnabled(prefs),
+            streamingScheduleStart = ScheduledStreamingPolicy.startText(prefs),
+            streamingScheduleEnd = ScheduledStreamingPolicy.endText(prefs),
+            streamingScheduleDays = ScheduledStreamingPolicy.daysMask(prefs),
+            streamingScheduleActive = ScheduledStreamingPolicy.isActive(context),
             onvifEnabled = OnvifConfig.isEnabled(context),
             rtspEnabled = prefs.getBoolean(RtspServer.PREF_ENABLED, false),
             rtspAudio = prefs.getBoolean(RtspServer.PREF_AUDIO, true),
