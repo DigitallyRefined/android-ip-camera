@@ -5677,6 +5677,10 @@ class StreamingService : LifecycleService() {
                     FtpSettings.setStatus(this, if (ok) "connected" else "error", if (ok) null else message)
                 }
             }
+            RecordingsHelper.PREF_RECORD_AUDIO -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(RecordingsHelper.PREF_RECORD_AUDIO, next) }
+            }
             MotionMonitor.PREF_SEGMENT_MINUTES -> {
                 val minutes = value.toIntOrNull()
                     ?.coerceIn(MotionMonitor.MIN_SEGMENT_MINUTES, MotionMonitor.MAX_SEGMENT_MINUTES)
@@ -5763,12 +5767,15 @@ class StreamingService : LifecycleService() {
             }
 
             return try {
+                val audioSource = microphoneAudio.takeIf {
+                    it.isAvailable() && RecordingsHelper.recordAudioEnabled(this)
+                }
                 val recorder = LocalRecorder(
                     this,
                     enc.width,
                     enc.height,
                     trigger,
-                    microphoneAudio.takeIf { it.isAvailable() },
+                    audioSource,
                     onFinalized = { path -> FtpUploadScheduler.enqueue(this, path) },
                 )
                 recorder.start()

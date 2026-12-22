@@ -1865,6 +1865,8 @@ class StreamingServerHelper(
         val recordingSegmentMinutes: String,
         val recordingStorageLimitPercent: String,
         val recordingRetentionDays: String,
+        /** Include microphone audio in local recordings (default on). */
+        val recordAudio: Boolean,
         /** Scheduled recording window (daily, day-masked). */
         val recordingScheduleStart: String,
         val recordingScheduleEnd: String,
@@ -2106,6 +2108,7 @@ class StreamingServerHelper(
                 put("recordingSegmentMinutes", settings.recordingSegmentMinutes)
                 put("recordingStorageLimitPercent", settings.recordingStorageLimitPercent)
                 put("recordingRetentionDays", settings.recordingRetentionDays)
+                put("recordAudio", settings.recordAudio)
                 put("recordingScheduleStart", settings.recordingScheduleStart)
                 put("recordingScheduleEnd", settings.recordingScheduleEnd)
                 put("recordingScheduleDays", settings.recordingScheduleDays)
@@ -2499,6 +2502,7 @@ class StreamingServerHelper(
                 MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString()
             ) ?: MotionMonitor.DEFAULT_STORAGE_LIMIT_PERCENT.toString(),
             recordingRetentionDays = RecordingsHelper.retentionDays(context).toString(),
+            recordAudio = RecordingsHelper.recordAudioEnabled(context),
             recordingScheduleStart = ScheduledRecordingPolicy.startText(prefs),
             recordingScheduleEnd = ScheduledRecordingPolicy.endText(prefs),
             recordingScheduleDays = ScheduledRecordingPolicy.daysMask(prefs),

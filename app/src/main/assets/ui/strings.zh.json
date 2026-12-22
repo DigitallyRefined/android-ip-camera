@@ -248,6 +248,7 @@
   "recordings.onDemand": "按需开启",
   "recordings.onDemandDesc": "仅在有观众连接时开启摄像头",
   "recordings.onvif": "ONVIF",
+  "recordings.recordAudio": "录制带音频的视频",
   "recordings.recordOnEvent": "事件触发录像",
   "recordings.recordOnEventDesc": "检测到所选视频或音频事件时录制片段",
   "recordings.recordingError": "录像问题：{{message}}",

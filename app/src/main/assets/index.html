@@ -1534,6 +1534,15 @@
                 <input id="segmentMinutes" type="number" min="1" max="120" step="1" value="5" data-control="recording_segment_minutes">
               </div>
 
+              <div id="recordingAudioSection" style="margin-top:18px;">
+                <label style="margin:0; display:flex; align-items:center; gap:6px;">
+                  <input type="checkbox" id="recordAudioCheckbox" checked
+                    onchange="sendControl('record_audio', this.checked ? 'true' : 'false')"
+                    style="margin:0; accent-color:#007AFF;">
+                  <span data-i18n="recordings.recordAudio"></span>
+                </label>
+              </div>
+
               <div id="storageSection">
                 <p class="group-title" data-i18n="recordings.storage"></p>
 
@@ -4752,6 +4761,15 @@
       if (status) status.textContent = t('recordings.ftpTesting');
     }
 
+    function applyRecordingAudioSettings(settings) {
+      if (!settings || settings.recordAudio === undefined || settings.recordAudio === null) return;
+      const checkbox = getElById('recordAudioCheckbox');
+      if (checkbox) {
+        checkbox.checked = settings.recordAudio === true || settings.recordAudio === 'true' ||
+          settings.recordAudio === 1 || settings.recordAudio === '1';
+      }
+    }
+
     function applyFtpSettings(settings) {
       if (!settings || settings.ftpEnabled === undefined) return;
       const enabled = getElById('ftpEnabledCheckbox');
@@ -6115,6 +6133,7 @@
       applyMlSettings(settings);
       applySoundSettings(settings);
       applyEcoIdleSettings(settings);
+      applyRecordingAudioSettings(settings);
       applyFtpSettings(settings);
       applyScheduledSettings(settings);
       if (settings.crop !== undefined) {
@@ -6264,6 +6283,7 @@
       applyMlSettings(data.settings);
       applySoundSettings(data.settings);
       applyEcoIdleSettings(data.settings);
+      applyRecordingAudioSettings(data.settings);
       applyFtpSettings(data.settings);
       applyScheduledSettings(data.settings);
       applyOverheatSettings(data.settings);
