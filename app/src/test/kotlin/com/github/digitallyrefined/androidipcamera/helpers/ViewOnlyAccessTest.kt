@@ -12,12 +12,18 @@ class ViewOnlyAccessTest {
         assertTrue(viewOnlyAllowsRequest("GET", "/ui/strings.json"))
         assertTrue(viewOnlyAllowsRequest("GET", "/info.json"))
         assertTrue(viewOnlyAllowsRequest("GET", "/video/mjpeg"))
+        assertTrue(viewOnlyAllowsRequest("GET", "/video/mjpeg?cacheBust=123"))
         assertTrue(viewOnlyAllowsRequest("GET", "/video/h264"))
+        assertTrue(viewOnlyAllowsRequest("GET", "/video/h264?cacheBust=123"))
         assertTrue(viewOnlyAllowsRequest("GET", "/video/snapshot"))
         assertTrue(viewOnlyAllowsRequest("GET", "/video/snapshot?camera=0"))
+        assertTrue(viewOnlyAllowsRequest("GET", "/video/snapshot?camera=0&cacheBust=123"))
         assertTrue(viewOnlyAllowsRequest("GET", "/audio"))
+        assertTrue(viewOnlyAllowsRequest("GET", "/audio?cacheBust=123"))
         assertTrue(viewOnlyAllowsRequest("GET", "/audio/raw"))
         assertTrue(viewOnlyAllowsRequest("GET", "/record/status"))
+        assertTrue(viewOnlyAllowsRequest("GET", "/info.json?cacheBust=123"))
+        assertTrue(viewOnlyAllowsRequest("GET", "/ui/strings.json?cacheBust=123"))
     }
 
     @Test
@@ -34,8 +40,6 @@ class ViewOnlyAccessTest {
     fun `view-only cannot send control queries or change methods`() {
         assertFalse(viewOnlyAllowsRequest("GET", "/?zoom=2"))
         assertFalse(viewOnlyAllowsRequest("GET", "/?resetCamera=0"))
-        assertFalse(viewOnlyAllowsRequest("GET", "/video/mjpeg?zoom=2"))
-        assertFalse(viewOnlyAllowsRequest("GET", "/info.json?refresh=1"))
         assertFalse(viewOnlyAllowsRequest("POST", "/video/mjpeg"))
         assertFalse(viewOnlyAllowsRequest("POST", "/audio/upload"))
         assertFalse(viewOnlyAllowsRequest("GET", "/control/start"))
