@@ -22,9 +22,6 @@
     </issue>
 
     <issue id="NewerVersionAvailable">
-        <!-- CameraX 1.7 deprecates the Camera2 interop API used by the app; see
-             the version note in app/build.gradle and the Dependabot ignore. -->
-        <ignore regexp="androidx\.camera:.*1\.7\.0" />
         <!-- androidx.core 1.19 requires compileSdk 37; 1.18 is the newest
              release that works with the current compileSdk 36. -->
         <ignore regexp="androidx\.core:core(-ktx)?.*1\.19\." />

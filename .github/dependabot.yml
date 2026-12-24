@@ -59,13 +59,6 @@ updates:
           - junit:junit
           - org.json:json
     ignore:
-      # CameraX 1.7 deprecates the Camera2 interop API the app uses, and
-      # -PstrictChecks turns those deprecation warnings into build failures.
-      # Remove this once CameraXCapture/NightModeCapture use the new
-      # camera2Interop/applyCamera2Interop extensions.
-      - dependency-name: 'androidx.camera:*'
-        versions:
-          - '>=1.7.0'
       # androidx.core 1.19 requires compileSdk 37. Remove these once the
       # project (and the F-Droid/Docker toolchains) move to API 37.
       - dependency-name: 'androidx.core:core'

@@ -1,5 +1,6 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
+import android.annotation.SuppressLint
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
@@ -7,6 +8,8 @@ import androidx.camera.core.ImageProxy
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
+// ImageProxy.format is an android.graphics.ImageFormat constant; lint cannot infer that.
+@SuppressLint("WrongConstant")
 fun convertYUV420toNV21(image: ImageProxy, reuse: ByteArray? = null, reuseRow: ByteArray? = null): ByteArray {
     val crop: Rect = image.cropRect
     val format: Int = image.format

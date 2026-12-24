@@ -10,10 +10,8 @@ import android.os.Looper
 import android.util.Log
 import android.util.Size
 import android.view.Surface
-import androidx.annotation.OptIn as AndroidXOptIn
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.camera2Interop
+import androidx.camera.camera2.interop.toCameraSelector
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -21,10 +19,12 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.SessionConfig
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionSessionConfig
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
@@ -125,11 +125,10 @@ class NightModeCapture(
                         }
                         if (extensions != null && extensions.isExtensionAvailable(selector, ExtensionMode.NIGHT)) {
                             try {
-                                val nightSelector = extensions.getExtensionEnabledCameraSelector(selector, ExtensionMode.NIGHT)
-                                bind(p, nightSelector, NightMode.CaptureMode.EXTENSION, onReady)
+                                bind(p, selector, NightMode.CaptureMode.EXTENSION, onReady, extensions)
                                 return@addListener
                             } catch (e: Exception) {
-                                Log.w(TAG, "Night extension selector failed: ${e.message}")
+                                Log.w(TAG, "Night extension bind failed: ${e.message}")
                             }
                         }
                         bindFallback(p, selector, onReady)
@@ -237,16 +236,10 @@ class NightModeCapture(
     private fun cameraManager(): CameraManager =
         context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
 
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun cameraSelector(): CameraSelector {
         val logicalId = NightMode.resolveLogicalId(cameraManager(), cameraId)
-        return logicalId?.let { id ->
-            CameraSelector.Builder()
-                .addCameraFilter { infos ->
-                    infos.filter { Camera2CameraInfo.from(it).cameraId == id }
-                }
-                .build()
-        } ?: if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        return logicalId?.toCameraSelector()
+            ?: if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
     }
 
     private fun bindFallback(
@@ -307,12 +300,12 @@ class NightModeCapture(
     }
 
     @Suppress("InlinedApi")
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun bind(
         p: ProcessCameraProvider,
         selector: CameraSelector,
         mode: NightMode.CaptureMode,
         onReady: (Boolean) -> Unit,
+        extensionsManager: ExtensionsManager? = null,
     ) {
         if (released) return onReady(false)
         try {
@@ -332,49 +325,52 @@ class NightModeCapture(
                     // ignores SENSOR_EXPOSURE_TIME/SENSOR_SENSITIVITY. SENSOR_FRAME_DURATION has to
                     // cover the exposure too or frame-rate limits clip it back to video speed.
                     val exposureNs = manualExposureMs * 1_000_000L
-                    Camera2Interop.Extender(builder)
-                        .setCaptureRequestOption(
+                    builder.camera2Interop {
+                        setStillCaptureRequestOption(
                             CaptureRequest.CONTROL_AE_MODE,
                             CameraMetadata.CONTROL_AE_MODE_OFF,
                         )
-                        .setCaptureRequestOption(
+                        setStillCaptureRequestOption(
                             CaptureRequest.SENSOR_EXPOSURE_TIME,
                             exposureNs,
                         )
-                        .setCaptureRequestOption(
+                        setStillCaptureRequestOption(
                             CaptureRequest.SENSOR_SENSITIVITY,
                             manualIso,
                         )
-                        .setCaptureRequestOption(
+                        setStillCaptureRequestOption(
                             CaptureRequest.SENSOR_FRAME_DURATION,
                             frameDurationNs(exposureNs),
                         )
-                        .setCaptureRequestOption(
+                        setStillCaptureRequestOption(
                             CaptureRequest.FLASH_MODE,
                             CameraMetadata.FLASH_MODE_OFF,
                         )
+                    }
                 }
                 NightMode.CaptureMode.SCENE -> {
-                    Camera2Interop.Extender(builder)
-                        .setCaptureRequestOption(
+                    builder.camera2Interop {
+                        setStillCaptureRequestOption(
                             CaptureRequest.CONTROL_MODE,
                             CameraMetadata.CONTROL_MODE_USE_SCENE_MODE,
                         )
-                        .setCaptureRequestOption(
+                        setStillCaptureRequestOption(
                             CaptureRequest.CONTROL_SCENE_MODE,
                             CameraMetadata.CONTROL_SCENE_MODE_NIGHT,
                         )
-                        .setCaptureRequestOption(
+                        setStillCaptureRequestOption(
                             CaptureRequest.FLASH_MODE,
                             CameraMetadata.FLASH_MODE_OFF,
                         )
+                    }
                 }
                 NightMode.CaptureMode.LOW_LIGHT_BOOST -> {
-                    Camera2Interop.Extender(builder)
-                        .setCaptureRequestOption(
+                    builder.camera2Interop {
+                        setStillCaptureRequestOption(
                             CaptureRequest.CONTROL_AE_MODE,
                             CameraMetadata.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY,
                         )
+                    }
                 }
                 NightMode.CaptureMode.NONE -> {
                     onReady(false)
@@ -386,10 +382,23 @@ class NightModeCapture(
             // day-referenced stream to meter. Scene/low-light sessions can keep a normal AE
             // analysis use case alongside the still capture.
             val analysis = if (mode != NightMode.CaptureMode.EXTENSION) buildAnalysis() else null
+            val analysisSession = analysis?.let {
+                SessionConfig.Builder(ic, it)
+                    .camera2Interop {
+                        repeatingCaptureCallback = analysisCaptureCallback(sensorIsoMax())
+                    }
+                    .build()
+            }
             p.unbindAll()
-            if (analysis != null) {
+            if (mode == NightMode.CaptureMode.EXTENSION && extensionsManager != null) {
+                val extensionConfig = ExtensionSessionConfig.Builder(ExtensionMode.NIGHT, extensionsManager)
+                    .addUseCase(ic)
+                    .build()
+                boundCamera = p.bindToLifecycle(owner, selector, extensionConfig)
+                hasDayMetering = false
+            } else if (analysis != null && analysisSession != null) {
                 try {
-                    boundCamera = p.bindToLifecycle(owner, selector, ic, analysis)
+                    boundCamera = p.bindToLifecycle(owner, selector, analysisSession)
                     hasDayMetering = true
                 } catch (e: Exception) {
                     Log.w(TAG, "ImageAnalysis metering unavailable, using stills only: ${e.message}")
@@ -416,30 +425,11 @@ class NightModeCapture(
         }
     }
 
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun buildAnalysis(): ImageAnalysis {
         val builder = ImageAnalysis.Builder()
             .setTargetRotation(Surface.ROTATION_0)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-        val isoMax = sensorIsoMax()
-        Camera2Interop.Extender(builder).setSessionCaptureCallback(
-            object : CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(
-                    session: CameraCaptureSession,
-                    request: CaptureRequest,
-                    result: android.hardware.camera2.TotalCaptureResult,
-                ) {
-                    CameraLightMeter.reportAe(
-                        result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY),
-                        isoMax,
-                        result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME),
-                        result.get(android.hardware.camera2.CaptureResult.SENSOR_FRAME_DURATION),
-                        source = CameraLightMeter.Source.NIGHT_ANALYSIS,
-                    )
-                }
-            }
-        )
         return builder.build().also { analysis ->
             analysis.setAnalyzer(ANALYSIS_EXECUTOR) { image ->
                 try {
@@ -453,6 +443,23 @@ class NightModeCapture(
             }
         }
     }
+
+    private fun analysisCaptureCallback(isoMax: Int?): CameraCaptureSession.CaptureCallback =
+        object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(
+                session: CameraCaptureSession,
+                request: CaptureRequest,
+                result: android.hardware.camera2.TotalCaptureResult,
+            ) {
+                CameraLightMeter.reportAe(
+                    result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY),
+                    isoMax,
+                    result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME),
+                    result.get(android.hardware.camera2.CaptureResult.SENSOR_FRAME_DURATION),
+                    source = CameraLightMeter.Source.NIGHT_ANALYSIS,
+                )
+            }
+        }
 
     private fun sensorIsoMax(): Int? = try {
         val cm = cameraManager()
