@@ -16,12 +16,10 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
-import androidx.annotation.OptIn as AndroidXOptIn
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.CaptureRequestOptions
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.applyCamera2InteropAsync
+import androidx.camera.camera2.interop.camera2Interop
+import androidx.camera.camera2.interop.cameraCharacteristics
+import androidx.camera.camera2.interop.toCameraSelector
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -30,7 +28,9 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.SessionConfig
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -161,6 +161,23 @@ class CameraXCapture(
     private val main = ContextCompat.getMainExecutor(ctx)
     private val analysisExec = Executors.newSingleThreadExecutor()
     @Volatile private var sensorIsoMax: Int? = null
+    @Volatile private var analysisFpsRange: Range<Int>? = null
+    private val analysisCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult,
+        ) {
+            result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
+            result.get(CaptureResult.LENS_STATE)?.let { lastLensState = it }
+            CameraLightMeter.reportAe(
+                result.get(CaptureResult.SENSOR_SENSITIVITY),
+                sensorIsoMax,
+                result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+                result.get(CaptureResult.SENSOR_FRAME_DURATION),
+            )
+        }
+    }
 
     // Latest analysis frame in NV21, so a still can fall back to it when the HAL's takePicture()
     // stalls or the camera is mid-restart — a guaranteed JPEG beats a 503.
@@ -191,7 +208,6 @@ class CameraXCapture(
         null
     }
 
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     fun start() {
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
@@ -214,32 +230,15 @@ class CameraXCapture(
                     .setTargetRotation(Surface.ROTATION_0)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                val analysisInterop = Camera2Interop.Extender(aBuilder)
-                analysisInterop.setPhysicalCameraIdIfSupported(physicalCameraId)
+                aBuilder.applyPhysicalCameraId(physicalCameraId)
                 sensorIsoMax = readSensorIsoMax()
-                analysisInterop.setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
-                    override fun onCaptureCompleted(
-                        session: CameraCaptureSession,
-                        request: CaptureRequest,
-                        result: TotalCaptureResult,
-                    ) {
-                        result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
-                        result.get(CaptureResult.LENS_STATE)?.let { lastLensState = it }
-                        CameraLightMeter.reportAe(
-                            result.get(CaptureResult.SENSOR_SENSITIVITY),
-                            sensorIsoMax,
-                            result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
-                            result.get(CaptureResult.SENSOR_FRAME_DURATION),
-                        )
-                    }
-                })
                 // Request the tightest advertised range around the configured FPS, unless the user
                 // allowed a lower floor: a fixed [30,30] range caps every frame at 1/30 s, so a
                 // dark scene cannot be brightened however far auto-exposure raises the gain.
                 // The floor lets the driver lengthen the exposure (and the frame) instead.
                 val fpsRange = targetFpsRange()
+                analysisFpsRange = fpsRange
                 fpsRange?.let {
-                    analysisInterop.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
                     Log.i(TAG, "AE fps range $it (requested $requestedFps, floor ${minFps.coerceAtLeast(1)})")
                 }
                 deviceExposure = ExposureCompensation.forCamera(ctx, cameraId)
@@ -292,29 +291,24 @@ class CameraXCapture(
                             .build()
                     )
                 }
-                Camera2Interop.Extender(imageCaptureBuilder).setPhysicalCameraIdIfSupported(physicalCameraId)
+                imageCaptureBuilder.applyPhysicalCameraId(physicalCameraId)
                 imageCapture = imageCaptureBuilder.build()
                 previewSurfaceProvider?.let { pv ->
                     val previewBuilder = Preview.Builder().setResolutionSelector(sel)
                         .setTargetRotation(Surface.ROTATION_0)
                     fpsRange?.let { previewBuilder.setTargetFrameRate(it) }
-                    Camera2Interop.Extender(previewBuilder).setPhysicalCameraIdIfSupported(physicalCameraId)
+                    previewBuilder.applyPhysicalCameraId(physicalCameraId)
                     previewUseCase = previewBuilder.build().also { it.setSurfaceProvider(pv) }
                 }
                 encoderSurfaceProvider?.let { pv ->
                     val previewBuilder = Preview.Builder().setResolutionSelector(sel)
                         .setTargetRotation(Surface.ROTATION_0)
                     fpsRange?.let { previewBuilder.setTargetFrameRate(it) }
-                    Camera2Interop.Extender(previewBuilder).setPhysicalCameraIdIfSupported(physicalCameraId)
+                    previewBuilder.applyPhysicalCameraId(physicalCameraId)
                     encoderUseCase = previewBuilder.build().also { it.setSurfaceProvider(pv) }
                 }
-                boundSelector = logicalCameraId?.let { requestedId ->
-                    CameraSelector.Builder()
-                        .addCameraFilter { cameraInfos ->
-                            cameraInfos.filter { Camera2CameraInfo.from(it).cameraId == requestedId }
-                        }
-                        .build()
-                } ?: if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                boundSelector = logicalCameraId?.toCameraSelector()
+                    ?: if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 rebind()
                 ready = true
                 Log.i(TAG, "bound desired ${desired.width}x${desired.height} front=$front cameraId=${cameraId ?: "default"}")
@@ -325,7 +319,6 @@ class CameraXCapture(
     /** (Re)bind the streaming use cases on the main thread. When the device cannot fit every
      *  requested use case, shed the optional ones in [CameraXBindingPolicy] order. The encoder
      *  surface is the last to go: the CPU-fed YUV fallback cannot sustain full-HD frame rates. */
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun rebind() {
         if (released) return
         val p = provider ?: return
@@ -351,7 +344,15 @@ class CameraXCapture(
             for (attempt in 1..attempts) {
                 try {
                     p.unbindAll()
-                    camera = p.bindToLifecycle(owner, sel, *cases.toTypedArray())
+                    val session = SessionConfig.Builder(cases)
+                        .camera2Interop {
+                            repeatingCaptureCallback = analysisCaptureCallback
+                            analysisFpsRange?.let {
+                                setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+                            }
+                        }
+                        .build()
+                    camera = p.bindToLifecycle(owner, sel, session)
                     bound = candidate
                     lastException = null
                     break
@@ -599,7 +600,6 @@ class CameraXCapture(
     override fun zoomRange(): ZoomRange? = try {
         camera?.cameraInfo?.zoomState?.value?.let { ZoomRange.from(it.minZoomRatio, it.maxZoomRatio) }
     } catch (_: Exception) { null }
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun triggerAutoFocus() {
         focusGeneration++
         cancelFocusRestore()
@@ -613,7 +613,7 @@ class CameraXCapture(
             // defeats the AF scan below.
             manualFocus = null
             try { cam.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
-            try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            try { cam.cameraControl.applyCamera2InteropAsync { clearAllCaptureRequestOptions() } } catch (_: Exception) {}
             appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
             val pt = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
             cam.cameraControl.startFocusAndMetering(
@@ -627,7 +627,6 @@ class CameraXCapture(
      * in diopters (0f = infinity, 1f = the lens' minimum focus distance / nearest). A negative
      * value clears the override and restores continuous autofocus.
      */
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setManualFocus(distance: Float) {
         focusGeneration++
         cancelFocusRestore()
@@ -635,29 +634,27 @@ class CameraXCapture(
         lockedFocusDistance = null
         val cam = camera ?: run { manualFocus = distance.takeIf { it >= 0f }; return }
         try {
-            val c2 = Camera2CameraControl.from(cam.cameraControl)
             if (distance < 0f) {
                 // Clear the override so CameraX resumes its own continuous AF.
                 manualFocus = null
                 appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
                 focusStatus = "autofocus"
                 try { cam.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
-                c2.clearCaptureRequestOptions()
+                cam.cameraControl.applyCamera2InteropAsync { clearAllCaptureRequestOptions() }
                 return
             }
             val norm = distance.coerceIn(0f, 1f)
             manualFocus = norm
             // Nearest focus in diopters; 0f (fixed-focus lens) leaves us at infinity, which is fine.
-            val minDist = Camera2CameraInfo.from(cam.cameraInfo)
-                .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-            // CameraX 1.7 made the setter return a ListenableFuture, so Kotlin
-            // no longer exposes it as a property.
-            c2.setCaptureRequestOptions(CaptureRequestOptions.Builder()
-                .setCaptureRequestOption(
+            val minDist = cam.cameraInfo.cameraCharacteristics
+                .get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            cam.cameraControl.applyCamera2InteropAsync {
+                clearAllCaptureRequestOptions()
+                setCaptureRequestOption(
                     CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-                .setCaptureRequestOption(
+                setCaptureRequestOption(
                     CaptureRequest.LENS_FOCUS_DISTANCE, norm * minDist)
-                .build())
+            }
             appliedAfMode = CameraMetadata.CONTROL_AF_MODE_OFF
             focusStatus = "manual ${norm} -> ${norm * minDist} D"
             focusEvent("manual focus $norm -> ${norm * minDist} D (AF off)")
@@ -672,7 +669,6 @@ class CameraXCapture(
      * the scan-and-hold restore below; even when the HAL did not report a distance when the lock was
      * taken, freezing the fresh session at its default would leave the stream blurry forever.
      */
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun applyFocusLock(fromRestore: Boolean) {
         if (fromRestore && legacyHardware) {
             focusRestorePending = true
@@ -681,31 +677,32 @@ class CameraXCapture(
         }
         val cam = camera ?: return
         try {
-            val c2 = Camera2CameraControl.from(cam.cameraControl)
-            val builder = CaptureRequestOptions.Builder()
             val frozen = lockedFocusDistance ?: lastFocusDistance
+            var afMode: Int
+            var lockDistance: Float? = null
             if (legacyHardware) {
                 // LEGACY only accepts distance 0, and a lock must not move the lens anyway: AUTO
                 // holds the current position until an explicit AF trigger.
-                builder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
-                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_AUTO
+                afMode = CameraMetadata.CONTROL_AF_MODE_AUTO
+                appliedAfMode = afMode
                 focusStatus = "locked at current position"
             } else if (frozen != null) {
                 // AF OFF plus the saved value is an exact freeze. Do not set a guessed distance
                 // when unavailable: AUTO holds the lens at its current position until a trigger.
-                builder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-                builder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, frozen)
-                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_OFF
+                afMode = CameraMetadata.CONTROL_AF_MODE_OFF
+                lockDistance = frozen
+                appliedAfMode = afMode
                 focusStatus = "locked at ${formatDistance(frozen)}"
             } else {
-                builder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
-                appliedAfMode = CameraMetadata.CONTROL_AF_MODE_AUTO
+                afMode = CameraMetadata.CONTROL_AF_MODE_AUTO
+                appliedAfMode = afMode
                 focusStatus = "locked at current position"
             }
-            c2.setCaptureRequestOptions(builder.build())
+            cam.cameraControl.applyCamera2InteropAsync {
+                clearAllCaptureRequestOptions()
+                setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, afMode)
+                lockDistance?.let { setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, it) }
+            }
             focusRestorePending = false
             focusEvent("focus locked: $focusStatus")
         } catch (e: Exception) {
@@ -720,7 +717,6 @@ class CameraXCapture(
      * retries a few times, and falls back to continuous autofocus if the HAL never accepts it.
      * Mirrors the Camera1 restore path and makes a failed restore recover without a manual unlock.
      */
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun scanAndHoldFocus(
         reason: String,
         attempt: Int = 1,
@@ -748,7 +744,7 @@ class CameraXCapture(
         focusStatus = "$reason scan (attempt $attempt/$FOCUS_RESTORE_MAX_ATTEMPTS)"
         focusEvent("$focusStatus (saved ${formatDistance(lockedFocusDistance)})")
         try {
-            try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            try { cam.cameraControl.applyCamera2InteropAsync { clearAllCaptureRequestOptions() } } catch (_: Exception) {}
             manualFocus = null
             appliedAfMode = CameraMetadata.CONTROL_AF_MODE_AUTO
             val pt = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
@@ -783,7 +779,6 @@ class CameraXCapture(
         }
     }
 
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     private fun retryOrFallback(reason: String, attempt: Int, generation: Int, token: Int) {
         if (token != focusScanToken || generation != focusGeneration || released) return
         focusScanToken++  // invalidate a late AF callback or timeout from this attempt
@@ -807,7 +802,7 @@ class CameraXCapture(
         try {
             camera?.let {
                 try { it.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
-                Camera2CameraControl.from(it.cameraControl).clearCaptureRequestOptions()
+                try { it.cameraControl.applyCamera2InteropAsync { clearAllCaptureRequestOptions() } } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
         appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
@@ -849,7 +844,6 @@ class CameraXCapture(
      * the same position can be restored after the camera is reinitialised (viewer connect, a
      * resolution change, or an On-demand camera waking up).
      */
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun setFocusLock(locked: Boolean) {
         focusGeneration++
         cancelFocusRestore()
@@ -858,7 +852,7 @@ class CameraXCapture(
             lockedFocusDistance = null
             val cam = camera ?: return
             try { cam.cameraControl.cancelFocusAndMetering() } catch (_: Exception) {}
-            try { Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions() } catch (_: Exception) {}
+            try { cam.cameraControl.applyCamera2InteropAsync { clearAllCaptureRequestOptions() } } catch (_: Exception) {}
             appliedAfMode = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
             focusStatus = "autofocus"
             focusEvent("focus unlocked; continuous autofocus")
@@ -871,7 +865,6 @@ class CameraXCapture(
         applyFocusLock(fromRestore = false)
     }
 
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun restoreFocusLock(distance: Float?) {
         focusGeneration++
         cancelFocusRestore()
@@ -884,7 +877,6 @@ class CameraXCapture(
         applyFocusLock(fromRestore = true)
     }
 
-    @AndroidXOptIn(ExperimentalCamera2Interop::class)
     override fun refocusAndHold() {
         if (!focusLocked) {
             triggerAutoFocus()
@@ -969,13 +961,25 @@ class CameraXCapture(
 
         /**
          * Physical camera IDs (logical:physical tokens) only exist from API 28, where
-         * [Camera2Interop.Extender.setPhysicalCameraId] becomes available too. Older devices
-         * never provide one, so skipping the call keeps the legacy path unchanged.
+         * [androidx.camera.camera2.interop.UseCaseCamera2Interop.physicalCameraId] becomes
+         * available too. Older devices never provide one, so skipping the call keeps the legacy
+         * path unchanged.
          */
-        @AndroidXOptIn(ExperimentalCamera2Interop::class)
-        private fun Camera2Interop.Extender<*>.setPhysicalCameraIdIfSupported(id: String?) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                id?.let { setPhysicalCameraId(it) }
+        private fun Preview.Builder.applyPhysicalCameraId(id: String?) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && id != null) {
+                camera2Interop { physicalCameraId = id }
+            }
+        }
+
+        private fun ImageAnalysis.Builder.applyPhysicalCameraId(id: String?) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && id != null) {
+                camera2Interop { physicalCameraId = id }
+            }
+        }
+
+        private fun ImageCapture.Builder.applyPhysicalCameraId(id: String?) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && id != null) {
+                camera2Interop { physicalCameraId = id }
             }
         }
 

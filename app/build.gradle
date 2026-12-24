@@ -380,16 +380,13 @@ dependencies {
     // then. SecureStorage.kt suppresses the deprecation warnings.
     implementation "androidx.security:security-crypto:1.1.0"
 
-    // CameraX dependencies. 1.7 deprecates the Camera2 interop API this app
-    // relies on (Camera2Interop.Extender, Camera2CameraControl,
-    // Camera2CameraInfo and CaptureRequestOptions), which fails -PstrictChecks.
-    // Stay on the last 1.6.x release until that code is migrated to the new
-    // camera2Interop/applyCamera2Interop extensions.
-    implementation 'androidx.camera:camera-core:1.6.2'
-    implementation 'androidx.camera:camera-camera2:1.6.2'
-    implementation 'androidx.camera:camera-extensions:1.6.2'
-    implementation 'androidx.camera:camera-lifecycle:1.6.2'
-    implementation 'androidx.camera:camera-view:1.6.2'
+    // CameraX dependencies, using the Camera2Interop V2 builder/session/control
+    // extensions introduced in 1.7.
+    implementation 'androidx.camera:camera-core:1.7.0'
+    implementation 'androidx.camera:camera-camera2:1.7.0'
+    implementation 'androidx.camera:camera-extensions:1.7.0'
+    implementation 'androidx.camera:camera-lifecycle:1.7.0'
+    implementation 'androidx.camera:camera-view:1.7.0'
 
     // Coroutines for asynchronous operations
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
