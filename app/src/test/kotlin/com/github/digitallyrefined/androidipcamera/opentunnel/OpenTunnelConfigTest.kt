@@ -19,4 +19,23 @@ class OpenTunnelConfigTest {
         assertNull(OpenTunnelConfig.normalizeApiUrl("ftp://opentunnel.xyz"))
         assertNull(OpenTunnelConfig.normalizeApiUrl("https://opentunnel.xyz/base"))
     }
+
+    @Test
+    fun normalizesTunnelNames() {
+        assertEquals("@", OpenTunnelConfig.normalizeTunnelName(""))
+        assertEquals("@", OpenTunnelConfig.normalizeTunnelName("   "))
+        assertEquals("@", OpenTunnelConfig.normalizeTunnelName("@"))
+        assertEquals("@", OpenTunnelConfig.normalizeTunnelName(" \t@ "))
+        assertEquals("cam-7f3a9c", OpenTunnelConfig.normalizeTunnelName("  Cam-7F3A9C  "))
+        assertEquals("front-door-2", OpenTunnelConfig.normalizeTunnelName("front-door-2"))
+    }
+
+    @Test
+    fun rejectsInvalidTunnelNames() {
+        assertNull(OpenTunnelConfig.normalizeTunnelName("-cam"))
+        assertNull(OpenTunnelConfig.normalizeTunnelName("cam-"))
+        assertNull(OpenTunnelConfig.normalizeTunnelName("cam_1"))
+        assertNull(OpenTunnelConfig.normalizeTunnelName("cam.example"))
+        assertNull(OpenTunnelConfig.normalizeTunnelName("a".repeat(64)))
+    }
 }

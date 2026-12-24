@@ -31,7 +31,7 @@ object OpenTunnelController {
      * Creates the identity if needed, then connects. The bridge keeps running in
      * the app process until [disconnect] or [forget].
      */
-    fun start(context: Context, target: String): Boolean {
+    fun start(context: Context, target: String, name: String): Boolean {
         if (!isAvailable) {
             Log.w(TAG, unavailableReason ?: "native library unavailable")
             return false
@@ -41,6 +41,7 @@ object OpenTunnelController {
                 context.filesDir.absolutePath,
                 OpenTunnelConfig.apiUrl(context),
                 target,
+                name,
                 OpenTunnelConfig.PROFILE
             )
         } catch (t: Throwable) {

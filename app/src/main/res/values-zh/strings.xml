@@ -84,6 +84,8 @@
     <string name="pref_opentunnel_category">远程访问 (OpenTunnel)</string>
     <string name="pref_opentunnel_enable">启用 OpenTunnel</string>
     <string name="pref_opentunnel_enable_summary">允许通过 OpenTunnel 服务器进行远程访问</string>
+    <string name="pref_opentunnel_name">隧道名称</string>
+    <string name="pref_opentunnel_name_summary">自定义小写标签，或使用 @ 表示隧道主机名；可读名称容易被猜到</string>
     <string name="pref_opentunnel_server">OpenTunnel 服务器</string>
     <string name="pref_opentunnel_server_summary">隧道服务器地址（默认：https://opentunnel.xyz）</string>
     <string name="pref_password">密码</string>
@@ -143,6 +145,7 @@
     <string name="settings_opentunnel_disconnected">OpenTunnel 已断开</string>
     <string name="settings_opentunnel_disconnecting">正在断开并删除 OpenTunnel 文件…</string>
     <string name="settings_opentunnel_incomplete">注册未完成 · 未连接</string>
+    <string name="settings_opentunnel_name_invalid">隧道名称必须为 @，或由小写字母、数字和连字符组成（最多 63 个字符）</string>
     <string name="settings_opentunnel_not_registered">未注册</string>
     <string name="settings_opentunnel_registered_not_connected">已注册 · 未连接</string>
     <string name="settings_opentunnel_registering">正在注册 OpenTunnel…</string>

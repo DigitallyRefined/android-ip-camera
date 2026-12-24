@@ -933,6 +933,34 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
+            findPreference<EditTextPreference>(OpenTunnelConfig.PREF_TUNNEL_NAME)?.apply {
+                summary = openTunnelNameSummary(OpenTunnelConfig.tunnelName(requireContext()))
+                setOnPreferenceChangeListener { _, newValue ->
+                    val previous = OpenTunnelConfig.tunnelName(requireContext())
+                    val raw = newValue?.toString().orEmpty()
+                    val normalized = OpenTunnelConfig.normalizeTunnelName(raw)
+                    if (normalized == null) {
+                        Toast.makeText(
+                            requireContext().applicationContext,
+                            getString(R.string.settings_opentunnel_name_invalid),
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    summary = openTunnelNameSummary(normalized)
+                    if (normalized != previous) {
+                        // Runs after the preference has been persisted, so the service reads the new name.
+                        view?.post { reconnectOpenTunnelIfConnected() }
+                    }
+                    if (normalized != raw) {
+                        // Persist the normalized value, including resetting an empty field to "@".
+                        text = normalized
+                        return@setOnPreferenceChangeListener false
+                    }
+                    true
+                }
+            }
+
             findPreference<Preference>("opentunnel_status")?.apply {
                 isSelectable = false
                 setOnPreferenceClickListener {
@@ -1009,9 +1037,27 @@ class SettingsActivity : AppCompatActivity() {
         private fun registeredServerMessage(): String =
             getString(R.string.settings_registered_server_message)
 
+        private fun openTunnelNameSummary(name: String): String =
+            if (name == OpenTunnelConfig.DEFAULT_TUNNEL_NAME) {
+                getString(R.string.pref_opentunnel_name_summary)
+            } else {
+                name
+            }
+
+        private fun reconnectOpenTunnelIfConnected() {
+            val context = context ?: return
+            if (!OpenTunnelController.status(context).connected) return
+            context.startService(
+                Intent(context, StreamingService::class.java).setAction(
+                    StreamingService.ACTION_OPEN_TUNNEL_RECONNECT
+                )
+            )
+        }
+
         private fun setOpenTunnelOptionsVisible(visible: Boolean) {
             listOf(
                 OpenTunnelConfig.PREF_API_URL,
+                OpenTunnelConfig.PREF_TUNNEL_NAME,
                 "opentunnel_status",
                 "opentunnel_action",
                 "opentunnel_disconnect"
@@ -1042,6 +1088,10 @@ class SettingsActivity : AppCompatActivity() {
             findPreference<ReadOnlyEditTextPreference>(OpenTunnelConfig.PREF_API_URL)?.apply {
                 summary = OpenTunnelConfig.apiUrl(context)
                 readOnly = registered || status.hasFiles
+            }
+
+            findPreference<EditTextPreference>(OpenTunnelConfig.PREF_TUNNEL_NAME)?.apply {
+                summary = openTunnelNameSummary(OpenTunnelConfig.tunnelName(context))
             }
 
             findPreference<Preference>("opentunnel_status")?.apply {

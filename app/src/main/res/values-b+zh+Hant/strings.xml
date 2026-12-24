@@ -84,6 +84,8 @@
     <string name="pref_opentunnel_category">遠端存取 (OpenTunnel)</string>
     <string name="pref_opentunnel_enable">啟用 OpenTunnel</string>
     <string name="pref_opentunnel_enable_summary">允許透過 OpenTunnel 伺服器進行遠端存取</string>
+    <string name="pref_opentunnel_name">通道名稱</string>
+    <string name="pref_opentunnel_name_summary">自訂小寫標籤，或使用 @ 表示通道主機名稱；可讀名稱容易被猜到</string>
     <string name="pref_opentunnel_server">OpenTunnel 伺服器</string>
     <string name="pref_opentunnel_server_summary">通道伺服器位址（預設：https://opentunnel.xyz）</string>
     <string name="pref_password">密碼</string>
@@ -143,6 +145,7 @@
     <string name="settings_opentunnel_disconnected">OpenTunnel 已中斷</string>
     <string name="settings_opentunnel_disconnecting">正在中斷並刪除 OpenTunnel 檔案…</string>
     <string name="settings_opentunnel_incomplete">註冊未完成 · 未連線</string>
+    <string name="settings_opentunnel_name_invalid">通道名稱必須為 @，或由小寫字母、數字和連字號組成（最多 63 個字元）</string>
     <string name="settings_opentunnel_not_registered">未註冊</string>
     <string name="settings_opentunnel_registered_not_connected">已註冊 · 未連線</string>
     <string name="settings_opentunnel_registering">正在註冊 OpenTunnel…</string>

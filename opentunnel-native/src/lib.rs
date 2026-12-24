@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jni::objects::{JObject, JString};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
 use jni::{Env, EnvUnowned, Outcome};
-use opentunnel::protocol::names::is_valid_profile;
+use opentunnel::protocol::names::{is_valid_profile, is_valid_route, ROOT_ROUTE};
 use opentunnel::{
     Client, ClientOptions, ProvisionStage, Route, Routes, State as TunnelState, Storage, Tunnel,
 };
@@ -38,6 +38,7 @@ struct Config {
     files_dir: PathBuf,
     api_url: String,
     target: String,
+    route: String,
     profile: String,
 }
 
@@ -46,6 +47,7 @@ impl Config {
         files_dir: impl Into<PathBuf>,
         api_url: &str,
         target: &str,
+        name: &str,
         profile: &str,
     ) -> Result<Self, String> {
         let config = Self::paths_only(files_dir, api_url, profile)?;
@@ -57,11 +59,21 @@ impl Config {
         if url.path() != "/" && !url.path().is_empty() {
             return Err("OpenTunnel server URL must not contain a path".to_owned());
         }
+        let route = name.trim();
+        let route = if route.is_empty() {
+            ROOT_ROUTE.to_owned()
+        } else {
+            route.to_owned()
+        };
+        if !is_valid_route(&route) {
+            return Err(format!("invalid route name '{route}'"));
+        }
         if !target.trim().is_empty() {
-            Route::new(target).validate("@")?;
+            Route::new(target).validate(&route)?;
         }
         Ok(Self {
             target: target.to_owned(),
+            route,
             ..config
         })
     }
@@ -102,6 +114,7 @@ impl Config {
             files_dir: files_dir.into(),
             api_url,
             target: String::new(),
+            route: ROOT_ROUTE.to_owned(),
             profile,
         })
     }
@@ -148,6 +161,7 @@ struct Status {
     stage: Option<String>,
     url: Option<String>,
     hostname: Option<String>,
+    route: String,
     profile: String,
     error: Option<String>,
     session: Option<String>,
@@ -163,6 +177,7 @@ impl Default for Status {
             stage: None,
             url: None,
             hostname: None,
+            route: ROOT_ROUTE.to_owned(),
             profile: DEFAULT_PROFILE.to_owned(),
             error: None,
             session: None,
@@ -260,10 +275,19 @@ fn disconnect_locked(state: &mut RuntimeState) {
     state.status.error = None;
 }
 
-fn set_identity(status: &mut Status, hostname: &str) {
+fn public_url(hostname: &str, route: &str) -> String {
+    if route == ROOT_ROUTE {
+        format!("https://{hostname}")
+    } else {
+        format!("https://{route}.{hostname}")
+    }
+}
+
+fn set_identity(status: &mut Status, hostname: &str, route: &str) {
     status.registered = true;
     status.hostname = Some(hostname.to_owned());
-    status.url = Some(format!("https://{hostname}"));
+    status.route = route.to_owned();
+    status.url = Some(public_url(hostname, route));
 }
 
 fn write_route_config(config: &Config) -> Result<(), String> {
@@ -272,9 +296,26 @@ fn write_route_config(config: &Config) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|error| format!("creating {}: {error}", parent.display()))?;
     }
+    let route = serde_json::to_string(&config.route).unwrap_or_else(|_| "\"@\"".to_owned());
     let target = serde_json::to_string(&config.target).unwrap_or_else(|_| "\"\"".to_owned());
-    let body = format!("[routes]\n\"@\" = {target}\n");
+    let body = format!("[routes]\n{route} = {target}\n");
     fs::write(&path, body).map_err(|error| format!("writing {}: {error}", path.display()))
+}
+
+fn read_route_name(path: &Path) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
+            continue;
+        }
+        let (key, _) = line.split_once('=')?;
+        let name = key.trim().trim_matches('"');
+        if !name.is_empty() {
+            return Some(name.to_owned());
+        }
+    }
+    None
 }
 
 fn read_api_marker(config: &Config) -> Option<String> {
@@ -333,8 +374,15 @@ fn apply_tunnel_status(status: &mut Status, tunnel: &Tunnel) {
         TunnelState::Reconnecting => "reconnecting".to_owned(),
         TunnelState::Stopped => "stopped".to_owned(),
     };
+    let route = current
+        .routes
+        .keys()
+        .next()
+        .cloned()
+        .unwrap_or_else(|| status.route.clone());
     status.hostname = Some(current.hostname.clone());
-    status.url = Some(format!("https://{}", current.hostname));
+    status.route = route.clone();
+    status.url = Some(public_url(&current.hostname, &route));
     status.session = current.session;
     status.connections = current.connections;
     if let Some(error) = current.last_error {
@@ -366,7 +414,7 @@ async fn start_inner(config: Config, generation: u64) -> Result<(), String> {
             .map(|expiry| expiry > SystemTime::now())
             .unwrap_or(false);
         update_status(generation, |status| {
-            set_identity(status, &existing.hostname);
+            set_identity(status, &existing.hostname, &config.route);
             status.state = "provisioning".to_owned();
             status.stage = Some(if certificate_valid {
                 "connecting".to_owned()
@@ -381,7 +429,7 @@ async fn start_inner(config: Config, generation: u64) -> Result<(), String> {
             // tunnel usable offline; the background refresh picks up renewals.
             write_api_marker(&config)?;
             update_status(generation, |status| {
-                set_identity(status, &existing.hostname);
+                set_identity(status, &existing.hostname, &config.route);
                 status.state = "provisioning".to_owned();
                 status.stage = Some("connecting".to_owned());
                 status.error = None;
@@ -393,7 +441,7 @@ async fn start_inner(config: Config, generation: u64) -> Result<(), String> {
                 .map_err(|error| error.to_string())?;
             write_api_marker(&config)?;
             update_status(generation, |status| {
-                set_identity(status, &identity.hostname);
+                set_identity(status, &identity.hostname, &config.route);
                 status.state = "provisioning".to_owned();
                 status.stage = Some("connecting".to_owned());
                 status.error = None;
@@ -413,7 +461,7 @@ async fn start_inner(config: Config, generation: u64) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         write_api_marker(&config)?;
         update_status(generation, |status| {
-            set_identity(status, &identity.hostname);
+            set_identity(status, &identity.hostname, &config.route);
             status.state = "provisioning".to_owned();
             status.stage = Some("connecting".to_owned());
             status.error = None;
@@ -426,13 +474,13 @@ async fn start_inner(config: Config, generation: u64) -> Result<(), String> {
         .ok_or_else(|| "the tunnel identity was not saved".to_owned())?;
 
     let mut routes: Routes = BTreeMap::new();
-    routes.insert("@".to_owned(), Route::new(config.target.clone()));
+    routes.insert(config.route.clone(), Route::new(config.target.clone()));
     let tunnel = client
         .connect(&config.profile, routes)
         .map_err(|error| error.to_string())?;
 
     update_status(generation, |status| {
-        set_identity(status, &identity.hostname);
+        set_identity(status, &identity.hostname, &config.route);
         status.state = "connecting".to_owned();
         status.stage = None;
         status.error = None;
@@ -443,7 +491,8 @@ async fn start_inner(config: Config, generation: u64) -> Result<(), String> {
         state.tunnel = Some(tunnel);
         state.status.registered = true;
         state.status.hostname = Some(identity.hostname.clone());
-        state.status.url = Some(format!("https://{}", identity.hostname));
+        state.status.route = config.route.clone();
+        state.status.url = Some(public_url(&identity.hostname, &config.route));
     }
     Ok(())
 }
@@ -536,13 +585,27 @@ fn status_for(files_dir: &str, profile: &str) -> Status {
     // The files are the source of truth for registration, so a status poll
     // right after provisioning finishes (or after files were removed) is
     // correct even before the background task updates the cached state.
-    let storage_root = Path::new(files_dir)
+    let base_dir = Path::new(files_dir).join("opentunnel");
+    let storage_root = base_dir.join("data").join("opentunnel");
+    let route_config = base_dir
+        .join("config")
         .join("opentunnel")
-        .join("data")
-        .join("opentunnel");
+        .join(format!("{profile}.toml"));
     status.has_files = storage_root.join(profile).exists();
+    let route = read_route_name(&route_config).unwrap_or_else(|| {
+        if matching {
+            state
+                .config
+                .as_ref()
+                .map(|config| config.route.clone())
+                .unwrap_or_else(|| status.route.clone())
+        } else {
+            ROOT_ROUTE.to_owned()
+        }
+    });
+    status.route = route.clone();
     if let Ok(Some(identity)) = Storage::at(storage_root).load(profile) {
-        set_identity(&mut status, &identity.hostname);
+        set_identity(&mut status, &identity.hostname, &route);
     } else {
         status.registered = false;
         status.url = None;
@@ -579,6 +642,7 @@ pub extern "system" fn Java_com_github_digitallyrefined_androidipcamera_opentunn
     files_dir: JString<'_>,
     api_url: JString<'_>,
     target: JString<'_>,
+    name: JString<'_>,
     profile: JString<'_>,
 ) -> jboolean {
     let outcome = unowned_env.with_env(|env| -> Result<jboolean, jni::errors::Error> {
@@ -586,8 +650,9 @@ pub extern "system" fn Java_com_github_digitallyrefined_androidipcamera_opentunn
             let files_dir = read_string(env, &files_dir, "files directory")?;
             let api_url = read_string(env, &api_url, "server URL")?;
             let target = read_string(env, &target, "target")?;
+            let name = read_string(env, &name, "name")?;
             let profile = read_string(env, &profile, "profile")?;
-            let config = Config::new(files_dir, &api_url, &target, &profile)?;
+            let config = Config::new(files_dir, &api_url, &target, &name, &profile)?;
 
             let generation = {
                 let mut state = lock_state();

@@ -179,8 +179,11 @@ The app can publish its local web server through [OpenTunnel](https://github.com
 
 1. Set a **Username** and **Password** in the app settings and keep **Enable Authentication** on. The tunnel refuses to start without both, because its URL is public.
 2. In **Settings > Remote Access (OpenTunnel)**, leave the server at `https://opentunnel.xyz` or enter a [self-hosted OpenTunnel server](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server).
-3. Tap **Register**. The first run creates the tunnel identity and waits for a certificate; this can take a minute or two. The main screen shows one line of progress while it happens.
-4. Once connected, the main screen shows the public `https://…` URL. Tap it to open the camera in a browser.
+3. Optionally change **Tunnel Name**. This is the OpenTunnel route name: a subdomain label placed in front of the tunnel's assigned hostname. It defaults to `@`, which serves the camera on the root hostname, `https://<tunnel-id>.<server>`. A custom name such as `cam-7f3a9c` instead serves it at `https://cam-7f3a9c.<tunnel-id>.<server>` and leaves the root hostname unrouted. Use `@`, or lowercase letters, numbers and hyphens (up to 63 characters, not starting or ending with a hyphen); leaving the field empty resets it to `@`.
+4. Tap **Register**. The first run creates the tunnel identity and waits for a certificate; this can take a minute or two. The main screen shows one line of progress while it happens.
+5. Once connected, the main screen shows the public `https://…` URL. Tap it to open the camera in a browser.
+
+The tunnel name is a useful extra layer of security. Every tunnel certificate is published in public Certificate Transparency logs, and bots continuously scrape those logs for new tunnel hostnames and probe the root hostnames automatically. Because `@` puts the camera on that publicly listed root hostname, a custom, hard-to-guess name makes the camera reachable only at a hostname label the scanners do not know. This is not a replacement for the username and password (OpenTunnel will not start without them), but it keeps automated certificate-scraping bots and opportunistic scanners away from the login page.
 
 **Disconnect & disassociate** removes the tunnel from the server and deletes the saved identity, certificates and route config; the URL cannot be recovered afterwards. A registered tunnel reconnects automatically while the app is running. The OpenTunnel client is built into the APK for **arm64-v8a** and **armeabi-v7a**.
 

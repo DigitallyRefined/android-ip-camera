@@ -510,6 +510,7 @@ class StreamingService : LifecycleService() {
         const val ACTION_START_SERVER = "com.github.digitallyrefined.androidipcamera.START_SERVER"
         const val ACTION_OPEN_TUNNEL_REGISTER = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_REGISTER"
         const val ACTION_OPEN_TUNNEL_CONNECT = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_CONNECT"
+        const val ACTION_OPEN_TUNNEL_RECONNECT = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_RECONNECT"
         const val ACTION_OPEN_TUNNEL_DISCONNECT = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_DISCONNECT"
         const val ACTION_OPEN_TUNNEL_FORGET = "com.github.digitallyrefined.androidipcamera.OPEN_TUNNEL_FORGET"
     }
@@ -537,6 +538,7 @@ class StreamingService : LifecycleService() {
             ACTION_RESTART_SERVER -> if (ensureForegroundTypes()) restartServer()
             ACTION_OPEN_TUNNEL_REGISTER -> { registerOpenTunnel(); return START_STICKY }
             ACTION_OPEN_TUNNEL_CONNECT -> { connectOpenTunnel(); return START_STICKY }
+            ACTION_OPEN_TUNNEL_RECONNECT -> { reconnectOpenTunnel(); return START_STICKY }
             ACTION_OPEN_TUNNEL_DISCONNECT -> { disconnectOpenTunnel(); return START_STICKY }
             ACTION_OPEN_TUNNEL_FORGET -> { forgetOpenTunnel(); return START_STICKY }
             // Cold start with no activity bound (e.g. from BootReceiver): the activity normally
@@ -1453,6 +1455,16 @@ class StreamingService : LifecycleService() {
         lifecycleScope.launch(Dispatchers.IO) { startOpenTunnel(createIfNeeded = false) }
     }
 
+    /** Reconnect a live tunnel so a changed tunnel name/route takes effect immediately. */
+    fun reconnectOpenTunnel() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (!OpenTunnelConfig.isEnabled(this@StreamingService)) return@launch
+            if (!OpenTunnelController.status(this@StreamingService).connected) return@launch
+            stopOpenTunnel()
+            startOpenTunnel(createIfNeeded = false)
+        }
+    }
+
     /** Drop an active tunnel while keeping the registration files and preferences. */
     fun disconnectOpenTunnel() {
         lifecycleScope.launch(Dispatchers.IO) { stopOpenTunnel() }
@@ -1491,7 +1503,7 @@ class StreamingService : LifecycleService() {
         if (status.connected || status.busy) return
 
         val target = openTunnelTarget() ?: return
-        if (!OpenTunnelController.start(this, target)) {
+        if (!OpenTunnelController.start(this, target, OpenTunnelConfig.tunnelName(this))) {
             synchronized(openTunnelLock) {
                 openTunnelBridge?.stop()
                 openTunnelBridge = null
