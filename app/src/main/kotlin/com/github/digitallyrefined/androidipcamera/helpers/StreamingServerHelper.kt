@@ -116,9 +116,10 @@ internal fun viewOnlyAllowsRequest(httpMethod: String, uri: String): Boolean {
 
     if (httpMethod != "GET") return false
     if (uri == "/" || uri == "") return true
-    // Snapshot may carry a read-only ?camera=<id> selector.
+    // Snapshot may carry a read-only ?camera=<id> selector. The other allowed routes are
+    // matched by path, so query strings such as cache-busters are ignored rather than
+    // treated as control commands.
     if (path == "/video/snapshot") return true
-    if (uri.contains("?")) return false
     return path in VIEW_ONLY_ALLOWED_PATHS
 }
 
@@ -1001,32 +1002,6 @@ class StreamingServerHelper(
                 return
             }
 
-            if (uri.contains("?")) {
-                val params = parseQueryParams(uri)
-                val ts = params["ts"]?.toLongOrNull() ?: 0L // for ordering; 0 = none
-
-                // Support a single-shot reset command: ?resetCamera=<id>
-                val resetId = params["resetCamera"]
-                if (!resetId.isNullOrBlank()) {
-                    try {
-                        resetCameraPreferences(resetId)
-                    } catch (e: Exception) {
-                        onLog("Error resetting camera prefs for $resetId: ${e.message}")
-                    }
-                    writeFixedResponse(writer, outputStream, "200 OK", "text/plain", "OK")
-                    try { socket.close() } catch (_: Exception) {}
-                    return
-                }
-
-                params.forEach { (key, value) ->
-                    if (key == "ts") return@forEach
-                    onControlCommand(key, value, ts)
-                }
-                writeFixedResponse(writer, outputStream, "200 OK", "text/plain", "OK")
-                try { socket.close() } catch (_: Exception) {}
-                return
-            }
-
             if (path == "/audio" || path == "/audio/raw") {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     writeFixedResponse(
@@ -1256,12 +1231,43 @@ class StreamingServerHelper(
                 } finally {
                     removeClient(client)
                 }
-            } else {
-                writeFixedResponse(writer, outputStream, "404 Not Found", "text/plain", "Not Found\r\n")
-                try {
-                    socket.close()
-                } catch (_: Exception) {
+                return
+            }
+
+            // Query-parameter control commands. Dedicated routes above (streams, snapshot,
+            // audio, info, recordings, files, log and control endpoints) are matched by path
+            // first, so unknown parameters such as cache-busters never turn them into control
+            // commands that answer with plain-text OK.
+            if (uri.contains("?")) {
+                val params = parseQueryParams(uri)
+                val ts = params["ts"]?.toLongOrNull() ?: 0L // for ordering; 0 = none
+
+                // Support a single-shot reset command: ?resetCamera=<id>
+                val resetId = params["resetCamera"]
+                if (!resetId.isNullOrBlank()) {
+                    try {
+                        resetCameraPreferences(resetId)
+                    } catch (e: Exception) {
+                        onLog("Error resetting camera prefs for $resetId: ${e.message}")
+                    }
+                    writeFixedResponse(writer, outputStream, "200 OK", "text/plain", "OK")
+                    try { socket.close() } catch (_: Exception) {}
+                    return
                 }
+
+                params.forEach { (key, value) ->
+                    if (key == "ts") return@forEach
+                    onControlCommand(key, value, ts)
+                }
+                writeFixedResponse(writer, outputStream, "200 OK", "text/plain", "OK")
+                try { socket.close() } catch (_: Exception) {}
+                return
+            }
+
+            writeFixedResponse(writer, outputStream, "404 Not Found", "text/plain", "Not Found\r\n")
+            try {
+                socket.close()
+            } catch (_: Exception) {
             }
         } catch (e: Exception) {
             if (isTlsClientCertificateRejection(e)) {
