@@ -18,6 +18,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.hardware.Camera
 import android.hardware.camera2.CameraCharacteristics
@@ -4526,8 +4527,9 @@ class StreamingService : LifecycleService() {
         val angle = ((degrees % 360) + 360) % 360
         val scaling = scaleWidth > 0 && scaleHeight > 0
         val maskZones = PrivacyMaskState.active
+        val osdActive = osdRenderer.isActive()
         if (angle == 0 && !mirror && crop == null && sensorRotationDegrees == 0 && !scaling &&
-            maskZones.isEmpty()
+            maskZones.isEmpty() && !osdActive
         ) return jpeg
         return try {
             val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return jpeg
@@ -4614,7 +4616,26 @@ class StreamingService : LifecycleService() {
                         current = masked
                     }
                 }
-                if (current === decoded) return jpeg
+                // Burn the OSD into the final picture after the masks, like the MJPEG and H.264
+                // streams do, so a snapshot shows the same overlay as the live video.
+                var osdDrawn = false
+                if (osdActive) {
+                    val osd = osdRenderer.frame(current.width, current.height)
+                    if (osd != null) {
+                        if (!current.isMutable) {
+                            val mutable = current.copy(Bitmap.Config.ARGB_8888, true)
+                            if (mutable != null) {
+                                allocated.add(mutable)
+                                current = mutable
+                            }
+                        }
+                        if (current.isMutable) {
+                            Canvas(current).drawBitmap(osd.bitmap, osd.x.toFloat(), osd.y.toFloat(), null)
+                            osdDrawn = true
+                        }
+                    }
+                }
+                if (current === decoded && !osdDrawn) return jpeg
                 val out = ByteArrayOutputStream(jpeg.size)
                 try {
                     current.compress(Bitmap.CompressFormat.JPEG, 95, out)
