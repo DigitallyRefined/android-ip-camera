@@ -4,12 +4,15 @@ import android.content.Context
 import androidx.preference.PreferenceManager
 import com.github.digitallyrefined.androidipcamera.helpers.SecureStorage
 import java.net.URI
+import java.util.Locale
 
 /** Preferences and security rules shared by the service, main screen, and Settings. */
 object OpenTunnelConfig {
     const val PREF_ENABLED = "opentunnel_enabled"
     const val PREF_API_URL = "opentunnel_api_url"
     const val DEFAULT_API_URL = "https://opentunnel.xyz"
+    const val PREF_TUNNEL_NAME = "opentunnel_tunnel_name"
+    const val DEFAULT_TUNNEL_NAME = "@"
     const val PROFILE = "default"
 
     /** Set the first time the user taps the OpenTunnel hint on the main screen. */
@@ -30,6 +33,29 @@ object OpenTunnelConfig {
             .orEmpty()
         val candidate = raw.ifEmpty { DEFAULT_API_URL }
         return normalizeApiUrl(candidate) ?: DEFAULT_API_URL
+    }
+
+    /**
+     * OpenTunnel route name used in the public URL. An empty value means the root route ("@").
+     */
+    fun tunnelName(context: Context): String {
+        val raw = PreferenceManager.getDefaultSharedPreferences(context)
+            .getString(PREF_TUNNEL_NAME, DEFAULT_TUNNEL_NAME)
+            .orEmpty()
+        return normalizeTunnelName(raw) ?: DEFAULT_TUNNEL_NAME
+    }
+
+    /**
+     * Returns "@" for the root hostname or a valid lowercase route label. An empty
+     * value falls back to "@"; null means the label is invalid.
+     */
+    fun normalizeTunnelName(raw: String): String? {
+        val name = raw.trim().lowercase(Locale.ROOT)
+        if (name.isEmpty() || name == DEFAULT_TUNNEL_NAME) return DEFAULT_TUNNEL_NAME
+        if (name.length > 63) return null
+        if (!name.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return null
+        if (name.first() == '-' || name.last() == '-') return null
+        return name
     }
 
     /** Returns a normalized URL, or null when it is not a usable http(s) base URL. */

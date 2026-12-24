@@ -38,6 +38,7 @@ object OpenTunnelNative {
         filesDir: String,
         apiUrl: String,
         target: String,
+        name: String,
         profile: String
     ): Boolean
 

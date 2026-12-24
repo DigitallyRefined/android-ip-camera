@@ -10,6 +10,7 @@ data class OpenTunnelStatus(
     val stage: String? = null,
     val url: String? = null,
     val hostname: String? = null,
+    val route: String = OpenTunnelConfig.DEFAULT_TUNNEL_NAME,
     val profile: String = OpenTunnelConfig.PROFILE,
     val error: String? = null,
     val session: String? = null,
@@ -74,6 +75,8 @@ data class OpenTunnelStatus(
                     stage = objectValue.optString("stage").takeIf { it.isNotBlank() && it != "null" },
                     url = objectValue.optString("url").takeIf { it.isNotBlank() && it != "null" },
                     hostname = objectValue.optString("hostname").takeIf { it.isNotBlank() && it != "null" },
+                    route = objectValue.optString("route", OpenTunnelConfig.DEFAULT_TUNNEL_NAME)
+                        .takeIf { it.isNotBlank() && it != "null" } ?: OpenTunnelConfig.DEFAULT_TUNNEL_NAME,
                     profile = objectValue.optString("profile", OpenTunnelConfig.PROFILE),
                     error = objectValue.optString("error").takeIf { it.isNotBlank() && it != "null" },
                     session = objectValue.optString("session").takeIf { it.isNotBlank() && it != "null" },

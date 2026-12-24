@@ -77,6 +77,12 @@
             android:summary="@string/pref_opentunnel_server_summary"
             android:defaultValue="https://opentunnel.xyz"
             app:iconSpaceReserved="false" />
+        <com.github.digitallyrefined.androidipcamera.activities.SingleLineEditTextPreference
+            android:key="opentunnel_tunnel_name"
+            android:title="@string/pref_opentunnel_name"
+            android:summary="@string/pref_opentunnel_name_summary"
+            android:defaultValue="@string/pref_opentunnel_name_default"
+            app:iconSpaceReserved="false" />
         <Preference
             android:key="opentunnel_status"
             android:title="@string/pref_tunnel_status"
