@@ -26,9 +26,9 @@ internal class FrameRateLimiter(targetFps: Int) {
         }
         if (timestampNs < nextFrameNs) return false
 
-        do {
-            nextFrameNs += intervalNs
-        } while (nextFrameNs <= timestampNs)
+        // Jump straight to the first deadline after this frame in O(1) even after a long pause.
+        val missed = (timestampNs - nextFrameNs) / intervalNs + 1
+        nextFrameNs += missed * intervalNs
         return true
     }
 
