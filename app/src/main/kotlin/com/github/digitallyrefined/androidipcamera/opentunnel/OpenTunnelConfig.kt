@@ -12,7 +12,8 @@ object OpenTunnelConfig {
     const val PREF_API_URL = "opentunnel_api_url"
     const val DEFAULT_API_URL = "https://opentunnel.xyz"
     const val PREF_TUNNEL_NAME = "opentunnel_tunnel_name"
-    const val DEFAULT_TUNNEL_NAME = "@"
+    const val DEFAULT_TUNNEL_NAME = "ip-cam"
+    const val ROOT_TUNNEL_NAME = "@"
     const val PROFILE = "default"
 
     /** Set the first time the user taps the OpenTunnel hint on the main screen. */
@@ -51,7 +52,7 @@ object OpenTunnelConfig {
      */
     fun normalizeTunnelName(raw: String): String? {
         val name = raw.trim().lowercase(Locale.ROOT)
-        if (name.isEmpty() || name == DEFAULT_TUNNEL_NAME) return DEFAULT_TUNNEL_NAME
+        if (name.isEmpty() || name == ROOT_TUNNEL_NAME) return ROOT_TUNNEL_NAME
         if (name.length > 63) return null
         if (!name.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return null
         if (name.first() == '-' || name.last() == '-') return null

@@ -1038,7 +1038,7 @@ class SettingsActivity : AppCompatActivity() {
             getString(R.string.settings_registered_server_message)
 
         private fun openTunnelNameSummary(name: String): String =
-            if (name == OpenTunnelConfig.DEFAULT_TUNNEL_NAME) {
+            if (name == OpenTunnelConfig.ROOT_TUNNEL_NAME) {
                 getString(R.string.pref_opentunnel_name_summary)
             } else {
                 name
