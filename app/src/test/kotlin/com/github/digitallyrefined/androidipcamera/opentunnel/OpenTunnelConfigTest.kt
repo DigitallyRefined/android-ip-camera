@@ -22,6 +22,9 @@ class OpenTunnelConfigTest {
 
     @Test
     fun normalizesTunnelNames() {
+        assertEquals("ip-cam", OpenTunnelConfig.DEFAULT_TUNNEL_NAME)
+        assertEquals("@", OpenTunnelConfig.ROOT_TUNNEL_NAME)
+        assertEquals("ip-cam", OpenTunnelConfig.normalizeTunnelName("ip-cam"))
         assertEquals("@", OpenTunnelConfig.normalizeTunnelName(""))
         assertEquals("@", OpenTunnelConfig.normalizeTunnelName("   "))
         assertEquals("@", OpenTunnelConfig.normalizeTunnelName("@"))

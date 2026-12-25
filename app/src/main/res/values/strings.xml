@@ -90,7 +90,7 @@
     <string name="pref_opentunnel_enable">Enable OpenTunnel</string>
     <string name="pref_opentunnel_enable_summary">Allow remote access through an OpenTunnel server</string>
     <string name="pref_opentunnel_name">Tunnel Name</string>
-    <string name="pref_opentunnel_name_default" translatable="false">@</string>
+    <string name="pref_opentunnel_name_default" translatable="false">ip-cam</string>
     <string name="pref_opentunnel_name_summary">Custom lowercase label, or @ for the tunnel hostname; readable names are guessable</string>
     <string name="pref_opentunnel_server">OpenTunnel Server</string>
     <string name="pref_opentunnel_server_summary">Tunnel server URL (default: https://opentunnel.xyz)</string>
