@@ -175,12 +175,6 @@
             android:summary="@string/pref_start_on_boot_summary"
             android:defaultValue="false"
             app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat
-            android:key="keep_device_awake"
-            android:title="@string/pref_keep_awake"
-            android:summary="@string/pref_keep_awake_summary"
-            android:defaultValue="false"
-            app:iconSpaceReserved="false" />
         <Preference
             android:key="allow_full_screen_notifications"
             android:title="@string/pref_full_screen_notifications"

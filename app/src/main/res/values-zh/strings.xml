@@ -71,9 +71,6 @@
     <string name="pref_full_screen_notifications_summary">允许在后台更新后重新打开应用并恢复摄像头</string>
     <string name="pref_hide_sponsor">隐藏赞助按钮</string>
     <string name="pref_hide_sponsor_summary">我已捐赠支持</string>
-    <string name="pref_keep_awake">保持设备唤醒</string>
-    <string name="pref_keep_awake_summary">服务运行期间即使没有观看者也保持 CPU 和 Wi-Fi 唤醒（类似 termux-wake-lock）。会增加耗电</string>
-    <string name="pref_keep_awake_warning">注意：本应用未被排除在电池优化之外，Android 仍可能让手机休眠。请允许本应用不受限制地使用电池。</string>
     <string name="pref_language">显示语言</string>
     <string name="pref_language_category">语言</string>
     <string name="pref_language_summary">设置应用和网页控制面板的显示语言</string>

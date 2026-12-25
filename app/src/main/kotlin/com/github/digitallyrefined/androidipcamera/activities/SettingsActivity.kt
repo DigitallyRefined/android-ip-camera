@@ -26,9 +26,7 @@ import androidx.preference.PreferenceManager
 import com.github.digitallyrefined.androidipcamera.R
 import com.github.digitallyrefined.androidipcamera.RelaunchReceiver
 import com.github.digitallyrefined.androidipcamera.StreamingService
-import com.github.digitallyrefined.androidipcamera.helpers.BatteryOptimization
 import com.github.digitallyrefined.androidipcamera.helpers.InputValidator
-import com.github.digitallyrefined.androidipcamera.helpers.KeepAwake
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
 import com.github.digitallyrefined.androidipcamera.helpers.MotionMonitor
@@ -188,26 +186,6 @@ class SettingsActivity : AppCompatActivity() {
                     } else {
                         getString(R.string.pref_start_on_boot_summary)
                     }
-                }
-            }
-
-            // Doze ignores wake locks of apps that are not exempt from battery optimization, so
-            // warn while the option is on without the exemption and offer the settings page.
-            findPreference<androidx.preference.TwoStatePreference>(KeepAwake.PREF_ENABLED)?.apply {
-                summaryProvider = Preference.SummaryProvider<androidx.preference.TwoStatePreference> {
-                    val exempt = BatteryOptimization.isIgnoringBatteryOptimizations(requireContext())
-                    if (KeepAwake.needsBatteryExemption(it.isChecked, exempt)) {
-                        getString(R.string.pref_keep_awake_warning)
-                    } else {
-                        getString(R.string.pref_keep_awake_summary)
-                    }
-                }
-                setOnPreferenceChangeListener { _, newValue ->
-                    val exempt = BatteryOptimization.isIgnoringBatteryOptimizations(requireContext())
-                    if (KeepAwake.needsBatteryExemption(newValue == true, exempt)) {
-                        BatteryOptimization.openSettings(requireActivity())
-                    }
-                    true
                 }
             }
 
@@ -870,16 +848,7 @@ class SettingsActivity : AppCompatActivity() {
         override fun onResume() {
             super.onResume()
             refreshFullScreenNotificationPreference()
-            refreshKeepAwakeSummary()
             startOpenTunnelPolling()
-        }
-
-        /** Re-evaluate the battery-exemption warning after returning from the system settings. */
-        private fun refreshKeepAwakeSummary() {
-            findPreference<androidx.preference.TwoStatePreference>(KeepAwake.PREF_ENABLED)?.let {
-                // Reassigning the provider makes the preference redraw its summary.
-                it.summaryProvider = it.summaryProvider
-            }
         }
 
         private fun refreshFullScreenNotificationPreference() {

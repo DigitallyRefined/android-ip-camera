@@ -14,11 +14,4 @@ object KeepAwake {
 
     fun isEnabled(context: Context): Boolean =
         PreferenceManager.getDefaultSharedPreferences(context).getBoolean(PREF_ENABLED, false)
-
-    /**
-     * Doze ignores wake locks of apps that are not exempt from battery optimization, so the
-     * setting only fully works with the exemption.
-     */
-    fun needsBatteryExemption(enabled: Boolean, ignoringBatteryOptimizations: Boolean): Boolean =
-        enabled && !ignoringBatteryOptimizations
 }

@@ -71,9 +71,6 @@
     <string name="pref_full_screen_notifications_summary">允許在背景更新後重新開啟應用程式並恢復攝影機</string>
     <string name="pref_hide_sponsor">隱藏贊助按鈕</string>
     <string name="pref_hide_sponsor_summary">我已贊助</string>
-    <string name="pref_keep_awake">保持裝置喚醒</string>
-    <string name="pref_keep_awake_summary">服務執行期間即使沒有觀看者也保持 CPU 和 Wi-Fi 喚醒（類似 termux-wake-lock）。會增加耗電</string>
-    <string name="pref_keep_awake_warning">注意：本應用程式未排除在電池最佳化之外，Android 仍可能讓手機休眠。請允許本應用程式不受限制地使用電池。</string>
     <string name="pref_language">顯示語言</string>
     <string name="pref_language_category">語言</string>
     <string name="pref_language_summary">設定應用程式和網頁控制面板的顯示語言</string>
