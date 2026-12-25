@@ -5393,6 +5393,11 @@ class StreamingService : LifecycleService() {
                     applyEcoFps()
                 }
             }
+            // The preference listener takes or drops the wake and Wi-Fi locks.
+            "keep_awake" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(KeepAwake.PREF_ENABLED, next) }
+            }
             "overheat_pause_c" -> {
                 val threshold = OverheatProtection.parse(value) ?: return
                 prefs.edit { putString(OverheatProtection.PREF, threshold.toString()) }

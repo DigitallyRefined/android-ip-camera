@@ -666,6 +666,7 @@ Settings can be changed dynamically by passing query parameters in HTTP GET requ
   * `sound_classification=<true|false>` / `sound_confidence=<0..100>`: YAMNet labels on sound events (annotate-only).
   * `sound_model_download=true`: Download and verify the optional YAMNet model.
   * `eco_idle=<true|false>`: Drop to a low frame rate when unplugged, idle and thermally normal.
+  * `keep_awake=<true|false>`: **Keep device awake** (default false), like `termux-wake-lock`. Holds a partial wake lock and a high-performance Wi-Fi lock while the service runs, even with no viewer, so the phone does not sleep and the servers stay reachable. Uses more battery. Doze still ignores the lock unless the app is exempt from battery optimization; `/info.json` reports `settings.keepAwakeEnabled` and `settings.keepAwakeBatteryExempt`.
   * `ftp_enabled`, `ftp_host`, `ftp_port`, `ftp_user`, `ftp_password`, `ftp_remote_path`, `ftp_passive`, `ftp_tls`, `ftp_delete_after_upload`: Upload finished recordings to FTP/FTPS in the background with retries. The password is stored in encrypted preferences and never returned by `/info.json`.
   * `ftp_test=true`: Test the FTP connection and report the result in `/info.json` (`ftpStatus`, `ftpLastError`).
   * `motion_sensitivity=<1..10>`: Motion detector sensitivity.
