@@ -48,6 +48,7 @@ import com.github.digitallyrefined.androidipcamera.helpers.*
 import com.github.digitallyrefined.androidipcamera.opentunnel.LocalTlsBridge
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelConfig
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelController
+import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelMigration
 import com.github.digitallyrefined.androidipcamera.opentunnel.OpenTunnelStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -608,6 +609,7 @@ class StreamingService : LifecycleService() {
             "Service started (camera and microphone foreground access: ${if (whileInUseForegroundAllowed) "allowed" else "refused"})"
         )
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        OpenTunnelMigration.preserveRootRouteForExistingTunnels(this)
         // Earlier versions kept "camera2_unusable" forever after one CameraX start without frames, which
         // pinned capable phones to Camera1. Drop it so the next frame-needing start tests CameraX again.
         if (prefs.contains(CameraXFallback.LEGACY_PREF)) prefs.edit { remove(CameraXFallback.LEGACY_PREF) }
