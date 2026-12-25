@@ -409,8 +409,9 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Android can kill the long-running background service after several days of inactivity even
-     * while charging unless the app is exempt from battery optimization. Prompt once per launch
-     * until the user either disables it or chooses "Don't ask me again".
+     * while charging unless the app is exempt from battery optimization. Show the system prompt
+     * that grants unrestricted background battery usage directly, once per launch until the user
+     * either allows it or previously chose "Don't ask me again".
      */
     private fun maybePromptBatteryOptimization() {
         if (batteryOptimizationChecked || !allPermissionsGranted() || isFinishing || isDestroyed) {
@@ -420,24 +421,6 @@ class MainActivity : AppCompatActivity() {
         if (!BatteryOptimization.shouldPrompt(this)) {
             return
         }
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.battery_optimization_title)
-            .setMessage(R.string.battery_optimization_message)
-            .setPositiveButton(R.string.battery_optimization_disable) { _, _ ->
-                openBatteryOptimizationSettings()
-            }
-            .setNegativeButton(R.string.battery_optimization_dont_ask_again) { _, _ ->
-                BatteryOptimization.markDontAskAgain(this)
-            }
-            .create()
-        try {
-            dialog.show()
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not show battery optimization prompt", e)
-        }
-    }
-
-    private fun openBatteryOptimizationSettings() {
         BatteryOptimization.openSettings(this)
     }
 

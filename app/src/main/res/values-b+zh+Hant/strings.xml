@@ -6,10 +6,6 @@
         <item>简体中文</item>
         <item>繁體中文</item>
     </string-array>
-    <string name="battery_optimization_disable">關閉電池最佳化</string>
-    <string name="battery_optimization_dont_ask_again">不再詢問</string>
-    <string name="battery_optimization_message">手機閒置一段時間後，即使已接上電源，Android 也可能停止背景攝影機服務。請關閉此應用程式的電池最佳化，以便攝影機持續執行。</string>
-    <string name="battery_optimization_title">關閉電池最佳化？</string>
     <string name="black_screen_hint">黑畫面模式，滑動返回退出</string>
     <string name="could_not_share_url">無法分享 %1$s</string>
     <string name="exit_app">結束應用程式</string>
