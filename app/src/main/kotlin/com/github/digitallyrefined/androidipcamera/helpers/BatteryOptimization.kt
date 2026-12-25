@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
@@ -64,4 +65,23 @@ object BatteryOptimization {
 
     /** Last-resort fallback: the system list of apps that can ignore battery optimizations. */
     fun settingsIntent(): Intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+
+    /** Open the most specific battery settings page this device offers. [context] must be an Activity. */
+    fun openSettings(context: Context) {
+        val intents = listOf(
+            appBatteryUsageIntent(context),
+            appDetailsIntent(context),
+            settingsIntent(),
+        )
+        for ((index, intent) in intents.withIndex()) {
+            try {
+                context.startActivity(intent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not open battery settings fallback ${index + 1}", e)
+            }
+        }
+    }
+
+    private const val TAG = "BatteryOptimization"
 }

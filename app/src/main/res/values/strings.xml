@@ -76,6 +76,9 @@
     <string name="pref_full_screen_notifications_summary">Allow to reopen the app and restore the camera after a background update</string>
     <string name="pref_hide_sponsor">Hide Sponsor</string>
     <string name="pref_hide_sponsor_summary">I\'ve donated</string>
+    <string name="pref_keep_awake">Keep Device Awake</string>
+    <string name="pref_keep_awake_summary">Keep the CPU and Wi-Fi awake while the service runs, even with no viewer (like termux-wake-lock). Uses more battery</string>
+    <string name="pref_keep_awake_warning">Warning: this app is not exempt from battery optimization, so Android may still put the phone to sleep. Allow unrestricted battery usage for this app.</string>
     <string name="pref_language">Language</string>
     <string name="pref_language_category">Language</string>
     <string name="pref_language_summary">App and web control panel language</string>

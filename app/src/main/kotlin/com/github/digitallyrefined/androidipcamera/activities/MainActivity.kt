@@ -438,19 +438,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openBatteryOptimizationSettings() {
-        val intents = listOf(
-            BatteryOptimization.appBatteryUsageIntent(this),
-            BatteryOptimization.appDetailsIntent(this),
-            BatteryOptimization.settingsIntent(),
-        )
-        for ((index, intent) in intents.withIndex()) {
-            try {
-                startActivity(intent)
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not open battery settings fallback ${index + 1}", e)
-            }
-        }
+        BatteryOptimization.openSettings(this)
     }
 
     override fun onNewIntent(intent: Intent) {
