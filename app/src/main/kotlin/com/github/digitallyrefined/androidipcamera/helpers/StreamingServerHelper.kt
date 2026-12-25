@@ -1853,6 +1853,9 @@ class StreamingServerHelper(
         val ecoIdleEnabled: Boolean,
         val ecoIdleActive: Boolean,
         val ecoIdleFps: Int,
+        /** "Keep device awake" (wake + Wi-Fi lock while idle) and whether Doze may still ignore it. */
+        val keepAwakeEnabled: Boolean,
+        val keepAwakeBatteryExempt: Boolean,
         /** FTP upload settings and last status. The password is never serialized. */
         val ftpEnabled: Boolean,
         val ftpHost: String,
@@ -2103,6 +2106,8 @@ class StreamingServerHelper(
                 put("ecoIdleEnabled", settings.ecoIdleEnabled)
                 put("ecoIdleActive", settings.ecoIdleActive)
                 put("ecoIdleFps", settings.ecoIdleFps)
+                put("keepAwakeEnabled", settings.keepAwakeEnabled)
+                put("keepAwakeBatteryExempt", settings.keepAwakeBatteryExempt)
                 put("ftpEnabled", settings.ftpEnabled)
                 put("ftpHost", settings.ftpHost)
                 put("ftpPort", settings.ftpPort)
@@ -2496,6 +2501,8 @@ class StreamingServerHelper(
             ecoIdleActive = EcoIdleState.active,
             ecoIdleFps = EcoIdleState.effectiveFps.takeIf { it > 0 }
                 ?: (prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30),
+            keepAwakeEnabled = prefs.getBoolean(KeepAwake.PREF_ENABLED, false),
+            keepAwakeBatteryExempt = BatteryOptimization.isIgnoringBatteryOptimizations(context),
             ftpEnabled = FtpSettings.read(prefs).enabled,
             ftpHost = FtpSettings.read(prefs).host,
             ftpPort = FtpSettings.read(prefs).port,

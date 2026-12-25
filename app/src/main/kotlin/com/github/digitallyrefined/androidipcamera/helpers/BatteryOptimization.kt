@@ -1,9 +1,11 @@
 package com.github.digitallyrefined.androidipcamera.helpers
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
@@ -64,4 +66,36 @@ object BatteryOptimization {
 
     /** Last-resort fallback: the system list of apps that can ignore battery optimizations. */
     fun settingsIntent(): Intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+
+    /**
+     * System prompt to allow unrestricted background battery usage. Requires
+     * `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` in the manifest, and grants the exemption directly
+     * instead of opening a settings page the user has to navigate.
+     */
+    @SuppressLint("BatteryLife") // This is a 24/7 camera app; the exemption is its core use case.
+    fun requestExemptionIntent(context: Context): Intent =
+        Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            "package:${context.packageName}".toUri(),
+        )
+
+    /** Open the most specific battery settings page this device offers. [context] must be an Activity. */
+    fun openSettings(context: Context) {
+        val intents = listOf(
+            requestExemptionIntent(context),
+            appBatteryUsageIntent(context),
+            appDetailsIntent(context),
+            settingsIntent(),
+        )
+        for ((index, intent) in intents.withIndex()) {
+            try {
+                context.startActivity(intent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not open battery settings fallback ${index + 1}", e)
+            }
+        }
+    }
+
+    private const val TAG = "BatteryOptimization"
 }

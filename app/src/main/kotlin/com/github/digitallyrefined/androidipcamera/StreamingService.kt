@@ -263,6 +263,9 @@ class StreamingService : LifecycleService() {
      * the creation, the held check, the change and its log line must be one step for the log to match.
      */
     private val wakeLockStateLock = Any()
+    /** "Keep device awake" locks, held for the whole service lifetime while the setting is on. */
+    private var keepAwakeWakeLock: PowerManager.WakeLock? = null
+    private var keepAwakeWifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
     @Volatile private var frontFacing = false             // false = back camera (read across threads)
     @Volatile private var selectedCameraId: String? = null
@@ -374,6 +377,7 @@ class StreamingService : LifecycleService() {
             key == RecordingsHelper.PREF_RECORDING_STORAGE_URI) {
             lifecycleScope.launch(Dispatchers.IO) { purgeExpiredRecordings() }
         }
+        if (key == KeepAwake.PREF_ENABLED) applyKeepAwake()
     }
 
     var onClientConnected: (() -> Unit)? = null
@@ -694,6 +698,7 @@ class StreamingService : LifecycleService() {
             startNotificationChannelCheckFallback()
         }
         startRecordingRetention()
+        applyKeepAwake()
     }
 
     // ---------------- recording retention (auto-purge) ----------------
@@ -782,6 +787,7 @@ class StreamingService : LifecycleService() {
         stopOnvif()
         stopOpenTunnel()
         releaseStreamingWakeLock()
+        releaseKeepAwake()
         // Closing the listener here must be synchronous: lifecycleScope is already cancelled by
         // the time onDestroy() returns, so launching into it never ran. Leaving the accept loop
         // alive also kept the port bound in a process that Android may keep around after the
@@ -1869,6 +1875,60 @@ class StreamingService : LifecycleService() {
                     recordLog(AppLogSource.SERVICE, "Streaming wake lock released; Android may now suspend or freeze the app")
                 }
             }
+        }
+    }
+
+    /** Take or drop the "Keep device awake" locks to match the setting. Main thread. */
+    private fun applyKeepAwake() {
+        if (KeepAwake.isEnabled(this)) acquireKeepAwake() else releaseKeepAwake()
+    }
+
+    // Held until the setting is turned off or the service stops, like termux-wake-lock.
+    @SuppressLint("WakelockTimeout")
+    private fun acquireKeepAwake() {
+        synchronized(wakeLockStateLock) {
+            if (keepAwakeWakeLock?.isHeld != true) {
+                try {
+                    val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    keepAwakeWakeLock = powerManager
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:keep-awake")
+                        .apply { setReferenceCounted(false); acquire() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "keep-awake wake lock: ${e.message}")
+                }
+            }
+            if (keepAwakeWifiLock?.isHeld != true) {
+                try {
+                    val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE)
+                        as android.net.wifi.WifiManager
+                    // FULL_LOW_LATENCY only applies while the screen is on and the app is in the
+                    // foreground; a screen-off camera needs HIGH_PERF to keep Wi-Fi power save off.
+                    @Suppress("DEPRECATION")
+                    val mode = android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    keepAwakeWifiLock = wifiManager.createWifiLock(mode, "$packageName:keep-awake")
+                        .apply { setReferenceCounted(false); acquire() }
+                } catch (e: Exception) {
+                    Log.w(TAG, "keep-awake Wi-Fi lock: ${e.message}")
+                }
+            }
+            val exempt = BatteryOptimization.isIgnoringBatteryOptimizations(this)
+            recordLog(
+                AppLogSource.SERVICE,
+                "Keep device awake on: wake lock ${if (keepAwakeWakeLock?.isHeld == true) "held" else "missing"}, " +
+                    "Wi-Fi lock ${if (keepAwakeWifiLock?.isHeld == true) "held" else "missing"}" +
+                    if (exempt) "" else "; not exempt from battery optimization, so Doze may ignore it",
+            )
+        }
+    }
+
+    private fun releaseKeepAwake() {
+        synchronized(wakeLockStateLock) {
+            val wasHeld = keepAwakeWakeLock?.isHeld == true || keepAwakeWifiLock?.isHeld == true
+            try { keepAwakeWakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
+            try { keepAwakeWifiLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
+            keepAwakeWakeLock = null
+            keepAwakeWifiLock = null
+            if (wasHeld) recordLog(AppLogSource.SERVICE, "Keep device awake off: wake and Wi-Fi locks released")
         }
     }
 
@@ -5332,6 +5392,11 @@ class StreamingService : LifecycleService() {
                     EcoIdleState.active = false
                     applyEcoFps()
                 }
+            }
+            // The preference listener takes or drops the wake and Wi-Fi locks.
+            "keep_awake" -> {
+                val next = CameraOsd.parseBoolean(value) ?: return
+                prefs.edit { putBoolean(KeepAwake.PREF_ENABLED, next) }
             }
             "overheat_pause_c" -> {
                 val threshold = OverheatProtection.parse(value) ?: return

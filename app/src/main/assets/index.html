@@ -1261,6 +1261,18 @@
             </label>
             <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.ecoIdleHint"></div>
 
+            <label style="margin:18px 0 6px;">
+              <input type="checkbox" id="keepAwakeCheckbox"
+                onchange="setKeepAwakeEnabled(this.checked)"
+                style="margin:0;vertical-align:middle;">
+              <span style="vertical-align:middle;" data-i18n="stream.keepAwake"></span>
+            </label>
+            <div class="hint" style="margin:0 0 0; font-size:12px; color:#ccc" data-i18n="stream.keepAwakeHint"></div>
+            <div id="keepAwakeWarning" class="heat-warning" role="status" style="display:none;">
+              <strong data-i18n="stream.keepAwakeWarningTitle"></strong>
+              <span data-i18n="stream.keepAwakeWarningBody"></span>
+            </div>
+
             <details id="streamingScheduleSection" class="advanced-stream" style="margin-top:18px;">
               <summary data-i18n="stream.schedule"></summary>
               <label style="margin:0 0 12px;">
@@ -1943,6 +1955,8 @@
     let notifyOnMotion = false;
     let lastRecordingStatus = null;
     let ecoIdleEnabled = false;
+    let keepAwakeEnabled = false;
+    let keepAwakeBatteryExempt = true;
     // When the burned-in OSD is active, the HTML status badge would duplicate the same values.
     let osdEnabled = false;
     let statusOverlayReady = false;
@@ -4289,7 +4303,7 @@
       'night_', 'auto_night_', 'osd_', 'stream_', 'onvif_',
     ];
     const GLOBAL_CONTROL_PARAMS = new Set([
-      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'fps_min',
+      'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'fps_min', 'keep_awake',
       'notify_on_motion', 'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
     ]);
 
@@ -4917,6 +4931,34 @@
         const box = getElById('ecoIdleCheckbox');
         if (box) box.checked = ecoIdleEnabled;
       }
+    }
+
+    function updateKeepAwakeWarning() {
+      // Doze ignores wake locks of apps that are not exempt from battery optimization; the
+      // exemption can only be granted on the phone.
+      const warning = getElById('keepAwakeWarning');
+      if (warning) warning.style.display = (keepAwakeEnabled && !keepAwakeBatteryExempt) ? '' : 'none';
+    }
+
+    function applyKeepAwakeSettings(settings) {
+      if (!settings) return;
+      if (settings.keepAwakeEnabled !== undefined) {
+        keepAwakeEnabled = !!settings.keepAwakeEnabled;
+        const box = getElById('keepAwakeCheckbox');
+        if (box) box.checked = keepAwakeEnabled;
+      }
+      if (settings.keepAwakeBatteryExempt !== undefined) {
+        keepAwakeBatteryExempt = !!settings.keepAwakeBatteryExempt;
+      }
+      updateKeepAwakeWarning();
+    }
+
+    function setKeepAwakeEnabled(enabled) {
+      keepAwakeEnabled = !!enabled;
+      const box = getElById('keepAwakeCheckbox');
+      if (box) box.checked = keepAwakeEnabled;
+      updateKeepAwakeWarning();
+      sendControl('keep_awake', keepAwakeEnabled ? 'true' : 'false');
     }
 
     function setEcoIdleEnabled(enabled) {
@@ -6241,6 +6283,7 @@
       applyMlSettings(settings);
       applySoundSettings(settings);
       applyEcoIdleSettings(settings);
+      applyKeepAwakeSettings(settings);
       applyRecordingAudioSettings(settings);
       applyFtpSettings(settings);
       applyScheduledSettings(settings);
@@ -6392,6 +6435,7 @@
       applyMlSettings(data.settings);
       applySoundSettings(data.settings);
       applyEcoIdleSettings(data.settings);
+      applyKeepAwakeSettings(data.settings);
       applyRecordingAudioSettings(data.settings);
       applyFtpSettings(data.settings);
       applyScheduledSettings(data.settings);
