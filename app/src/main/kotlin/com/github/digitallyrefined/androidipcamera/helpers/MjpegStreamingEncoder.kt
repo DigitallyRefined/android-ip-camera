@@ -62,20 +62,31 @@ class MjpegStreamingEncoder(
         return null
     }
 
-    private var lastFrameTime = 0L
+    private val frameRateLimiter = FrameRateLimiter(30)
     private var captureRunning = false
+
+    private fun effectiveStreamFps(): Int {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
+        val eco = EcoIdleState.effectiveFps
+        return (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
+    }
+
+    /**
+     * Deadline-based pacing that keeps fractional frame intervals instead of resetting to the last
+     * accepted callback. A 30 FPS cap with a ~33.35 ms camera cadence must not drop alternating
+     * frames just because 1000 / 30 truncates to 33 ms or because a callback jitters early.
+     */
+    private fun allowFrame(fps: Int, timestampNs: Long): Boolean = synchronized(frameRateLimiter) {
+        frameRateLimiter.setTargetFps(fps)
+        frameRateLimiter.shouldEmit(timestampNs)
+    }
 
     override fun processFrame(image: ImageProxy) {
         try {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
-            val eco = EcoIdleState.effectiveFps
-            val fpsCoerced = (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
-            val delay = try { 1000L / fpsCoerced } catch (_: Exception) { 33L }
-            val currentTime = System.currentTimeMillis()
-
-            if (currentTime - lastFrameTime < delay) return
-            lastFrameTime = currentTime
+            val fpsCoerced = effectiveStreamFps()
+            val timestampNs = image.imageInfo.timestamp.takeIf { it > 0L } ?: System.nanoTime()
+            if (!allowFrame(fpsCoerced, timestampNs)) return
 
             val nv21 = convertYUV420toNV21(image, nv21Buffer, nv21RowBuffer).also {
                 nv21Buffer = it
@@ -104,14 +115,8 @@ class MjpegStreamingEncoder(
     fun processNv21Frame(nv21: ByteArray, width: Int, height: Int) {
         if (!hasClients()) return
         try {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            val userFps = prefs.getString("stream_fps", "30")?.toIntOrNull() ?: 30
-            val eco = EcoIdleState.effectiveFps
-            val fpsCoerced = (if (eco in 1 until userFps) eco else userFps).coerceIn(1, 60)
-            val delay = try { 1000L / fpsCoerced } catch (_: Exception) { 33L }
-            val currentTime = System.currentTimeMillis()
-            if (currentTime - lastFrameTime < delay) return
-            lastFrameTime = currentTime
+            val fpsCoerced = effectiveStreamFps()
+            if (!allowFrame(fpsCoerced, System.nanoTime())) return
 
             // Grayscale is a YUV-domain operation here: keep every Y sample, neutralise U/V.
             if (NightMode.effectiveGrayscale(context)) {
@@ -254,10 +259,12 @@ class MjpegStreamingEncoder(
 
     override fun start() {
         captureRunning = true
+        synchronized(frameRateLimiter) { frameRateLimiter.reset() }
     }
 
     override fun stop() {
         captureRunning = false
+        synchronized(frameRateLimiter) { frameRateLimiter.reset() }
         invalidatePendingWrites()
     }
 
