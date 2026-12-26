@@ -1871,8 +1871,14 @@ class StreamingService : LifecycleService() {
             streamingWakeLock?.let {
                 if (it.isHeld) {
                     it.release()
-                    // From here Android may freeze the app; a later Pause line shows whether it did.
-                    recordLog(AppLogSource.SERVICE, "Streaming wake lock released; Android may now suspend or freeze the app")
+                    // Without "Keep device awake" Android may freeze the app from here; a later
+                    // Pause line shows whether it did. With it, its own lock keeps the CPU awake.
+                    val message = if (keepAwakeWakeLock?.isHeld == true) {
+                        "Streaming wake lock released; Keep device awake still holds the device awake"
+                    } else {
+                        "Streaming wake lock released; Android may now suspend or freeze the app"
+                    }
+                    recordLog(AppLogSource.SERVICE, message)
                 }
             }
         }
