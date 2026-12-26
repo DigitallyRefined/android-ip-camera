@@ -15,9 +15,12 @@ The same window covers every package, including the Gradle wrapper. It is set
 to 12 days to allow for Dependabot's five-day cooldown plus up to seven days
 before its next weekly run.
 
-The script also enforces alphabetical key order in the Android string
-resources and the web control panel JSON strings, so translation files stay
-easy to diff and merge. Pass ``--translations-only`` to run only that check.
+The script also validates the Android string resources and the web control panel
+JSON strings: every language must have the matching Android and web files, every
+translation must contain all keys from the English file (except Android strings
+marked ``translatable="false"``), and keys must stay in alphabetical order so
+translation files remain easy to diff and merge. Pass ``--translations-only`` to
+run only those checks.
 """
 
 import datetime
@@ -50,10 +53,10 @@ VERSION_MESSAGE = re.compile(
     r"is available: (?P<new>\S+)$"
 )
 TRANSLATION_JSON_GLOB = "app/src/main/assets/ui/strings*.json"
-TRANSLATION_XML_GLOBS = (
-    "app/src/main/res/values/strings.xml",
-    "app/src/main/res/values-*/strings.xml",
-)
+TRANSLATION_ENGLISH_JSON = "app/src/main/assets/ui/strings.en.json"
+TRANSLATION_XML_BASE = "app/src/main/res/values/strings.xml"
+TRANSLATION_XML_GLOB = "app/src/main/res/values-*/strings.xml"
+TRANSLATION_LOCALES_CONFIG = "app/src/main/res/xml/locales_config.xml"
 # Metadata keys are kept first, outside the alphabetical translation entries.
 TRANSLATION_METADATA_KEYS = frozenset(("language",))
 
@@ -68,46 +71,242 @@ def _first_sort_problem(keys: list[str]) -> str | None:
     return "keys are not sorted"
 
 
-def _json_translation_issues(path: str) -> list[str]:
+def _canonical_language_tag(tag: str) -> str:
+    tag = tag.strip()
+    if not tag:
+        return ""
+    # Android BCP 47 resource qualifiers use ``b+lang+Script`` while legacy
+    # qualifiers encode regions as ``-rXX``.
+    if tag.startswith("b+"):
+        tag = tag[2:].replace("+", "-")
+    else:
+        parts = []
+        for index, part in enumerate(tag.split("-")):
+            if (
+                index > 0
+                and len(part) == 3
+                and part[0] == "r"
+                and part[1:].isalpha()
+            ):
+                parts.append(part[1:])
+            else:
+                parts.append(part)
+        tag = "-".join(parts)
+
+    normalized = []
+    for index, part in enumerate(tag.split("-")):
+        if index == 0:
+            normalized.append(part.lower())
+        elif len(part) == 4 and part.isalpha():
+            normalized.append(part.title())
+        elif (len(part) == 2 and part.isalpha()) or (
+            len(part) == 3 and part.isdigit()
+        ):
+            normalized.append(part.upper())
+        else:
+            normalized.append(part)
+    tag = "-".join(normalized)
+
+    # Android's bare ``zh`` resources and web file serve Simplified Chinese,
+    # matching the ``zh-Hans`` entry in the language selector and locale config.
+    if tag == "zh":
+        tag = "zh-Hans"
+    return tag
+
+
+def _json_file_language(path: str) -> str:
+    name = os.path.basename(path)
+    prefix = "strings."
+    suffix = ".json"
+    if not (name.startswith(prefix) and name.endswith(suffix)):
+        return ""
+    return _canonical_language_tag(name[len(prefix) : -len(suffix)])
+
+
+def _xml_file_language(path: str) -> str:
+    directory = os.path.basename(os.path.dirname(path))
+    if directory == "values":
+        return "en"
+    if directory.startswith("values-"):
+        return _canonical_language_tag(directory[len("values-") :])
+    return ""
+
+
+def _json_translation_issues(
+    path: str, english_keys: set[str] | None = None
+) -> tuple[dict | None, list[str]]:
     try:
         with open(path, encoding="utf-8") as file:
             data = json.load(file)
     except (OSError, ValueError) as error:
-        return [f"{path}: could not read JSON: {error}"]
+        return None, [f"{path}: could not read JSON: {error}"]
 
     if not isinstance(data, dict):
-        return [f"{path}: expected a JSON object"]
+        return None, [f"{path}: expected a JSON object"]
 
+    issues = []
     keys = list(data)
     if "language" in keys and keys[0] != "language":
-        return [f'{path}: "language" must be the first key']
+        issues.append(f'{path}: "language" must be the first key')
     entries = [key for key in keys if key not in TRANSLATION_METADATA_KEYS]
     problem = _first_sort_problem(entries)
     if problem:
-        return [f"{path}: translation keys are not sorted ({problem})"]
-    return []
+        issues.append(f"{path}: translation keys are not sorted ({problem})")
+
+    if english_keys is not None:
+        actual = set(data)
+        missing = sorted(english_keys - actual)
+        extra = sorted(actual - english_keys)
+        if missing:
+            issues.append(
+                f"{path}: missing translation key(s) from English: "
+                f"{', '.join(missing)}"
+            )
+        if extra:
+            issues.append(
+                f"{path}: translation key(s) not present in English: "
+                f"{', '.join(extra)}"
+            )
+    return data, issues
 
 
-def _xml_translation_issues(path: str) -> list[str]:
+def _xml_entries(path: str) -> tuple[list[tuple[str, str | None]] | None, list[str]]:
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError) as error:
-        return [f"{path}: could not read XML: {error}"]
+        return None, [f"{path}: could not read XML: {error}"]
 
-    names = [element.get("name") for element in root if element.get("name")]
-    problem = _first_sort_problem([name for name in names if name])
-    if problem:
-        return [f"{path}: translation keys are not sorted ({problem})"]
-    return []
+    entries = []
+    for element in root:
+        name = element.get("name")
+        if name:
+            entries.append((name, element.get("translatable")))
+    return entries, []
 
 
-def _translation_sort_issues() -> list[str]:
+def _xml_translation_issues(
+    path: str,
+    entries: list[tuple[str, str | None]],
+    english_all_keys: set[str] | None = None,
+    english_required_keys: set[str] | None = None,
+) -> list[str]:
     issues = []
+    names = [name for name, _ in entries]
+    problem = _first_sort_problem(names)
+    if problem:
+        issues.append(f"{path}: translation keys are not sorted ({problem})")
+
+    if english_all_keys is not None and english_required_keys is not None:
+        actual = set(names)
+        missing = sorted(english_required_keys - actual)
+        extra = sorted(actual - english_all_keys)
+        if missing:
+            issues.append(
+                f"{path}: missing translation key(s) from English: "
+                f"{', '.join(missing)}"
+            )
+        if extra:
+            issues.append(
+                f"{path}: translation key(s) not present in English: "
+                f"{', '.join(extra)}"
+            )
+    return issues
+
+
+def _declared_languages() -> set[str]:
+    tags = set()
+    try:
+        root = ET.parse(TRANSLATION_LOCALES_CONFIG).getroot()
+        for element in root:
+            for key, value in element.attrib.items():
+                if key == "name" or key.endswith("}name"):
+                    tags.add(value)
+    except (OSError, ET.ParseError):
+        pass
+
+    try:
+        root = ET.parse(TRANSLATION_XML_BASE).getroot()
+        for array in root.findall("string-array"):
+            if array.get("name") != "app_language_values":
+                continue
+            for item in array.findall("item"):
+                if item.text and item.text.strip():
+                    tags.add(item.text.strip())
+    except (OSError, ET.ParseError):
+        pass
+
+    return {_canonical_language_tag(tag) for tag in tags if tag.strip()}
+
+
+def _translation_issues() -> list[str]:
+    issues = []
+
+    english_json, english_json_issues = _json_translation_issues(
+        TRANSLATION_ENGLISH_JSON
+    )
+    issues.extend(english_json_issues)
+    english_json_keys = set(english_json) if english_json is not None else None
+
+    json_languages: dict[str, list[str]] = {}
     for path in sorted(glob.glob(TRANSLATION_JSON_GLOB)):
-        issues.extend(_json_translation_issues(path))
-    for pattern in TRANSLATION_XML_GLOBS:
-        for path in sorted(glob.glob(pattern)):
-            issues.extend(_xml_translation_issues(path))
+        is_english = os.path.abspath(path) == os.path.abspath(
+            TRANSLATION_ENGLISH_JSON
+        )
+        if not is_english:
+            _, file_issues = _json_translation_issues(path, english_json_keys)
+            issues.extend(file_issues)
+        language = _json_file_language(path)
+        if language:
+            json_languages.setdefault(language, []).append(path)
+
+    base_entries, base_issues = _xml_entries(TRANSLATION_XML_BASE)
+    issues.extend(base_issues)
+    english_all_keys = None
+    english_required_keys = None
+    if base_entries is not None:
+        issues.extend(_xml_translation_issues(TRANSLATION_XML_BASE, base_entries))
+        english_all_keys = {name for name, _ in base_entries}
+        english_required_keys = {
+            name
+            for name, translatable in base_entries
+            if (translatable or "").lower() != "false"
+        }
+
+    xml_languages: dict[str, list[str]] = {}
+    if os.path.exists(TRANSLATION_XML_BASE) or base_entries is not None:
+        xml_languages.setdefault("en", []).append(TRANSLATION_XML_BASE)
+    for path in sorted(glob.glob(TRANSLATION_XML_GLOB)):
+        entries, file_issues = _xml_entries(path)
+        issues.extend(file_issues)
+        if entries is not None:
+            issues.extend(
+                _xml_translation_issues(
+                    path,
+                    entries,
+                    english_all_keys,
+                    english_required_keys,
+                )
+            )
+        language = _xml_file_language(path)
+        if language:
+            xml_languages.setdefault(language, []).append(path)
+
+    languages = (
+        _declared_languages() | set(json_languages) | set(xml_languages)
+    )
+    languages.discard("")
+    for language in sorted(languages):
+        if language not in json_languages:
+            issues.append(
+                f"missing web translation file for language {language!r}: "
+                "expected app/src/main/assets/ui/strings.<language>.json"
+            )
+        if language not in xml_languages:
+            issues.append(
+                f"missing Android translation file for language {language!r}: "
+                "expected app/src/main/res/values-<qualifier>/strings.xml"
+            )
+
     return issues
 
 
@@ -245,13 +444,13 @@ def _is_within_cooldown(issue, cooldown_days: float, now) -> bool:
 
 def main() -> int:
     if "--translations-only" in sys.argv[1:]:
-        issues = _translation_sort_issues()
+        issues = _translation_issues()
         if issues:
-            print(f"{len(issues)} translation key order issue(s) found:", file=sys.stderr)
+            print(f"{len(issues)} translation issue(s) found:", file=sys.stderr)
             for issue in issues:
                 print(f"  {issue}", file=sys.stderr)
             return 1
-        print("Translation keys are sorted.")
+        print("Translations are valid: all files exist, all keys are present, and keys are sorted.")
         return 0
 
     cooldown_days = _cooldown_days(
@@ -286,7 +485,7 @@ def main() -> int:
                 f"{issue.get('message')}{where}"
             )
 
-    issues.extend(_translation_sort_issues())
+    issues.extend(_translation_issues())
 
     if issues:
         print(f"{len(issues)} lint issue(s) found:", file=sys.stderr)
