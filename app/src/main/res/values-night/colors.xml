@@ -10,4 +10,7 @@
     <color name="ui_overlay_fill">#B3111827</color>
     <color name="ui_overlay_stroke">#33FFFFFF</color>
     <color name="ui_overlay_ripple">#40FFFFFF</color>
+    <color name="ui_warning_background">#3B2200</color>
+    <color name="ui_warning_border">#B45309</color>
+    <color name="ui_warning_text">#FFD9A0</color>
 </resources>

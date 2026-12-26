@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
+    <Preference
+        android:key="battery_optimization_warning"
+        android:title="@string/pref_battery_optimization_warning_title"
+        android:summary="@string/pref_battery_optimization_warning_summary"
+        android:layout="@layout/preference_battery_optimization_warning"
+        android:persistent="false"
+        app:iconSpaceReserved="false" />
+
     <PreferenceCategory
         android:title="@string/pref_language_category"
         app:iconSpaceReserved="false">

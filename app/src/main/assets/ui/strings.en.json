@@ -6,6 +6,7 @@
   "autoNight.cameraAeOnDemand": "Camera AE + always torch needs On demand.",
   "autoNight.gpsPermission": "GPS night mode needs location permission. A notification will open the app on the phone so you can allow it.",
   "autoNight.noLux": "No ambient light sensor; use GPS instead.",
+  "banner.batteryOptimization": "Android may stop this app as battery optimizations are enabled. See app settings.",
   "camera.autoGrayscale": "Auto grayscale",
   "camera.autoGrayscaleHint": "Follows the trigger's light/dark state independently of Night-sight mode; paused while the torch is on.",
   "camera.autoNight": "Automatic night mode",

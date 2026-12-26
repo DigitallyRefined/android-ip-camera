@@ -6,6 +6,7 @@
   "autoNight.cameraAeOnDemand": "相机 AE + 常亮手电筒需要处于“按需开启”模式。",
   "autoNight.gpsPermission": "GPS 自动夜视需要位置权限。手机上将显示通知，点击后会打开应用并请求授权。",
   "autoNight.noLux": "设备无环境光传感器，请改用 GPS 模式。",
+  "banner.batteryOptimization": "电池优化已开启，Android 可能会停止此应用。请查看应用设置。",
   "camera.autoGrayscale": "自动黑白画面",
   "camera.autoGrayscaleHint": "独立于夜景模式，跟随触发器的明暗状态自动切换；手电筒开启时暂停。",
   "camera.autoNight": "自动夜视模式",

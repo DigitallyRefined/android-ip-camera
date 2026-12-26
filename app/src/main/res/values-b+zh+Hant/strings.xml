@@ -49,6 +49,8 @@
     <string name="permissions_required_message">攝影機服務需要攝影機和通知權限才能正常運作，請在系統應用程式設定中開啟。</string>
     <string name="permissions_required_title">需要權限</string>
     <string name="pref_auth_category">身分驗證</string>
+    <string name="pref_battery_optimization_warning_summary">Android 可能會停止此應用程式。點選以停用電池最佳化。</string>
+    <string name="pref_battery_optimization_warning_title">電池最佳化已開啟</string>
     <string name="pref_certificate_category">憑證設定</string>
     <string name="pref_certificate_password">憑證密碼</string>
     <string name="pref_certificate_password_summary">TLS 憑證的選用密碼</string>
