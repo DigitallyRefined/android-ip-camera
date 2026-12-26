@@ -40,6 +40,14 @@ jobs:
           elif [[ "$EVENT_NAME" == "push" && "$PUSH_BEFORE_SHA" =~ ^[0-9a-f]{40}$ && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
             base="$PUSH_BEFORE_SHA"
             head="$SHA"
+            # A force push can make the previous tip unreachable from the new
+            # commit, so it may not be present in the checkout. Build everything
+            # rather than failing the change check.
+            if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              echo "Previous tip $base is not available; treating it as an app change."
+              echo "app=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           else
             # Manual runs have no base to compare against, so always build.
             echo "app=true" >> "$GITHUB_OUTPUT"

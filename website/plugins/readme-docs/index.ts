@@ -229,10 +229,47 @@ export type ReadmeDocsPluginOptions = {
   sidebarFile?: string;
 };
 
+const HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+};
+
+/** Decode HTML character references that appear in raw README markup. */
+function decodeHtmlEntities(value: string): string {
+  return value.replace(
+    /&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,
+    (entity, code: string) => {
+      if (code[0] === '#') {
+        const isHex = code[1]?.toLowerCase() === 'x';
+        const point = Number.parseInt(
+          code.slice(isHex ? 2 : 1),
+          isHex ? 16 : 10,
+        );
+        if (
+          !Number.isFinite(point) ||
+          point < 0 ||
+          point > 0x10ffff ||
+          // Keep angle brackets encoded so decoded headings stay plain text.
+          point === 0x3c ||
+          point === 0x3e ||
+          // Avoid producing lone UTF-16 surrogates.
+          (point >= 0xd800 && point <= 0xdfff)
+        ) {
+          return entity;
+        }
+        return String.fromCodePoint(point);
+      }
+      return HTML_ENTITIES[code.toLowerCase()] ?? entity;
+    },
+  );
+}
+
 /** Remove leading emoji/decorative characters from a README heading. */
 function normalizeHeading(rawHeading: string): string {
-  return String(rawHeading)
-    .replace(/<[^>]+>/g, '')
+  // Strip markup before decoding entities so encoded tags are never revived.
+  return decodeHtmlEntities(String(rawHeading).replace(/<[^>]+>/g, ''))
     .replace(/^[^\p{L}\p{N}]+/u, '')
     .replace(/\s+/g, ' ')
     .trim();
