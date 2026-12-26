@@ -69,6 +69,8 @@ class CameraXCapture(
      *  [requestedFps] (the previous behaviour). A lower floor lets the driver lengthen the
      *  exposure in a dark scene instead of holding a fixed 1/[requestedFps] s ceiling. */
     private val minFps: Int = 0,
+    /** Live exposure time for scenes too dark for auto-exposure; see [LowLightExposure]. 0 = off. */
+    lowLightExposureMs: Int = LowLightExposure.OFF,
     private val onFrame: (ImageProxy) -> Unit
 ) : CaptureBackend {
     @Volatile override var width = desired.width; private set
@@ -162,6 +164,8 @@ class CameraXCapture(
     private val analysisExec = Executors.newSingleThreadExecutor()
     @Volatile private var sensorIsoMax: Int? = null
     @Volatile private var analysisFpsRange: Range<Int>? = null
+    @Volatile private var lowLight: LowLightExposure? = createLowLight(lowLightExposureMs)
+    @Volatile private var lastLowLightSampleAtMs = 0L
     private val analysisCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(
             session: CameraCaptureSession,
@@ -176,6 +180,7 @@ class CameraXCapture(
                 result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
                 result.get(CaptureResult.SENSOR_FRAME_DURATION),
             )
+            updateLowLight(result)
         }
     }
 
@@ -596,6 +601,79 @@ class CameraXCapture(
             Log.w(TAG, "exposure: ${e.message}")
         }
     }
+
+    private fun createLowLight(ms: Int): LowLightExposure? =
+        if (ms <= LowLightExposure.OFF) null
+        else LowLightExposure.capability(ctx, cameraId)?.let { LowLightExposure(ms, it) }
+
+    override fun setLowLightExposure(ms: Int) {
+        val previous = lowLight
+        lowLight = createLowLight(ms)
+        lastLowLightSampleAtMs = 0L
+        if (previous?.manual != null) applyLowLight(null)
+        Log.i(TAG, "low-light exposure ${if (lowLight == null) "off" else "$ms ms"}")
+    }
+
+    /** Runs on the camera callback thread; request changes are posted to the main thread. */
+    private fun updateLowLight(result: TotalCaptureResult) {
+        val controller = lowLight ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLowLightSampleAtMs < LowLightExposure.SAMPLE_INTERVAL_MS) return
+        lastLowLightSampleAtMs = now
+        val action = if (torchEnabled) {
+            controller.release(now)
+        } else {
+            controller.onSample(
+                LowLightExposure.Sample(
+                    iso = result.get(CaptureResult.SENSOR_SENSITIVITY),
+                    boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST),
+                    exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+                    frameDurationNs = result.get(CaptureResult.SENSOR_FRAME_DURATION),
+                    luma = CameraLightMeter.sample()?.luma,
+                    autoExposure = result.get(CaptureResult.CONTROL_AE_MODE) != CameraMetadata.CONTROL_AE_MODE_OFF,
+                    nowMs = now,
+                )
+            )
+        }
+        when (action) {
+            LowLightExposure.Action.None -> Unit
+            LowLightExposure.Action.Release -> mainHandler.post { if (lowLight === controller) applyLowLight(null) }
+            is LowLightExposure.Action.Apply ->
+                mainHandler.post { if (lowLight === controller) applyLowLight(action.manual) }
+        }
+    }
+
+    /** Switches the running session between auto-exposure (null) and [manual] sensor values. */
+    private fun applyLowLight(manual: LowLightExposure.Manual?) {
+        CameraLightMeter.reportManualLowLight(manual != null)
+        val cam = camera ?: return
+        try {
+            cam.cameraControl.applyCamera2InteropAsync {
+                // Only touch the exposure keys: a manual or locked focus lives in the same options.
+                if (manual == null) {
+                    clearCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE)
+                    clearCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME)
+                    clearCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION)
+                    clearCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY)
+                    clearCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                } else {
+                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                    setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, manual.exposureNs)
+                    setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, manual.exposureNs)
+                    setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, manual.iso)
+                    if (manual.boost > LowLightExposure.NO_BOOST) {
+                        setCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, manual.boost)
+                    } else {
+                        clearCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                    }
+                }
+            }
+            Log.i(TAG, "low-light exposure ${manual?.let { "${it.exposureNs / 1_000_000} ms iso=${it.iso} boost=${it.boost}" } ?: "released to auto"}")
+        } catch (e: Exception) {
+            Log.w(TAG, "low-light exposure: ${e.message}")
+        }
+    }
+
     override fun setZoom(ratio: Float) { zoomRatio = ratio; applyZoomWithRetry(ratio) }
     override fun zoomRange(): ZoomRange? = try {
         camera?.cameraInfo?.zoomState?.value?.let { ZoomRange.from(it.minZoomRatio, it.maxZoomRatio) }
@@ -946,6 +1024,8 @@ class CameraXCapture(
     override fun stop() {
         ready = false
         released = true               // block any in-flight capture callback from touching the camera
+        lowLight = null
+        CameraLightMeter.reportManualLowLight(false)
         focusGeneration++
         focusScanToken++
         focusRestorePending = false
