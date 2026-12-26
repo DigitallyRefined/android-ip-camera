@@ -896,7 +896,7 @@ Outputs are written to `fastlane/metadata/android/en-US/images/phoneScreenshots/
 <details>
 <summary>Translations</summary>
 
-The Android UI, web control panel and documentation website can be translated. A new language needs the matching Android string resources, an optional web strings file and a localized README.
+The Android UI, web control panel and documentation website can be translated. A new language needs the matching Android string resources and web strings file, plus a localized README for the website.
 
 The app follows the device language by default. A language chosen in **Settings → Language** is stored as a per-app language and is also used by the web control panel. There is no separate "system language" entry: leave the selector untouched to keep following the device language.
 
@@ -944,8 +944,8 @@ To update an existing translation, edit `README.<locale>.md` and the matching fi
 * To test the system-language default again, clear the app's per-app language in the Android settings or reinstall the app.
 * Open the web control panel and confirm the text changes. `GET /ui/strings.json` should return the translated object with its `"language"` field set.
 * For the website, run `cd website && npm start -- --locale <locale>` and check the home page and docs, or run `npm run build` to build every configured locale.
-* Compare the translated files against `strings.xml` and `strings.en.json` so no keys or placeholders are missed.
+* Compare the translated files against `strings.xml` and `strings.en.json` so no keys or placeholders are missed. The translation check fails if a language is missing either file or any key from the English strings.
 
-Translation keys are kept in alphabetical order in both files. Run `python3 .github/scripts/check-lint.py --translations-only` after editing; CI also enforces the same check.
+Translation keys are kept in alphabetical order in both files. Run `python3 .github/scripts/check-lint.py --translations-only` after editing; it validates that every language has both the Android and web files, that every translation contains all English keys (Android strings marked `translatable="false"` excepted), and that keys stay sorted. CI also enforces the same check.
 
 </details>
