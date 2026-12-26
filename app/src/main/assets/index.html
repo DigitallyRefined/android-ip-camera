@@ -26,6 +26,17 @@
       text-decoration: underline;
     }
 
+    .battery-banner {
+      flex: none;
+      padding: 10px 16px;
+      background: #ff9f0a;
+      color: #1a1200;
+      border-bottom: 1px solid #b45309;
+      font-size: 13px;
+      font-weight: 600;
+      text-align: center;
+    }
+
     .header {
       padding: 10px 20px;
       background: #1e1e1e;
@@ -725,6 +736,8 @@
 </head>
 
 <body>
+  <div id="batteryOptimizationBanner" class="battery-banner" role="alert"
+    data-i18n="banner.batteryOptimization" style="display:none;"></div>
   <div class='header'>
     <h2 data-i18n="app.title"></h2>
     <div class="header-actions">
@@ -6367,6 +6380,13 @@
       const wifiEl = getElById('wifiStatus');
       const tempEl = getElById('tempStatus');
       const status = data.status || {};
+
+      const batteryOptimizationBanner = getElById('batteryOptimizationBanner');
+      if (batteryOptimizationBanner) {
+        const optimizing = status.isBatteryOptimizationEnabled === true ||
+          status.isBatteryOptimizationEnabled === 'true';
+        batteryOptimizationBanner.style.display = optimizing ? 'block' : 'none';
+      }
 
       if (batteryEl && typeof status.batteryPercent === 'number') {
         if (status.batteryPercent < 0) {

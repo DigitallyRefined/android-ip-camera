@@ -2039,6 +2039,7 @@ class StreamingServerHelper(
                 wifiStrength,
                 temperatureC,
                 runtimeFocus,
+                isBatteryOptimizationEnabled = BatteryOptimization.isBatteryOptimizationEnabled(context),
             ))
             put("settings", JSONObject().apply {
                 // Keep global stream-level settings here; per-camera lens settings are exposed

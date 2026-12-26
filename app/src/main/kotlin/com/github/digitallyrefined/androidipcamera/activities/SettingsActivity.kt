@@ -26,6 +26,7 @@ import androidx.preference.PreferenceManager
 import com.github.digitallyrefined.androidipcamera.R
 import com.github.digitallyrefined.androidipcamera.RelaunchReceiver
 import com.github.digitallyrefined.androidipcamera.StreamingService
+import com.github.digitallyrefined.androidipcamera.helpers.BatteryOptimization
 import com.github.digitallyrefined.androidipcamera.helpers.InputValidator
 import com.github.digitallyrefined.androidipcamera.helpers.ListenInterface
 import com.github.digitallyrefined.androidipcamera.helpers.LocaleFallback
@@ -148,6 +149,17 @@ class SettingsActivity : AppCompatActivity() {
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.preferences, rootKey)
+
+            // Warn while Android may still stop the background service, and reuse the same
+            // system exemption prompt shown on startup when the banner is tapped.
+            findPreference<Preference>("battery_optimization_warning")?.apply {
+                isPersistent = false
+                setOnPreferenceClickListener {
+                    BatteryOptimization.openSettings(requireContext())
+                    true
+                }
+            }
+            refreshBatteryOptimizationWarning()
 
             findPreference<androidx.preference.ListPreference>("app_language")?.apply {
                 // The locale itself is stored by AppCompat. Keeping this preference
@@ -847,8 +859,14 @@ class SettingsActivity : AppCompatActivity() {
 
         override fun onResume() {
             super.onResume()
+            refreshBatteryOptimizationWarning()
             refreshFullScreenNotificationPreference()
             startOpenTunnelPolling()
+        }
+
+        private fun refreshBatteryOptimizationWarning() {
+            findPreference<Preference>("battery_optimization_warning")?.isVisible =
+                BatteryOptimization.isBatteryOptimizationEnabled(requireContext())
         }
 
         private fun refreshFullScreenNotificationPreference() {

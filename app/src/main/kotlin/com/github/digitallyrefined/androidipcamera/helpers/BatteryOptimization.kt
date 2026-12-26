@@ -31,6 +31,14 @@ object BatteryOptimization {
         context.getSystemService(PowerManager::class.java)
             ?.isIgnoringBatteryOptimizations(context.packageName) == true
 
+    /** Pure form of [isBatteryOptimizationEnabled] for callers and tests that know the input. */
+    fun isBatteryOptimizationEnabled(ignoringBatteryOptimizations: Boolean): Boolean =
+        !ignoringBatteryOptimizations
+
+    /** True while Android is applying battery optimization to this app (it is not exempt). */
+    fun isBatteryOptimizationEnabled(context: Context): Boolean =
+        isBatteryOptimizationEnabled(isIgnoringBatteryOptimizations(context))
+
     /** Pure form of [shouldPrompt] for callers and tests that already know the inputs. */
     fun shouldPrompt(ignoringBatteryOptimizations: Boolean, dontAskAgain: Boolean): Boolean =
         !ignoringBatteryOptimizations && !dontAskAgain

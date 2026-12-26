@@ -31,6 +31,7 @@ internal fun deviceStatusJson(
     wifiStrength: Int,
     temperatureC: Double?,
     focusState: String? = null,
+    isBatteryOptimizationEnabled: Boolean = false,
 ): JSONObject = JSONObject().apply {
     put("record", record)
     put("batteryPercent", batteryPercent)
@@ -38,4 +39,5 @@ internal fun deviceStatusJson(
     put("wifiStrength", wifiStrength)
     put("temperatureC", temperatureC ?: JSONObject.NULL)
     put("focusState", focusState ?: JSONObject.NULL)
+    put("isBatteryOptimizationEnabled", isBatteryOptimizationEnabled)
 }

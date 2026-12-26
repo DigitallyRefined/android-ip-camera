@@ -54,6 +54,8 @@
     <string name="permissions_required_message">Camera and notification permissions are required for the camera server to function. Please enable them in App Settings.</string>
     <string name="permissions_required_title">Permissions Required</string>
     <string name="pref_auth_category">Authentication</string>
+    <string name="pref_battery_optimization_warning_summary">Android may stop this app. Tap to disable battery optimization.</string>
+    <string name="pref_battery_optimization_warning_title">Battery optimizations are enabled</string>
     <string name="pref_certificate_category">Certificate Settings</string>
     <string name="pref_certificate_password">Certificate Password</string>
     <string name="pref_certificate_password_summary">Optional password for the TLS certificate</string>

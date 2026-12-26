@@ -76,6 +76,7 @@ class StreamingStatusTest {
             wifiStrength = -1,
             temperatureC = 41.5,
             focusState = "af=auto locked=false",
+            isBatteryOptimizationEnabled = true,
         )
 
         assertEquals(true, status.getJSONObject("record").getBoolean("recording"))
@@ -85,6 +86,7 @@ class StreamingStatusTest {
         assertEquals(-1, status.getInt("wifiStrength"))
         assertEquals(41.5, status.getDouble("temperatureC"), 0.0)
         assertEquals("af=auto locked=false", status.getString("focusState"))
+        assertTrue(status.getBoolean("isBatteryOptimizationEnabled"))
     }
 
     @Test

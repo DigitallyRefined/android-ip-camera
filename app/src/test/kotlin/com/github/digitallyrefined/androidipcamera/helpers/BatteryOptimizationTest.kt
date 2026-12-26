@@ -19,4 +19,10 @@ class BatteryOptimizationTest {
     fun `does not prompt after don't ask me again was pressed`() {
         assertFalse(BatteryOptimization.shouldPrompt(ignoringBatteryOptimizations = false, dontAskAgain = true))
     }
+
+    @Test
+    fun `reports battery optimization as enabled unless the app is exempt`() {
+        assertTrue(BatteryOptimization.isBatteryOptimizationEnabled(ignoringBatteryOptimizations = false))
+        assertFalse(BatteryOptimization.isBatteryOptimizationEnabled(ignoringBatteryOptimizations = true))
+    }
 }

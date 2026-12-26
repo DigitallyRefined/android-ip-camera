@@ -49,6 +49,8 @@
     <string name="permissions_required_message">摄像头服务需要摄像头和通知权限才能正常工作，请在系统应用设置中开启。</string>
     <string name="permissions_required_title">需要权限</string>
     <string name="pref_auth_category">身份验证</string>
+    <string name="pref_battery_optimization_warning_summary">Android 可能会停止此应用。点按以停用电池优化。</string>
+    <string name="pref_battery_optimization_warning_title">电池优化已开启</string>
     <string name="pref_certificate_category">证书设置</string>
     <string name="pref_certificate_password">证书密码</string>
     <string name="pref_certificate_password_summary">TLS 证书的可选密码</string>
