@@ -4694,10 +4694,12 @@
       const sel = getElById('lowLightExposure');
       if (!row || !sel) return;
       const limit = serverLowLight.max;
-      const current = currentMs === undefined && sel.value ? parseInt(sel.value, 10) : serverLowLight.ms;
+      const rawCurrent = currentMs === undefined && sel.value ? parseInt(sel.value, 10) : serverLowLight.ms;
+      const current = limit > 0 && rawCurrent > limit ? limit : rawCurrent;
       row.style.display = limit > 0 ? '' : 'none';
       const choices = [125, 166, 200, 250, 333, 500].filter(ms => ms <= limit);
-      if (current > 0 && !choices.includes(current)) choices.push(current);
+      if (limit >= 50 && choices.length === 0) choices.push(limit);
+      if (current > 0 && current <= limit && !choices.includes(current)) choices.push(current);
       sel.textContent = '';
       [0, ...choices.sort((a, b) => a - b)].forEach(ms => {
         const opt = document.createElement('option');

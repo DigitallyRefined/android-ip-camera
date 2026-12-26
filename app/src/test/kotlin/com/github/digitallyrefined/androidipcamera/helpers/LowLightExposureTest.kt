@@ -164,6 +164,31 @@ class LowLightExposureTest {
     }
 
     @Test
+    fun `exposure respects the sensor minimum`() {
+        val controller = LowLightExposure(
+            125,
+            Capability(maxExposureMs = 500, minIso = 100, maxIso = 1600, minExposureMs = 200),
+        )
+        val scene = Scene(controller, light = 15.0)
+        scene.run(10)
+        assertEquals(200_000_000L, scene.manual!!.exposureNs)
+    }
+
+    @Test
+    fun `effective exposure clamps to the sensor range`() {
+        assertEquals(0, LowLightExposure.effectiveMs(0, sensor))
+        assertEquals(250, LowLightExposure.effectiveMs(250, sensor))
+        assertEquals(200, LowLightExposure.effectiveMs(500, Capability(maxExposureMs = 200, minIso = 100, maxIso = 800)))
+        assertEquals(
+            200,
+            LowLightExposure.effectiveMs(
+                125,
+                Capability(maxExposureMs = 500, minIso = 100, maxIso = 800, minExposureMs = 200),
+            ),
+        )
+    }
+
+    @Test
     fun `missing telemetry never starts a manual exposure`() {
         val controller = LowLightExposure(250, sensor)
         for (second in 1..20L) {

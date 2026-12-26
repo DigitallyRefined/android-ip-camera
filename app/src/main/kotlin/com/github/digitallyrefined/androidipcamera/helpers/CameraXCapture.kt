@@ -166,6 +166,8 @@ class CameraXCapture(
     @Volatile private var analysisFpsRange: Range<Int>? = null
     @Volatile private var lowLight: LowLightExposure? = createLowLight(lowLightExposureMs)
     @Volatile private var lastLowLightSampleAtMs = 0L
+    /** Main-thread generation so a stale asynchronous apply failure cannot clobber newer state. */
+    private var lowLightApplyGeneration = 0
     private val analysisCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(
             session: CameraCaptureSession,
@@ -645,9 +647,18 @@ class CameraXCapture(
 
     /** Switches the running session between auto-exposure (null) and [manual] sensor values. */
     private fun applyLowLight(manual: LowLightExposure.Manual?) {
+        val previousReported = CameraLightMeter.isManualLowLight()
+        val generation = ++lowLightApplyGeneration
         CameraLightMeter.reportManualLowLight(manual != null)
-        val cam = camera ?: return
-        try {
+        val cam = camera ?: run {
+            if (!released && generation == lowLightApplyGeneration) {
+                CameraLightMeter.reportManualLowLight(previousReported)
+            }
+            return
+        }
+        val description = manual?.let { "${it.exposureNs / 1_000_000} ms iso=${it.iso} boost=${it.boost}" }
+            ?: "released to auto"
+        val future = try {
             cam.cameraControl.applyCamera2InteropAsync {
                 // Only touch the exposure keys: a manual or locked focus lives in the same options.
                 if (manual == null) {
@@ -668,10 +679,24 @@ class CameraXCapture(
                     }
                 }
             }
-            Log.i(TAG, "low-light exposure ${manual?.let { "${it.exposureNs / 1_000_000} ms iso=${it.iso} boost=${it.boost}" } ?: "released to auto"}")
         } catch (e: Exception) {
-            Log.w(TAG, "low-light exposure: ${e.message}")
+            Log.w(TAG, "low-light exposure $description: ${e.message}")
+            if (!released && generation == lowLightApplyGeneration) {
+                CameraLightMeter.reportManualLowLight(previousReported)
+            }
+            return
         }
+        future.addListener({
+            try {
+                future.get()
+                Log.i(TAG, "low-light exposure $description")
+            } catch (e: Exception) {
+                Log.w(TAG, "low-light exposure $description failed: ${e.message}")
+                if (!released && generation == lowLightApplyGeneration) {
+                    CameraLightMeter.reportManualLowLight(previousReported)
+                }
+            }
+        }, main)
     }
 
     override fun setZoom(ratio: Float) { zoomRatio = ratio; applyZoomWithRetry(ratio) }
@@ -1025,6 +1050,7 @@ class CameraXCapture(
         ready = false
         released = true               // block any in-flight capture callback from touching the camera
         lowLight = null
+        lowLightApplyGeneration++
         CameraLightMeter.reportManualLowLight(false)
         focusGeneration++
         focusScanToken++

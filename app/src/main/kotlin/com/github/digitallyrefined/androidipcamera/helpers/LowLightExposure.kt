@@ -21,7 +21,13 @@ import kotlin.math.roundToInt
  */
 class LowLightExposure(private val targetMs: Int, private val capability: Capability) {
     /** What the sensor accepts with auto-exposure off. [maxBoost] is in percent; 100 = no boost. */
-    data class Capability(val maxExposureMs: Int, val minIso: Int, val maxIso: Int, val maxBoost: Int = NO_BOOST)
+    data class Capability(
+        val maxExposureMs: Int,
+        val minIso: Int,
+        val maxIso: Int,
+        val maxBoost: Int = NO_BOOST,
+        val minExposureMs: Int = 1,
+    )
 
     /** One set of manual sensor values. Total gain is `iso * boost / 100`. */
     data class Manual(val exposureNs: Long, val iso: Int, val boost: Int)
@@ -45,10 +51,11 @@ class LowLightExposure(private val targetMs: Int, private val capability: Capabi
     }
 
     /** Manual values in use, or null while auto-exposure is in control. */
+    @Volatile
     var manual: Manual? = null
         private set
 
-    private val exposureNs = targetMs.coerceIn(1, capability.maxExposureMs) * NS_PER_MS
+    private val exposureNs = effectiveMs(targetMs, capability) * NS_PER_MS
     private var autoCeiling = 0.0
     private var darkSinceMs: Long? = null
     private var changedAtMs: Long? = null
@@ -155,17 +162,29 @@ class LowLightExposure(private val targetMs: Int, private val capability: Capabi
                 ?.let { if (it == OFF) OFF else it.coerceIn(MIN_LIVE_MS, MAX_LIVE_MS) }
         }
 
+        /** Stored/requested exposure clamped to what [capability] actually accepts; 0 stays off. */
+        fun effectiveMs(requestedMs: Int, capability: Capability): Int {
+            if (requestedMs <= OFF) return OFF
+            val low = capability.minExposureMs.coerceAtLeast(1)
+            val high = capability.maxExposureMs.coerceAtLeast(low)
+            return requestedMs.coerceIn(low, high)
+        }
+
         /** Limits of [cameraId], or null when it cannot be driven with auto-exposure off. */
         fun capability(context: Context, cameraId: String?): Capability? = try {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
             NightMode.manualExposure(cm, cameraId)?.let { range ->
+                val minExposureMs = range.minExposureMs.coerceAtLeast(1L)
+                val maxExposureMs = range.maxExposureMs.coerceAtMost(MAX_LIVE_MS.toLong())
+                if (maxExposureMs < minExposureMs || maxExposureMs < MIN_LIVE_MS) return@let null
                 val boost = NightMode.characteristics(cm, cameraId)
                     ?.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)?.upper ?: NO_BOOST
                 Capability(
-                    maxExposureMs = range.maxExposureMs.coerceAtMost(MAX_LIVE_MS.toLong()).toInt(),
+                    maxExposureMs = maxExposureMs.toInt(),
                     minIso = range.minIso,
                     maxIso = range.maxIso,
                     maxBoost = boost,
+                    minExposureMs = minExposureMs.toInt(),
                 )
             }
         } catch (_: Exception) {
