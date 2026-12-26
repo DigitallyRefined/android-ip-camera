@@ -1622,6 +1622,7 @@ class StreamingServerHelper(
                     "mirror" to "false",
                     "fps" to "30",
                     "fps_min" to "5",
+                    "low_light_exposure" to "off",
                     StreamEncoding.PREF_BITRATE to StreamEncoding.AUTO,
                     StreamEncoding.PREF_BITRATE_MODE to StreamEncoding.MODE_VBR,
                     StreamEncoding.PREF_KEYFRAME_INTERVAL to StreamEncoding.DEFAULT_KEYFRAME_INTERVAL_SEC.toString(),
@@ -1810,6 +1811,8 @@ class StreamingServerHelper(
         val fpsMin: String,
         /** Advertised CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES of the selected camera (lower..upper). */
         val fpsRanges: List<FpsRange>,
+        val lowLightExposureMs: Int,
+        val lowLightExposureMaxMs: Int?,
         /** Exposure compensation range of the selected camera; null when it has none. */
         val exposureCompensation: ExposureCompensation?,
         val torch: String,
@@ -2060,6 +2063,11 @@ class StreamingServerHelper(
                         put(JSONArray().apply { put(r.lower); put(r.upper) })
                     }
                 })
+                // Live exposure time used when auto-exposure cannot brighten a dark scene (0 = off),
+                // the longest one this camera accepts (null = unsupported) and whether it is in use.
+                put("lowLightExposure", settings.lowLightExposureMs)
+                put("lowLightExposureMaxMs", settings.lowLightExposureMaxMs ?: JSONObject.NULL)
+                put("lowLightExposureActive", CameraLightMeter.isManualLowLight())
                 // Exposure compensation (EV steps), so the panel can bound its slider to what the
                 // sensor accepts instead of a hard-coded ±10 steps.
                 put("exposureCompensation", JSONObject().apply {
@@ -2444,17 +2452,43 @@ class StreamingServerHelper(
             prefs.getString("snapshot_res_$base", null)?.takeIf { it == "max" || it == "stream" }
         } ?: "max"
         val captureApiPref = prefs.getString("capture_api", "auto") ?: "auto"
+        val activeApi = activeCaptureApi()
+        // While the camera is idle the backend is null, so fall back to what chooseApi() would use
+        // for this camera instead of treating an idle Camera1 device as CameraX-capable.
+        val effectiveApi = activeApi ?: when (captureApiPref) {
+            "camera1", "camerax" -> captureApiPref
+            else -> {
+                val legacy = try {
+                    val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                    NightMode.characteristics(cm, cameraId)
+                        ?.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) ==
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
+                } catch (_: Exception) {
+                    false
+                }
+                if (legacy) "camera1" else "camerax"
+            }
+        }
+        val lowLightCapability = if (effectiveApi == "camera1") null
+            else LowLightExposure.capability(context, cameraId)
+        val lowLightRequested = prefs.getString(LowLightExposure.PREF, null)
+            ?.let(LowLightExposure::parse) ?: LowLightExposure.OFF
+        val lowLightExposure = lowLightCapability?.let {
+            LowLightExposure.effectiveMs(lowLightRequested, it)
+        } ?: lowLightRequested
         return StreamSettings(
             cameraId = cameraId,
             resolution = quality,
             streamRes = streamRes,
             captureApi = captureApiPref,
-            activeCaptureApi = activeCaptureApi(),
+            activeCaptureApi = activeApi,
             fps = fps,
             fpsMin = (prefs.getString("stream_fps_min", "5")?.toIntOrNull() ?: 5)
                 .coerceIn(1, fpsInt)
                 .toString(),
             fpsRanges = CaptureFps.advertised(context, cameraId),
+            lowLightExposureMs = lowLightExposure,
+            lowLightExposureMaxMs = lowLightCapability?.maxExposureMs,
             exposureCompensation = ExposureCompensation.forCamera(context, cameraId),
             torch = prefs.getString("camera_torch", "off") ?: "off",
             deviceHasFlash = anyBackCameraWithFlash(),

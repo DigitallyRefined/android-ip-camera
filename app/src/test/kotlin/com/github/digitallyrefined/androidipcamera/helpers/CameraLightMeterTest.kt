@@ -247,4 +247,20 @@ class CameraLightMeterTest {
         dim(lowered + 60_000)
         assertFalse(CameraLightMeter.decide(90, lowered + 60_000, exitLuma = 50) == true)
     }
+
+    @Test
+    fun `manual low-light exposure counts as dark however bright the video is`() {
+        val start = 9_000_000L
+        CameraLightMeter.reportManualLowLight(true)
+        for (second in 0..120L) {
+            val now = start + second * 1_000
+            // The longer exposure needs little gain and lifts the video above the day-exit luma.
+            CameraLightMeter.reportAe(iso = 400, isoMax = 1600, exposureNs = 250_000_000, frameDurationNs = 250_000_000, nowMs = now)
+            CameraLightMeter.reportLuma(250f, now)
+            assertEquals(second >= 15, CameraLightMeter.decide(90, now))
+        }
+        assertTrue(CameraLightMeter.isManualLowLight())
+        CameraLightMeter.reset()
+        assertFalse(CameraLightMeter.isManualLowLight())
+    }
 }

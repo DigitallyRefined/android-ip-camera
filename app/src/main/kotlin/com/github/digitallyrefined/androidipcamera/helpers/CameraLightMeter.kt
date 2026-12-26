@@ -28,6 +28,8 @@ import kotlin.math.max
  *    telemetry still looks dark, because an overexposed scene otherwise stays on indefinitely.
  *  - 15 seconds of continuous darkness to enter, 60 seconds of continuous brightness to leave,
  *    10 seconds for an almost-white frame.
+ *  - While [LowLightExposure] drives the sensor, the scene is dark by definition: the brightened
+ *    video says as little about the light as a night still does.
  */
 object CameraLightMeter {
     /** Which pipeline supplied the latest metering sample. */
@@ -83,6 +85,7 @@ object CameraLightMeter {
     private var source = Source.NONE
     private var holdUntilMs = 0L
     private var latched = false
+    private var manualLowLight = false
 
     /** Last settled decision. Starts as day so entering a dark scene waits for the entry dwell. */
     private var decidedNight = false
@@ -254,6 +257,11 @@ object CameraLightMeter {
         }
     }
 
+    /** Live video is exposed by [LowLightExposure] instead of auto-exposure. */
+    fun reportManualLowLight(active: Boolean) = synchronized(lock) { manualLowLight = active }
+
+    fun isManualLowLight(): Boolean = synchronized(lock) { manualLowLight }
+
     /** True while a night session without a day-referenced meter holds its last decision. */
     fun isLatched(): Boolean = synchronized(lock) { latched }
 
@@ -321,7 +329,10 @@ object CameraLightMeter {
         // left Camera AE stuck in day mode on real devices.
         val enterDark: Boolean
         val exitDay: Boolean
-        if (aeUsable) {
+        if (manualLowLight) {
+            enterDark = true
+            exitDay = false
+        } else if (aeUsable) {
             val isoFraction = isoValue.toDouble() / isoMaxValue.toDouble()
             val exposureFraction = exposureValue.toDouble() / frameValue.toDouble()
             enterDark = (isoFraction >= threshold && exposureFraction >= ENTER_EXPOSURE_FRACTION) || lumaEnter
@@ -334,7 +345,7 @@ object CameraLightMeter {
             exitDay = value >= dayExitLuma
         }
 
-        val target = if (decidedNight) !(exitDay || whiteFrame) else enterDark
+        val target = if (decidedNight) !(exitDay || (whiteFrame && !manualLowLight)) else enterDark
         if (target == decidedNight) {
             pendingNight = decidedNight
             pendingSinceMs = nowMs
@@ -369,6 +380,7 @@ object CameraLightMeter {
             source = Source.NONE
             holdUntilMs = 0L
             latched = false
+            manualLowLight = false
             decidedNight = false
             pendingNight = false
             pendingSinceMs = 0L

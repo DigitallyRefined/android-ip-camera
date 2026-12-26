@@ -1092,6 +1092,13 @@
               <div class="hint" id="fpsMinHint" style="margin: 0 0 16px; font-size: 12px; color: #ccc"
                 data-i18n="camera.minFrameRateHint"></div>
 
+              <div id="lowLightExposureRow" style="display:none">
+                <label for="lowLightExposure" data-i18n="camera.lowLightExposure"></label>
+                <select id="lowLightExposure" data-control="low_light_exposure" style="margin-bottom: 6px"></select>
+                <div class="hint" style="margin: 0 0 16px; font-size: 12px; color: #ccc"
+                  data-i18n="camera.lowLightExposureHint"></div>
+              </div>
+
               <label for="streamBitrate" data-i18n="stream.targetBitrate"></label>
               <select id="streamBitrate" data-control="stream_bitrate" style="margin-bottom: 6px">
                 <option value="auto" data-i18n="stream.bitrateAuto"></option>
@@ -1828,6 +1835,7 @@
       try { updateTorchHint(); } catch (_) { }
       // The low-light FPS floor select is built from localised labels, so it follows the language.
       try { populateFpsMinOptions(); } catch (_) { }
+      try { populateLowLightExposure(); } catch (_) { }
       try {
         if (avDelay && avDelayVal) {
           avDelayVal.textContent = t('unit.secondsShort', { value: avDelay.value });
@@ -4317,7 +4325,7 @@
     ];
     const GLOBAL_CONTROL_PARAMS = new Set([
       'api', 'audio_gain', 'camera', 'eco_idle', 'fps', 'fps_min', 'keep_awake',
-      'notify_on_motion', 'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
+      'low_light_exposure', 'notify_on_motion', 'overheat_pause_c', 'resolution', 'siren', 'torch', 'torch_strength',
     ]);
 
     // Exposure compensation arrives as a step index; the slider badge shows the EV shift, and its
@@ -4687,6 +4695,34 @@
         const badge = getElById(sel.dataset.badge);
         if (badge) badge.textContent = formatControlValue(sel);
       }
+    }
+
+    // Exposure times offered for scenes auto-exposure cannot brighten, up to what the camera accepts.
+    // Hidden when the camera has no manual sensor control or the server is older.
+    // Without arguments it only rebuilds the labels, after a language change.
+    let serverLowLight = { ms: 0, max: 0 };
+    function populateLowLightExposure(currentMs, maxMs) {
+      if (currentMs !== undefined) serverLowLight = { ms: parseInt(currentMs, 10) || 0, max: parseInt(maxMs, 10) || 0 };
+      const row = getElById('lowLightExposureRow');
+      const sel = getElById('lowLightExposure');
+      if (!row || !sel) return;
+      const limit = serverLowLight.max;
+      const rawCurrent = currentMs === undefined && sel.value ? parseInt(sel.value, 10) : serverLowLight.ms;
+      const current = limit > 0 && rawCurrent > limit ? limit : rawCurrent;
+      row.style.display = limit > 0 ? '' : 'none';
+      const choices = [125, 166, 200, 250, 333, 500].filter(ms => ms <= limit);
+      if (limit >= 50 && choices.length === 0) choices.push(limit);
+      if (current > 0 && current <= limit && !choices.includes(current)) choices.push(current);
+      sel.textContent = '';
+      [0, ...choices.sort((a, b) => a - b)].forEach(ms => {
+        const opt = document.createElement('option');
+        opt.value = String(ms);
+        opt.textContent = ms === 0
+          ? t('camera.lowLightExposureOff')
+          : t('camera.lowLightExposureOption', { ms, fps: Math.round(1000 / ms) });
+        sel.appendChild(opt);
+      });
+      sel.value = String(current);
     }
 
     populateFpsMinOptions();
@@ -6268,6 +6304,9 @@
         populateFpsMinOptions(serverFpsMin);
       } else if (settings.fpsMin !== undefined && settings.fpsMin !== null) {
         ensureSelectOption(getElById('fpsMin'), settings.fpsMin, v => t('unit.fps', { value: v }));
+      }
+      if (settings.lowLightExposure !== undefined) {
+        populateLowLightExposure(settings.lowLightExposure, settings.lowLightExposureMaxMs);
       }
       // Focus lock is per camera and only present in cameras[].lensSettings. A locked camera has
       // its manual distance cleared server-side, so the slider falls back to Auto underneath.

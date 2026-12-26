@@ -2388,6 +2388,11 @@ class StreamingService : LifecycleService() {
         return stored.coerceIn(1, streamFps())
     }
 
+    /** Live exposure time for very dark scenes in ms, or 0 to leave exposure to the driver. */
+    private fun lowLightExposureMs(): Int =
+        PreferenceManager.getDefaultSharedPreferences(this).getString(LowLightExposure.PREF, null)
+            ?.let(LowLightExposure::parse) ?: LowLightExposure.OFF
+
     private fun parseClockMinutes(value: String): Int? {
         val match = Regex("^(\\d{1,2}):(\\d{2})$").find(value.trim()) ?: return null
         val hour = match.groupValues[1].toIntOrNull() ?: return null
@@ -3007,6 +3012,7 @@ class StreamingService : LifecycleService() {
             },
             onFocusEvent = { message -> recordLog(AppLogSource.CAMERA, message) },
             minFps = streamFpsMin(),
+            lowLightExposureMs = lowLightExposureMs(),
         ) { img ->
             try {
                 // Motion detection reads the luma plane without disturbing the encoders' buffers.
@@ -5077,6 +5083,11 @@ class StreamingService : LifecycleService() {
                 prefs.edit { putString(PREF_STREAM_FPS_MIN, fps.toString()) }
                 Log.i(TAG, "low-light FPS floor=$fps (ceiling $ceiling)")
                 if (captureRunning) debouncedStartCamera(force = true)
+            }
+            "low_light_exposure" -> {
+                val ms = LowLightExposure.parse(value) ?: return
+                prefs.edit { putString(LowLightExposure.PREF, ms.toString()) }
+                launchMain { backend?.setLowLightExposure(ms) }
             }
             "zoom" -> {
                 val requested = value.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return

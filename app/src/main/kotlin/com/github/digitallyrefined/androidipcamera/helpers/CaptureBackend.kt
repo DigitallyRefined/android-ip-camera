@@ -21,6 +21,11 @@ interface CaptureBackend {
     fun getTorch(): Boolean
     fun setTorch(on: Boolean)
     fun setExposure(ev: Int)
+    /**
+     * Live-video exposure time in ms for scenes too dark for auto-exposure, or 0 for auto-exposure
+     * only (see [LowLightExposure]). A no-op for Camera1, which has no manual sensor control.
+     */
+    fun setLowLightExposure(ms: Int) {}
     fun setZoom(ratio: Float)
     /** Current camera-reported zoom-ratio bounds, or null until the backend can expose them. */
     fun zoomRange(): ZoomRange?
