@@ -1,0 +1,16 @@
+## What's Changed
+**Features**
+- Scheduled streaming windows by time and day #299
+- Low-light live exposure for dark scenes #316
+- Permanent wake lock with battery optimization warning #314 #317
+- Optionally set an OpenTunnel tunnel name #306 #312
+- Record video without audio #298
+
+**Fixes**
+- Burn OSD into snapshot images #308
+- Ignore query parameters on stream routes #310
+- Deadline-based MJPEG FPS cap #313
+- Log wake-lock release state #318
+
+**Build & CI**
+...
