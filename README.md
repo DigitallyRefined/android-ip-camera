@@ -528,6 +528,16 @@ Privacy is not a setting in this app; it is the default behaviour.
 * **Authenticated and encrypted.** Logins and streams are protected by username and password authentication across the web, RTSP and ONVIF endpoints. When TLS is enabled, the same certificate encrypts all three.
 * **Verifiable, not just claimed.** You can check how credentials, certificates and network access are handled in the source instead of trusting a privacy policy.
 
+### Why is this app not in the Play Store?
+
+This app is not published on the Google Play Store for a few reasons:
+
+* **Address display requirements.** Most major app stores now require government-issued identification, and [newer rules](https://www.androidheadlines.com/2026/11/google-play-force-developers-publish-home-addresses.html) mean solo developers' full addresses are displayed next to their apps on the public store page. Publishing a free camera app should not require you to hand over government-issued identification to a private company and trust that it will not be leaked or stolen, or to put your home address on the internet.
+* **Upfront publishing costs.** Most app stores also charge a registration or publishing fee, and often a yearly renewal, just to list an app. This project is free and open source, with no advertising, no in-app purchases, no subscriptions and no paid features, so it is not planned to make any money. Asking a volunteer developer to pay store fees out of pocket so a free app can be listed does not fit that model.
+* **No commercial incentives.** There are no ads or paid tiers to recover fees from, and no business selling user data behind the app. Keeping distribution free avoids tying the project to a paid store account or a monetisation plan it does not need.
+
+Instead, the app is distributed directly from [GitHub](https://github.com/DigitallyRefined/android-ip-camera/releases/latest) and [F-Droid](https://f-droid.org/en/packages/com.github.digitallyrefined.androidipcamera/), so you can install it without a store account and verify that the build matches the open source code. The F-Droid listing is built from this same source and covered by the reproducible build workflow above.
+
 ## 🤖 AI generated code disclaimer
 
 Some of the code in this repository may be generated with the assistance of AI tools. All changes are reviewed and tested on a real device with a human in the loop before being released.
