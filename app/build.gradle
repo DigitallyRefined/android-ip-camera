@@ -398,9 +398,10 @@ dependencies {
     implementation 'org.bouncycastle:bcpkix-jdk18on:1.87'
 
     // On-device ML object detection (EfficientDet-Lite0) and sound classification (YAMNet).
-    // LiteRT 2.5.0+ is Play-free; Play AI Pack delivery is in the optional
-    // litert-deployment artifact, which is not needed for bundled/local .tflite models.
-    implementation 'com.google.ai.edge.litert:litert:2.5.0'
+    // Stay on LiteRT 1.4.2: F-Droid's SUSS scanner flags all 2.x as Google Play
+    // Core until https://gitlab.com/fdroid/fdroid-suss/-/merge_requests/67 lands.
+    // See .github/dependabot.yml and app/lint.xml before bumping.
+    implementation 'com.google.ai.edge.litert:litert:1.4.2'
 
     // Background FTP upload of finished recordings.
     implementation 'androidx.work:work-runtime-ktx:2.12.0'

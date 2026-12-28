@@ -21,7 +21,13 @@
         <ignore regexp=".*lifecycle-runtime.*lint\.jar" />
     </issue>
 
+    <!--
+      F-Droid's SUSS scanner flags all LiteRT 2.x as Google Play Core, so stay on
+      1.4.2 until https://gitlab.com/fdroid/fdroid-suss/-/merge_requests/67 is
+      merged. Suppress the blocked 2.x updates here and in .github/dependabot.yml.
+    -->
     <issue id="NewerVersionAvailable">
+        <ignore regexp="com\.google\.ai\.edge\.litert:litert.*2\." />
         <!-- androidx.core 1.19 requires compileSdk 37; 1.18 is the newest
              release that works with the current compileSdk 36. -->
         <ignore regexp="androidx\.core:core(-ktx)?.*1\.19\." />

@@ -58,7 +58,14 @@ updates:
         patterns:
           - junit:junit
           - org.json:json
+    # F-Droid's SUSS scanner flags all LiteRT 2.x as Google Play Core
+    # (NonFree/NonFreeDep), so 2.x is not currently acceptable for the F-Droid
+    # build. Stay on 1.4.2 until SUSS exempts the Play-free 2.5.0+ releases:
+    # https://gitlab.com/fdroid/fdroid-suss/-/merge_requests/67
     ignore:
+      - dependency-name: 'com.google.ai.edge.litert:litert'
+        versions:
+          - '>=2.0.0'
       # androidx.core 1.19 requires compileSdk 37. Remove these once the
       # project (and the F-Droid/Docker toolchains) move to API 37.
       - dependency-name: 'androidx.core:core'
