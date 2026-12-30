@@ -1,0 +1,4 @@
+## What's Changed
+* Fix F-Droid false positive build failure in #322
+
+**Full Changelog**: https://github.com/DigitallyRefined/android-ip-camera/compare/v0.26.0...v0.26.1
