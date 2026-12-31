@@ -102,6 +102,28 @@ internal class MicrophoneAudio(
         stopSource?.stop()
     }
 
+    /** Restart the shared capture after the selected microphone changes. */
+    fun onMicrophoneChanged() {
+        val stopSource: AacAudioSource?
+        var restart = false
+        synchronized(lock) {
+            stopSource = source
+            if (stopSource != null) {
+                source = null
+                generation++
+                restart = listeners.isNotEmpty() || pcmListeners.isNotEmpty()
+            }
+        }
+        stopSource?.stop()
+        if (restart) {
+            synchronized(lock) {
+                if (source == null && (listeners.isNotEmpty() || pcmListeners.isNotEmpty()) && hasMicrophonePermission()) {
+                    startCaptureLocked()
+                }
+            }
+        }
+    }
+
     /** Must be called inside synchronized(lock). */
     private fun startCaptureLocked() {
         val captureGeneration = ++generation

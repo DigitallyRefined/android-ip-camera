@@ -5520,6 +5520,14 @@ class StreamingService : LifecycleService() {
                     debouncedStartCamera()
                 }
             }
+            "microphone" -> {
+                if (MicrophoneSelection.select(this, value)) {
+                    // The shared RTSP/recording capture is restarted on the newly selected input;
+                    // the HTTP audio route picks it up the next time a client connects.
+                    microphoneAudio.onMicrophoneChanged()
+                    Log.i(TAG, "Microphone selected: $value")
+                }
+            }
             MotionMonitor.PREF_ENABLED -> {
                 // Backwards compatibility for clients that still send the old Record on Motion
                 // checkbox: on means motion clips, off means the camera sleeps until a viewer.

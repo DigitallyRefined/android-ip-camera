@@ -1070,6 +1070,10 @@ class StreamingServerHelper(
                         )
                     }
 
+                    if (!MicrophoneSelection.applyPreferredDevice(context, audioRecord)) {
+                        onLog("Using the system default microphone")
+                    }
+
                     val wavHeader = createWavHeader(
                         sampleRate = sampleRate,
                         bitsPerSample = 16,
@@ -1851,7 +1855,8 @@ class StreamingServerHelper(
         val soundModelStatus: String,
         val soundModelProgress: Float,
         val soundLastLabel: String?,
-        val microphoneAvailable: Boolean,
+        /** Stable id of the selected microphone; the available devices are at the JSON root. */
+        val microphoneId: String?,
         /** Eco idle FPS toggle and live state. */
         val ecoIdleEnabled: Boolean,
         val ecoIdleActive: Boolean,
@@ -1963,6 +1968,7 @@ class StreamingServerHelper(
     private data class DeviceInfo(
         val context: Context,
         val cameras: List<InfoCamera>,
+        val microphones: List<MicrophoneDevice>,
         val batteryPercent: Int,
         /** True while the phone is on external power (charging or full). */
         val charging: Boolean,
@@ -2032,6 +2038,16 @@ class StreamingServerHelper(
                                 lensMap.forEach { (k, v) -> put(k, v) }
                             })
                         }
+                    })
+                }
+            })
+            put("microphones", JSONArray().apply {
+                microphones.forEach { microphone ->
+                    put(JSONObject().apply {
+                        put("id", microphone.id)
+                        put("label", microphone.label)
+                        put("type", microphone.type)
+                        put("builtIn", microphone.builtIn)
                     })
                 }
             })
@@ -2111,7 +2127,7 @@ class StreamingServerHelper(
                 put("soundModelStatus", settings.soundModelStatus)
                 put("soundModelProgress", settings.soundModelProgress)
                 put("soundLastLabel", settings.soundLastLabel ?: JSONObject.NULL)
-                put("microphoneAvailable", settings.microphoneAvailable)
+                put("microphoneId", settings.microphoneId ?: JSONObject.NULL)
                 put("ecoIdleEnabled", settings.ecoIdleEnabled)
                 put("ecoIdleActive", settings.ecoIdleActive)
                 put("ecoIdleFps", settings.ecoIdleFps)
@@ -2353,14 +2369,16 @@ class StreamingServerHelper(
             id to map
         }
 
+        val microphoneSnapshot = MicrophoneSelection.snapshot(context)
         return DeviceInfo(
             context = context,
             cameras = cameraList,
+            microphones = microphoneSnapshot.microphones,
             batteryPercent = getBatteryPercent(),
             charging = getCharging(),
             wifiStrength = getWifiStrength(),
             temperatureC = getTemperatureC(),
-            settings = getStreamSettings(cameraList),
+            settings = getStreamSettings(cameraList, microphoneSnapshot.selected?.id),
             recordStatus = onRecordStatus(),
             perCameraSettings = perCamera,
             runtimeFocus = runtimeFocus(),
@@ -2368,7 +2386,10 @@ class StreamingServerHelper(
         )
     }
 
-    private fun getStreamSettings(cameraList: List<InfoCamera> = emptyList()): StreamSettings {
+    private fun getStreamSettings(
+        cameraList: List<InfoCamera> = emptyList(),
+        microphoneId: String? = null,
+    ): StreamSettings {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val storedCameraId = prefs.getString("camera_id", null)
         // Prefer the stored camera id; if it's canonical (e.g. physical id) but the UI
@@ -2530,8 +2551,7 @@ class StreamingServerHelper(
             soundModelStatus = MlDetectionState.soundStatus(),
             soundModelProgress = MlDetectionState.soundProgress(),
             soundLastLabel = MlDetectionState.lastSoundLabel,
-            microphoneAvailable = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED,
+            microphoneId = microphoneId,
             ecoIdleEnabled = prefs.getBoolean("eco_idle_enabled", false),
             ecoIdleActive = EcoIdleState.active,
             ecoIdleFps = EcoIdleState.effectiveFps.takeIf { it > 0 }

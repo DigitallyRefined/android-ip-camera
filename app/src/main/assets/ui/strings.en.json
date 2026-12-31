@@ -364,6 +364,8 @@
   "stream.keyframeInterval": "Keyframe Interval",
   "stream.loading": "Loading...",
   "stream.mainStream": "Main Stream",
+  "stream.microphone": "Microphone",
+  "stream.microphoneBuiltIn": "Built-in microphone",
   "stream.mjpeg": "MJPEG",
   "stream.noiseHint": "Rear camera & H.264 only",
   "stream.noiseOff": "Off",

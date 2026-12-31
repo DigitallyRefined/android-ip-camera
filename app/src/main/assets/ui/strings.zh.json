@@ -364,6 +364,8 @@
   "stream.keyframeInterval": "关键帧间隔",
   "stream.loading": "加载中...",
   "stream.mainStream": "主码流",
+  "stream.microphone": "麦克风",
+  "stream.microphoneBuiltIn": "内置麦克风",
   "stream.mjpeg": "MJPEG",
   "stream.noiseHint": "仅支持后置摄像头与 H.264",
   "stream.noiseOff": "关闭",

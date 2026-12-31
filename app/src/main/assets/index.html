@@ -1130,6 +1130,11 @@
                 <option value="120" data-i18n="stream.keyframe120"></option>
               </select>
 
+              <div id="microphoneRow" style="display:none;">
+                <label for="microphoneSelect" data-i18n="stream.microphone"></label>
+                <select id="microphoneSelect" style="margin-bottom:6px" onchange="setMicrophone(this.value)"></select>
+              </div>
+
               <p class="group-title"
                 style="margin-top:18px; border-top:1px solid #333; padding-top:12px;"
                 data-i18n="stream.cameraBackend"></p>
@@ -2449,7 +2454,10 @@
     getElById('cropBtn')?.addEventListener('click', toggleCropMode);
     getElById('resetCropBtn')?.addEventListener('click', resetCrop);
     getElById('advancedStreamSection')?.addEventListener('toggle', () => {
-      if (latestDeviceInfo) applyCameraBackendInfo(latestDeviceInfo.settings);
+      if (latestDeviceInfo) {
+        applyMicrophoneInfo(latestDeviceInfo);
+        applyCameraBackendInfo(latestDeviceInfo.settings);
+      }
     });
     getElById('appLogSection')?.addEventListener('toggle', updateAppLogPolling);
 
@@ -4051,7 +4059,7 @@
       }
     }
 
-    function applySoundSettings(settings) {
+    function applySoundSettings(settings, microphones) {
       if (!settings || settings.soundEnabled === undefined) return;
       const enabled = getElById('soundEnabledCheckbox');
       if (enabled) enabled.checked = !!settings.soundEnabled;
@@ -4091,8 +4099,9 @@
         btn.style.display = hidden ? 'none' : '';
       }
       const hint = getElById('soundSection');
-      if (hint && settings.microphoneAvailable === false) {
-        hint.classList.add('muted');
+      if (hint && microphones !== undefined) {
+        const hasMicrophones = Array.isArray(microphones) && microphones.length > 0;
+        hint.classList.toggle('muted', !hasMicrophones);
       }
     }
 
@@ -5914,6 +5923,43 @@
       updateStreamSummary();
     }
 
+    // ---- Microphone input selection (hidden when only one input is available) ----
+    function applyMicrophoneInfo(data) {
+      const row = getElById('microphoneRow');
+      const select = getElById('microphoneSelect');
+      if (!row || !select || !data) return;
+      const settings = data.settings || {};
+      const microphones = Array.isArray(data.microphones)
+        ? data.microphones.filter(mic => mic && typeof mic.id === 'string' && mic.id)
+        : [];
+      const show = microphones.length > 1;
+      row.style.display = show ? '' : 'none';
+      if (!show) return;
+      const signature = microphones
+        .map(mic => `${mic.id}\u0000${mic.builtIn ? 1 : 0}\u0000${mic.label || ''}`)
+        .join('\u0001');
+      if (select.dataset.optionsSignature !== signature && document.activeElement !== select) {
+        select.innerHTML = '';
+        microphones.forEach(mic => {
+          const option = document.createElement('option');
+          option.value = mic.id;
+          option.textContent = mic.builtIn ? t('stream.microphoneBuiltIn') : (mic.label || mic.id);
+          select.appendChild(option);
+        });
+        select.dataset.optionsSignature = signature;
+      }
+      if (document.activeElement !== select && typeof settings.microphoneId === 'string') {
+        const available = Array.from(select.options).some(option => option.value === settings.microphoneId);
+        if (available) select.value = settings.microphoneId;
+      }
+    }
+
+    function setMicrophone(value) {
+      if (!value) return;
+      sendControl('microphone', value);
+      scheduleDeviceInfoRefresh(500);
+    }
+
     // ---- Capture backend (CameraX vs legacy Camera1) ----
     function cameraBackendControlsVisible() {
       const details = getElById('advancedStreamSection');
@@ -6492,7 +6538,7 @@
       applyMotionSettings(data.settings);
       applyRecordingEventSettings(data.settings);
       applyMlSettings(data.settings);
-      applySoundSettings(data.settings);
+      applySoundSettings(data.settings, data.microphones);
       applyEcoIdleSettings(data.settings);
       applyKeepAwakeSettings(data.settings);
       applyRecordingAudioSettings(data.settings);
@@ -6503,6 +6549,7 @@
       applySponsorVisibility(data.settings);
       if (applySettings) applyStreamSettings(data.settings);
       else updateServerStreamInfo(data.settings);
+      applyMicrophoneInfo(data);
       applyCameraBackendInfo(data.settings);
       renderCameraControls();
       applyFocusCapabilities(selectedCameraInfo());
