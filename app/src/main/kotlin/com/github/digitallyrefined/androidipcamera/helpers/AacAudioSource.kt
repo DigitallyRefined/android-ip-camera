@@ -62,6 +62,9 @@ internal class AacAudioSource(
                 maxOf(minBuffer * 2, SAMPLES_PER_FRAME * 2 * 4)
             )
             if (record.state != AudioRecord.STATE_INITIALIZED) throw IOException("AudioRecord could not be initialized")
+            if (!MicrophoneSelection.applyPreferredDevice(context, record)) {
+                onLog("Using the system default microphone")
+            }
 
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, FORMAT.sampleRate, FORMAT.channels).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)

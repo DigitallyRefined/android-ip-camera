@@ -364,6 +364,8 @@
   "stream.keyframeInterval": "關鍵影格間隔",
   "stream.loading": "載入中...",
   "stream.mainStream": "主串流",
+  "stream.microphone": "麥克風",
+  "stream.microphoneBuiltIn": "內建麥克風",
   "stream.mjpeg": "MJPEG",
   "stream.noiseHint": "僅支援後置攝影機與 H.264",
   "stream.noiseOff": "關閉",
