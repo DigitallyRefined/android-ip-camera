@@ -29,7 +29,7 @@ alt="Get it on F-Droid" align="center" height="70" /></a>
 
 * 🌎 Built-in MJPEG/H.264 server for browsers, video apps and NVRs, with [Frigate](https://github.com/blakeblackshear/frigate) and [Home Assistant](https://www.home-assistant.io/) support.
 * 🎛️ Remote web control panel for live view, camera, image, recording and zoom controls.
-* 🎙️Live microphone audio and two-way push-to-talk in the web interface.
+* 🎙️ Live microphone audio and two-way push-to-talk in the web interface.
 * ☁️ Optional [OpenTunnel](https://github.com/anomalyco/opentunnel) remote access (can be [self-hosted](https://github.com/DigitallyRefined/android-ip-camera/tree/main/opentunnel-server)).
 * 🤳 Main and selfie cameras.
 * 🏃 Motion detection, notifications, event and continuous recording, with automatic cleanup.
