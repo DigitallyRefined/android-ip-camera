@@ -35,6 +35,14 @@ class MicrophonePolicyTest {
     }
 
     @Test
+    fun `bluetooth sco and ble inputs use the bluetooth audio route`() {
+        assertTrue(MicrophonePolicy.isBluetoothType(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, sdkInt = 24))
+        assertFalse(MicrophonePolicy.isBluetoothType(AudioDeviceInfo.TYPE_USB_DEVICE, sdkInt = 31))
+        assertFalse(MicrophonePolicy.isBluetoothType(AudioDeviceInfo.TYPE_BLE_HEADSET, sdkInt = 30))
+        assertTrue(MicrophonePolicy.isBluetoothType(AudioDeviceInfo.TYPE_BLE_HEADSET, sdkInt = 31))
+    }
+
+    @Test
     fun `device id prefers the stable audio route over the runtime id`() {
         assertEquals(
             "${AudioDeviceInfo.TYPE_USB_DEVICE}:card=1;device=0",

@@ -1130,11 +1130,6 @@
                 <option value="120" data-i18n="stream.keyframe120"></option>
               </select>
 
-              <div id="microphoneRow" style="display:none;">
-                <label for="microphoneSelect" data-i18n="stream.microphone"></label>
-                <select id="microphoneSelect" style="margin-bottom:6px" onchange="setMicrophone(this.value)"></select>
-              </div>
-
               <p class="group-title"
                 style="margin-top:18px; border-top:1px solid #333; padding-top:12px;"
                 data-i18n="stream.cameraBackend"></p>
@@ -1163,6 +1158,11 @@
             <div class="hint" style="margin:6px 0 0; font-size:12px; color:#ccc" data-i18n="stream.noiseHint"></div>
 
             <p class="group-title" data-i18n="stream.audio"></p>
+
+            <div id="microphoneRow" style="display:none; margin-bottom:12px;">
+              <label for="microphoneSelect" data-i18n="stream.microphone"></label>
+              <select id="microphoneSelect" style="margin-bottom:6px" onchange="setMicrophone(this.value)"></select>
+            </div>
 
             <label for="audioGain"><span data-i18n="stream.audioGain"></span> <span class='val-badge' id='audioGainVal'>1.0</span></label>
             <input id="audioGain" type='range' min='0.5' max='3.0' step='0.1' value='1.0' data-control='audio_gain'
@@ -2454,10 +2454,7 @@
     getElById('cropBtn')?.addEventListener('click', toggleCropMode);
     getElById('resetCropBtn')?.addEventListener('click', resetCrop);
     getElById('advancedStreamSection')?.addEventListener('toggle', () => {
-      if (latestDeviceInfo) {
-        applyMicrophoneInfo(latestDeviceInfo);
-        applyCameraBackendInfo(latestDeviceInfo.settings);
-      }
+      if (latestDeviceInfo) applyCameraBackendInfo(latestDeviceInfo.settings);
     });
     getElById('appLogSection')?.addEventListener('toggle', updateAppLogPolling);
 
