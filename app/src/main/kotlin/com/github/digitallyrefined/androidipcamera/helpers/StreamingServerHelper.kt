@@ -1038,92 +1038,119 @@ class StreamingServerHelper(
                     }
                     val bufferSize = minBuffer * 2
                     val rawAudio = path == "/audio/raw"
-                    // UNPROCESSED is a hint; many HALs (especially on API 24-28) don't
-                    // implement it and the AudioRecord ctor throws IllegalArgumentException.
-                    // Fall back to the plain MIC source in that case.
-                    val audioRecord = if (rawAudio) {
-                        try {
+                    val route = MicrophoneSelection.openRoute(context, onLog)
+                    var audioRecord: AudioRecord? = null
+                    try {
+                        // Bluetooth SCO is a voice-call route: VOICE_COMMUNICATION lets the
+                        // platform use the headset mic and resample its SCO link.
+                        val audioSource = when {
+                            route.isBluetooth -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                            rawAudio -> MediaRecorder.AudioSource.UNPROCESSED
+                            else -> MediaRecorder.AudioSource.MIC
+                        }
+                        // UNPROCESSED is a hint; many HALs (especially on API 24-28) don't
+                        // implement it and the AudioRecord ctor throws IllegalArgumentException.
+                        // Fall back to the plain MIC source in that case.
+                        val record = if (audioSource == MediaRecorder.AudioSource.UNPROCESSED) {
+                            try {
+                                AudioRecord(
+                                    audioSource,
+                                    sampleRate,
+                                    channelConfig,
+                                    audioFormat,
+                                    bufferSize
+                                )
+                            } catch (e: IllegalArgumentException) {
+                                onLog("UNPROCESSED audio source unsupported, falling back to MIC")
+                                AudioRecord(
+                                    MediaRecorder.AudioSource.MIC,
+                                    sampleRate,
+                                    channelConfig,
+                                    audioFormat,
+                                    bufferSize
+                                )
+                            }
+                        } else {
                             AudioRecord(
-                                MediaRecorder.AudioSource.UNPROCESSED,
-                                sampleRate,
-                                channelConfig,
-                                audioFormat,
-                                bufferSize
-                            )
-                        } catch (e: IllegalArgumentException) {
-                            onLog("UNPROCESSED audio source unsupported, falling back to MIC")
-                            AudioRecord(
-                                MediaRecorder.AudioSource.MIC,
+                                audioSource,
                                 sampleRate,
                                 channelConfig,
                                 audioFormat,
                                 bufferSize
                             )
                         }
-                    } else {
-                        AudioRecord(
-                            MediaRecorder.AudioSource.MIC,
-                            sampleRate,
-                            channelConfig,
-                            audioFormat,
-                            bufferSize
+                        audioRecord = record
+                        route.applyTo(record)
+
+                        val wavHeader = createWavHeader(
+                            sampleRate = sampleRate,
+                            bitsPerSample = 16,
+                            channels = 1
                         )
-                    }
+                        writeChunk(outputStream, wavHeader, wavHeader.size)
 
-                    if (!MicrophoneSelection.applyPreferredDevice(context, audioRecord)) {
-                        onLog("Using the system default microphone")
-                    }
+                        record.startRecording()
+                        route.logRoutedDevice(record)
+                        val pcmBuffer = ByteArray(bufferSize)
+                        val audioPrefs = PreferenceManager.getDefaultSharedPreferences(context)
+                        try {
+                            while (socket.isConnected && !socket.isClosed && appInForeground) {
+                                val read = record.read(pcmBuffer, 0, pcmBuffer.size)
+                                if (read <= 0) continue
 
-                    val wavHeader = createWavHeader(
-                        sampleRate = sampleRate,
-                        bitsPerSample = 16,
-                        channels = 1
-                    )
-                    writeChunk(outputStream, wavHeader, wavHeader.size)
+                                // Read audio gain dynamically to allow real-time changes
+                                val audioGain = audioPrefs.getString("audio_gain", "1.0")?.toFloatOrNull() ?: 1.0f
 
-                    audioRecord.startRecording()
-                    val pcmBuffer = ByteArray(bufferSize)
-                    val audioPrefs = PreferenceManager.getDefaultSharedPreferences(context)
-                    try {
-                        while (socket.isConnected && !socket.isClosed && appInForeground) {
-                            val read = audioRecord.read(pcmBuffer, 0, pcmBuffer.size)
-                            if (read <= 0) continue
+                                // Apply audio gain if not 1.0
+                                val processedBuffer = if (audioGain != 1.0f) {
+                                    applyAudioGain(pcmBuffer, read, audioGain)
+                                } else {
+                                    pcmBuffer
+                                }
 
-                            // Read audio gain dynamically to allow real-time changes
-                            val audioGain = audioPrefs.getString("audio_gain", "1.0")?.toFloatOrNull() ?: 1.0f
-
-                            // Apply audio gain if not 1.0
-                            val processedBuffer = if (audioGain != 1.0f) {
-                                applyAudioGain(pcmBuffer, read, audioGain)
-                            } else {
-                                pcmBuffer
+                                try {
+                                    writeChunk(outputStream, processedBuffer, read)
+                                } catch (e: java.net.SocketTimeoutException) {
+                                    // Handle slow network - client is not reading fast enough
+                                    onLog("Audio stream timeout: ${e.message}")
+                                    break
+                                } catch (e: IOException) {
+                                    // Network error - client disconnected or network issue
+                                    onLog("Audio stream IO error: ${e.message}")
+                                    break
+                                }
                             }
-
+                        } finally {
                             try {
-                                writeChunk(outputStream, processedBuffer, read)
-                            } catch (e: java.net.SocketTimeoutException) {
-                                // Handle slow network - client is not reading fast enough
-                                onLog("Audio stream timeout: ${e.message}")
-                                break
-                            } catch (e: IOException) {
-                                // Network error - client disconnected or network issue
-                                onLog("Audio stream IO error: ${e.message}")
-                                break
+                                record.stop()
+                            } catch (_: Exception) {
+                            }
+                            try {
+                                record.release()
+                            } catch (_: Exception) {
+                            }
+                            audioRecord = null
+                            try {
+                                outputStream.write("0\r\n\r\n".toByteArray())
+                                outputStream.flush()
+                            } catch (_: Exception) {
+                            }
+                            try {
+                                socket.close()
+                            } catch (_: Exception) {
                             }
                         }
                     } finally {
                         try {
-                            audioRecord.stop()
-                        } catch (_: Exception) {
-                        }
-                        audioRecord.release()
-                        try {
-                            outputStream.write("0\r\n\r\n".toByteArray())
-                            outputStream.flush()
+                            audioRecord?.stop()
                         } catch (_: Exception) {
                         }
                         try {
-                            socket.close()
+                            audioRecord?.release()
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            route.close()
                         } catch (_: Exception) {
                         }
                     }

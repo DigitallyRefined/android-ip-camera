@@ -48,23 +48,28 @@ internal class AacAudioSource(
 
     private fun captureLoop() {
         var record: AudioRecord? = null
+        var route: MicrophoneSelection.Route? = null
         var codec: MediaCodec? = null
         try {
             val minBuffer = AudioRecord.getMinBufferSize(
                 FORMAT.sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
             if (minBuffer <= 0) throw IOException("Invalid AudioRecord buffer size: $minBuffer")
+            route = MicrophoneSelection.openRoute(context, onLog)
+            val source = if (route.isBluetooth) {
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            } else {
+                MediaRecorder.AudioSource.MIC
+            }
             record = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+                source,
                 FORMAT.sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(minBuffer * 2, SAMPLES_PER_FRAME * 2 * 4)
             )
             if (record.state != AudioRecord.STATE_INITIALIZED) throw IOException("AudioRecord could not be initialized")
-            if (!MicrophoneSelection.applyPreferredDevice(context, record)) {
-                onLog("Using the system default microphone")
-            }
+            route.applyTo(record)
 
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, FORMAT.sampleRate, FORMAT.channels).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
@@ -75,6 +80,7 @@ internal class AacAudioSource(
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             record.startRecording()
+            route.logRoutedDevice(record)
 
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
             val pcm = ByteArray(SAMPLES_PER_FRAME * 2)
@@ -126,6 +132,7 @@ internal class AacAudioSource(
         } finally {
             try { record?.stop() } catch (_: Exception) {}
             try { record?.release() } catch (_: Exception) {}
+            try { route?.close() } catch (_: Exception) {}
             try { codec?.stop() } catch (_: Exception) {}
             try { codec?.release() } catch (_: Exception) {}
         }
